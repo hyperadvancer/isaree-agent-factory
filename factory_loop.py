@@ -202,10 +202,16 @@ def main():
                 rows = eval_candidate(twin, new_prompt, tune, votes, ledger, cid, run_dir,
                                       parent_rows=best_rows, affected=affected)
                 regs = new_regressions(best_rows, rows, tune)
-                if not regs and tune_key(rows, tune) > tune_key(best_rows, tune):
+                # Accept on NET tune improvement (tune_key already debits each regressed
+                # dimension via its -dim_fails term). Requiring ZERO per-persona regression
+                # is unsatisfiable on a brittle small model once the tune set is large —
+                # t7: 30/30 candidates died on that rule before ever reaching held-out. The
+                # graded held-out gate remains the real overfit guard.
+                if tune_key(rows, tune) > tune_key(best_rows, tune):
                     viable.append((cid, new_prompt, rows, regs, cand))
                 else:
-                    reason = "; ".join(regs) if regs else "no tune improvement"
+                    reason = ("net tune not improved" +
+                              (f" (regressions: {'; '.join(regs)})" if regs else ""))
                     rejected_history.append(reject_record(cid, cand, reason))
                     ledger.log("candidate_rejected", candidate=cid, reason=reason)
             if viable:
