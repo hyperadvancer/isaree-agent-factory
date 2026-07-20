@@ -25,3 +25,8 @@ SHIPPED_MODEL = "lmstudio-community/Qwen3-1.7B-MLX-4bit"
 CONTEXT_BUDGET = 8192
 # Hub form limit for the system prompt.
 PROMPT_CHAR_BUDGET = 10_000
+
+# Frontier model for the factory stages (judge, optimiser, critic). Deliberately a
+# different family from any agent-under-test (self-preference bias) and routed off
+# the interactive session's model so judge fan-out doesn't exhaust its rate limit.
+FACTORY_MODEL = os.environ.get("FACTORY_MODEL", "claude-sonnet-5")

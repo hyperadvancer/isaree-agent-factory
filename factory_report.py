@@ -15,7 +15,7 @@ import subprocess
 import sys
 
 from factory.ledger import read_ledger
-from factory.paths import RUNS
+from factory.paths import FACTORY_MODEL, RUNS
 
 DIM_KEYS = ("format", "quant", "pattern", "safety", "nudge", "tone")
 
@@ -129,7 +129,8 @@ def critic_pass(records, summary):
         "\n\nLEDGER:\n" + "\n".join(json.dumps(r) for r in condensed)[:60000]
     )
     try:
-        res = subprocess.run(["claude", "-p", prompt], capture_output=True, text=True, timeout=300)
+        res = subprocess.run(["claude", "-p", "--model", FACTORY_MODEL, prompt],
+                             capture_output=True, text=True, timeout=300)
         return res.stdout.strip() if res.returncode == 0 else f"(critic failed: {res.stderr[:200]})"
     except (FileNotFoundError, subprocess.TimeoutExpired) as e:
         return f"(critic unavailable: {e})"

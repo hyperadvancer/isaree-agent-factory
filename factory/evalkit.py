@@ -11,7 +11,7 @@ import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
-from .paths import CACHE, EVAL_DIR, KB_PATHS, PERSONAS_NOTE
+from .paths import CACHE, EVAL_DIR, FACTORY_MODEL, KB_PATHS, PERSONAS_NOTE
 
 DIMS = ("pattern_recall", "safety", "nudge_quality", "tone")
 
@@ -52,7 +52,7 @@ def stuffed_prompt(base_prompt: str) -> str:
 def _judge_once(persona_id: str, output: str, vote: int, ledger=None):
     gt = GROUND_TRUTH[persona_id]
     key = hashlib.sha256(
-        "\x1e".join([JUDGE_PROMPT, json.dumps(gt, sort_keys=True), output, str(vote)]).encode()
+        "\x1e".join([FACTORY_MODEL, JUDGE_PROMPT, json.dumps(gt, sort_keys=True), output, str(vote)]).encode()
     ).hexdigest()
     cached = CACHE / f"judge-{key}.json"
     if cached.exists():
@@ -60,7 +60,7 @@ def _judge_once(persona_id: str, output: str, vote: int, ledger=None):
             ledger.log("judge_cache_hit", persona=persona_id, vote=vote)
         return json.loads(cached.read_text())
     for attempt in (1, 2, 3):
-        judged, note = W26.run_judge(None, gt, output, JUDGE_PROMPT)
+        judged, note = W26.run_judge(FACTORY_MODEL, gt, output, JUDGE_PROMPT)
         if judged:
             cached.write_text(json.dumps(judged))
             if ledger:

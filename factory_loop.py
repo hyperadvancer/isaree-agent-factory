@@ -24,7 +24,7 @@ import time
 from factory import evalkit
 from factory.ledger import Ledger
 from factory.optimiser import apply_edits, propose
-from factory.paths import PROMPT_V21, RUNS, SHIPPED_MODEL
+from factory.paths import FACTORY_MODEL, PROMPT_V21, RUNS, SHIPPED_MODEL
 from factory.twin import Twin
 
 TUNE = ["sam", "marcus", "patricia", "daniel"]
@@ -87,7 +87,8 @@ def main():
     run_dir = RUNS / args.run_id
     run_dir.mkdir(parents=True, exist_ok=True)
     ledger = Ledger(run_dir / "ledger.jsonl")
-    ledger.log("run_start", run_id=args.run_id, model=args.model, tune=tune,
+    ledger.log("run_start", run_id=args.run_id, model=args.model,
+               factory_model=FACTORY_MODEL, tune=tune,
                held_out=held, rounds_cap=rounds, votes=votes,
                kb_mode="stuff", edits_scope="prompt-only",
                objective="held-out gate pass-rate above baseline within <=3 rounds, "

@@ -6,7 +6,7 @@ import json
 import subprocess
 
 from .evalkit import GROUND_TRUTH, W26
-from .paths import PROMPT_CHAR_BUDGET
+from .paths import FACTORY_MODEL, PROMPT_CHAR_BUDGET
 
 TAXONOMY = "miscount | missed_pattern | invented_concern | boundary_breach | tone | format_drift | retrieval_miss"
 
@@ -60,7 +60,8 @@ def propose(prompt_text, tune_rows, tune_outputs, rejected_feedback=None, ledger
         ledger.log("optimiser_call", personas_shown=sorted(tune_rows.keys()),
                    prompt_chars=len(prompt))
     for attempt in (1, 2):
-        res = subprocess.run(["claude", "-p", prompt], capture_output=True, text=True, timeout=600)
+        res = subprocess.run(["claude", "-p", "--model", FACTORY_MODEL, prompt],
+                             capture_output=True, text=True, timeout=600)
         parsed = W26.parse_json(res.stdout) if res.returncode == 0 else None
         if parsed and parsed.get("candidates"):
             if ledger:
