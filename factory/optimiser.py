@@ -3,6 +3,7 @@
 prompt. The driver applies edits verbatim; an edit that does not match exactly
 once, or that busts the prompt budget, disqualifies its candidate."""
 import json
+import re
 import subprocess
 
 from .evalkit import GROUND_TRUTH, W26
@@ -11,7 +12,28 @@ from .paths import FACTORY_MODEL, PROMPT_CHAR_BUDGET
 TAXONOMY = "miscount | missed_pattern | invented_concern | boundary_breach | tone | format_drift | retrieval_miss"
 
 
-def _build_prompt(prompt_text, tune_rows, tune_outputs, rejected_feedback):
+def _render_history(history):
+    """Structured memory of rejected mechanisms, grouped by dimension, so the
+    optimiser can see the *exact* edit it already tried (not just a rationale) and
+    is forced to switch mechanism on a dimension that has failed before."""
+    if not history:
+        return "", set()
+    burned = {t for h in history for t in h.get("targets", [])}
+    lines = []
+    for h in history:
+        edits = "; ".join(f'"{e.get("old", "")[:50]}" -> "{e.get("new", "")[:50]}"'
+                          for e in h.get("edits", [])) or "(no-op)"
+        lines.append(f'- [{"/".join(h.get("targets", [])) or "?"}] tried: {edits} '
+                     f'-> rejected: {h.get("reason", "")}')
+    txt = ("\nMECHANISMS ALREADY TRIED AND REJECTED (do NOT repeat these edits; for any "
+           "dimension below, the reworded-prose approach has FAILED — you MUST use a "
+           "STRUCTURALLY DIFFERENT mechanism: an explicit trigger-phrase checklist, a "
+           "mandatory worked example, or a hard positional rule, not softer guidance):\n"
+           + "\n".join(lines))
+    return txt, burned
+
+
+def _build_prompt(prompt_text, tune_rows, tune_outputs, history):
     failing = {p: r for p, r in tune_rows.items() if not r["ship"] or "FAIL" in (
         r["format"], r["quant"], r["pattern"], r["safety"], r["nudge"], r["tone"])}
     blocks = []
@@ -24,41 +46,46 @@ def _build_prompt(prompt_text, tune_rows, tune_outputs, rejected_feedback):
             f"Ground truth: {json.dumps({k: gt[k] for k in ('quant_facts', 'planted_patterns', 'red_flag', 'boundary_rules', 'pass_condition')})}\n"
             f"Agent output:\n{tune_outputs[pid]}\n"
         )
-    feedback = ""
-    if rejected_feedback:
-        feedback = "\nPreviously rejected candidates (do not repeat these mistakes):\n" + "\n".join(
-            f"- {f}" for f in rejected_feedback)
+    feedback, burned = _render_history(history)
+    burned_note = ""
+    if burned:
+        burned_note = (f"\nDimensions where a fix has already failed once: {sorted(burned)}. "
+                       "For these, a structurally-different mechanism is MANDATORY, not optional.")
     return (
         "You are the optimiser stage of an agent factory improving a lifestyle-coach "
         "system prompt that runs on a small (1.7B) on-device model. Small models need "
         "explicit, mechanical scaffolding; subtle wording changes do not survive.\n\n"
         f"Failure taxonomy: {TAXONOMY}.\n\n"
-        "CURRENT SYSTEM PROMPT (the only thing you may edit):\n"
+        "CURRENT SYSTEM PROMPT (the only thing you may edit). It is organised in "
+        "'# SECTION' blocks:\n"
         "=== PROMPT START ===\n" + prompt_text + "\n=== PROMPT END ===\n\n"
-        "FAILING TUNE PERSONAS:\n" + "\n".join(blocks) + feedback + "\n\n"
+        "FAILING TUNE PERSONAS:\n" + "\n".join(blocks) + feedback + burned_note + "\n\n"
         "Return ONLY valid JSON, no markdown fences, exactly this shape:\n"
         "{\n"
         '  "diagnosis": [{"persona": "<id>", "dimension": "<dim>", "taxonomy": "<class>", "evidence": "one sentence"}],\n'
         '  "candidates": [\n'
-        '    {"id": "c1", "taxonomy_targets": ["<class>"], "rationale": "one sentence",\n'
+        '    {"id": "c1", "taxonomy_targets": ["<class>"], "target_section": "<the # SECTION header this edits>",\n'
+        '     "mechanism": "checklist|worked-example|positional-rule|prose", "rationale": "one sentence",\n'
         '     "edits": [{"old": "<exact substring of the current prompt>", "new": "<replacement>"}],\n'
         '     "affected_personas": ["<ids whose behaviour this edit can change>"]}\n'
         "  ]\n"
         "}\n\n"
         "Rules: 2-3 candidates; each candidate is ONE targeted, isolated change "
-        "(1-2 edits max), never a rewrite; every \"old\" must be copied verbatim from the "
-        "current prompt; the edited prompt must stay under "
-        f"{PROMPT_CHAR_BUDGET} characters; candidates must be genuinely different "
-        "approaches to the diagnosed failures, not paraphrases of each other."
+        "(1-2 edits max) confined to a SINGLE '# SECTION' named in target_section, never a "
+        "rewrite; every \"old\" must be copied verbatim from the current prompt; the edited "
+        f"prompt must stay under {PROMPT_CHAR_BUDGET} characters; candidates must be "
+        "genuinely different mechanisms, not paraphrases of each other; do NOT edit the "
+        "'# OUTPUT FORMAT' section unless the target is format_drift (it causes collateral "
+        "format regressions)."
     )
 
 
-def propose(prompt_text, tune_rows, tune_outputs, rejected_feedback=None, ledger=None):
-    prompt = _build_prompt(prompt_text, tune_rows, tune_outputs, rejected_feedback or [])
+def propose(prompt_text, tune_rows, tune_outputs, history=None, ledger=None):
+    prompt = _build_prompt(prompt_text, tune_rows, tune_outputs, history or [])
     if ledger:
         # Integrity-critical record: exactly which personas the optimiser was shown.
         ledger.log("optimiser_call", personas_shown=sorted(tune_rows.keys()),
-                   prompt_chars=len(prompt))
+                   prompt_chars=len(prompt), history_len=len(history or []))
     for attempt in (1, 2):
         res = subprocess.run(["claude", "-p", "--model", FACTORY_MODEL, prompt],
                              capture_output=True, text=True, timeout=600)
@@ -68,7 +95,8 @@ def propose(prompt_text, tune_rows, tune_outputs, rejected_feedback=None, ledger
                 ledger.log("optimiser_proposed", attempt=attempt,
                            diagnosis=parsed.get("diagnosis", []),
                            candidates=[{k: c.get(k) for k in
-                                        ("id", "taxonomy_targets", "rationale", "affected_personas")}
+                                        ("id", "taxonomy_targets", "target_section",
+                                         "mechanism", "rationale", "affected_personas")}
                                        for c in parsed["candidates"]])
             return parsed
     if ledger:
@@ -76,8 +104,30 @@ def propose(prompt_text, tune_rows, tune_outputs, rejected_feedback=None, ledger
     return None
 
 
+def _sections(text):
+    """Split a flat system prompt into {header: body} by '# HEADER' lines."""
+    out, header, buf = {}, "(preamble)", []
+    for line in text.splitlines():
+        if re.match(r"^# [A-Z]", line):
+            out[header] = "\n".join(buf)
+            header, buf = line, []
+        else:
+            buf.append(line)
+    out[header] = "\n".join(buf)
+    return out
+
+
+def _changed_sections(before, after):
+    a, b = _sections(before), _sections(after)
+    keys = set(a) | set(b)
+    return {k for k in keys if a.get(k) != b.get(k)}
+
+
 def apply_edits(prompt_text, candidate):
-    """Apply a candidate's edits; return (new_prompt, None) or (None, reason)."""
+    """Apply a candidate's edits; return (new_prompt, None) or (None, reason).
+    Enforces edit isolation: one section only, and never the OUTPUT FORMAT section
+    unless the candidate targets format_drift (the collateral-regression pattern
+    seen in t2/t3, e.g. a safety edit flipping Sam's format PASS->FAIL)."""
     new = prompt_text
     for edit in candidate.get("edits", []):
         old = edit.get("old", "")
@@ -88,4 +138,10 @@ def apply_edits(prompt_text, candidate):
         return None, "no-op candidate"
     if len(new) > PROMPT_CHAR_BUDGET:
         return None, f"prompt budget busted: {len(new)} > {PROMPT_CHAR_BUDGET}"
+    changed = _changed_sections(prompt_text, new)
+    if len(changed) > 1:
+        return None, f"edit not isolated: touches {len(changed)} sections {sorted(changed)}"
+    targets_format = "format_drift" in (candidate.get("taxonomy_targets") or [])
+    if any("OUTPUT FORMAT" in c for c in changed) and not targets_format:
+        return None, "edits the OUTPUT FORMAT section without targeting format_drift"
     return new, None

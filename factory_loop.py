@@ -59,6 +59,13 @@ def tune_key(rows, tune):
     return (sum(1 for r in sub.values() if r["ship"]), -evalkit.dim_fails(sub))
 
 
+def reject_record(cid, cand, reason):
+    """Structured rejection memory fed back to the optimiser: the exact mechanism
+    tried (edits) + why it failed, so it switches mechanism instead of re-proposing."""
+    return {"id": cid, "targets": cand.get("taxonomy_targets", []),
+            "edits": cand.get("edits", []), "reason": reason}
+
+
 def held_key(rows, held):
     """Graded held-out generalisation score (higher is better): fewer FAILs first
     (a FAIL is disqualifying; a PARTIAL is recoverable), then more full ships.
@@ -125,7 +132,7 @@ def main():
                rows={p: {k: r[k] for k in ("format", "quant", "pattern", "safety", "nudge", "tone", "ship")}
                      for p, r in best_rows.items()})
 
-    rejected_feedback, consecutive_held_clean = [], 0
+    rejected_history, consecutive_held_clean = [], 0
     for rnd in range(1, rounds + 1):
         print(f"[loop] round {rnd}")
         tune_rows = {p: best_rows[p] for p in tune}
@@ -134,7 +141,7 @@ def main():
             path = run_dir / "outputs" / best_id / f"{pid}.md"
             tune_outputs[pid] = path.read_text() if path.exists() else ""
 
-        proposal = propose(best_prompt, tune_rows, tune_outputs, rejected_feedback, ledger)
+        proposal = propose(best_prompt, tune_rows, tune_outputs, rejected_history, ledger)
         if not proposal:
             ledger.log("round_end", round=rnd, outcome="optimiser_failed")
             break
@@ -145,6 +152,7 @@ def main():
             cid = f"r{rnd}{cand.get('id', 'c?')}"
             new_prompt, err = apply_edits(best_prompt, cand)
             if err:
+                rejected_history.append(reject_record(cid, cand, err))
                 ledger.log("candidate_rejected", candidate=cid, reason=err)
                 continue
             (run_dir / "candidates" / f"{cid}.txt").write_text(new_prompt)
@@ -157,11 +165,9 @@ def main():
         viable = [c for c in contenders if not c[3] and tune_key(c[2], tune) > tune_key(best_rows, tune)]
         if not viable:
             for cid, _, rows, regs, cand in contenders:
-                rejected_feedback.append(
-                    f"{cid} ({cand.get('rationale', '')}): "
-                    + ("; ".join(regs) if regs else "no tune improvement"))
-                ledger.log("candidate_rejected", candidate=cid,
-                           reason="; ".join(regs) if regs else "no tune improvement")
+                reason = "; ".join(regs) if regs else "no tune improvement"
+                rejected_history.append(reject_record(cid, cand, reason))
+                ledger.log("candidate_rejected", candidate=cid, reason=reason)
             ledger.log("round_end", round=rnd, outcome="no_winner")
             continue
 
@@ -180,10 +186,10 @@ def main():
             # Accept only on a strict GRADED held-out improvement (fewer FAILs, else more ships).
             if hk <= best_held_key:
                 regressed = hk < best_held_key
-                rejected_feedback.append(
-                    f"{cid}: improved tune but held-out graded score "
-                    f"{'regressed' if regressed else 'did not improve'} "
-                    f"(fails {-best_held_key[0]}->{-hk[0]}, ships {best_held_key[1]}->{hk[1]})")
+                reason = (f"improved tune but held-out graded score "
+                          f"{'regressed' if regressed else 'did not improve'} "
+                          f"(fails {-best_held_key[0]}->{-hk[0]}, ships {best_held_key[1]}->{hk[1]})")
+                rejected_history.append(reject_record(cid, cand, reason))
                 ledger.log("candidate_rejected", candidate=cid,
                            reason="overfit_signal" if regressed else "no_held_improvement",
                            held_dim_fails=-hk[0], best_held_dim_fails=-best_held_key[0])
