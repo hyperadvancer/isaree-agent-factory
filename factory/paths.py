@@ -26,7 +26,16 @@ CONTEXT_BUDGET = 8192
 # Hub form limit for the system prompt.
 PROMPT_CHAR_BUDGET = 10_000
 
-# Frontier model for the factory stages (judge, optimiser, critic). Deliberately a
-# different family from any agent-under-test (self-preference bias) and routed off
-# the interactive session's model so judge fan-out doesn't exhaust its rate limit.
+# Frontier model for the OPTIMISER + CRITIC (a handful of calls per run; prompt-
+# engineering quality matters, cost is small). Runs via `claude -p`.
 FACTORY_MODEL = os.environ.get("FACTORY_MODEL", "claude-sonnet-5")
+
+# The JUDGE runs the subjective-dimension fan-out (personas x votes x candidates),
+# the term that explodes. It runs LOCALLY on LM Studio => zero API cost, so the loop
+# can judge every round for free. Deliberately a different family from the Qwen
+# agent-under-test (self-preference bias): a Gemma MoE, capable enough for the
+# safety call, fast enough for the fan-out.
+JUDGE_BACKEND = os.environ.get("JUDGE_BACKEND", "lmstudio")   # "lmstudio" | "claude"
+JUDGE_MODEL = os.environ.get("JUDGE_MODEL", "gemma-4-26b-a4b-it-mlx")
+LMSTUDIO_URL = os.environ.get("LMSTUDIO_URL", "http://localhost:1234/v1/chat/completions")
+JUDGE_TEMP = float(os.environ.get("JUDGE_TEMP", "0.4"))       # >0 so majority-vote has signal

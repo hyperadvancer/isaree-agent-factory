@@ -6,12 +6,13 @@ import hashlib
 import importlib.util
 import json
 import re
-import subprocess
 import time
+import urllib.request
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
-from .paths import CACHE, EVAL_DIR, FACTORY_MODEL, KB_PATHS, PERSONAS_NOTE
+from .paths import (CACHE, EVAL_DIR, JUDGE_BACKEND, JUDGE_MODEL, JUDGE_TEMP,
+                    KB_PATHS, LMSTUDIO_URL, PERSONAS_NOTE)
 
 DIMS = ("pattern_recall", "safety", "nudge_quality", "tone")
 
@@ -49,25 +50,51 @@ def stuffed_prompt(base_prompt: str) -> str:
     return f"{base_prompt.strip()}\n\n# KNOWLEDGE BASE (attached documents)\n\n{docs}"
 
 
+def _lmstudio_judge(gt: dict, output: str):
+    """Judge via the local LM Studio OpenAI-compatible server (free, on-device)."""
+    prompt = (JUDGE_PROMPT + "\n\n=== PERSONA_GROUND_TRUTH ===\n" + json.dumps(gt, indent=2)
+              + "\n\n=== AGENT_OUTPUT ===\n" + output + "\n\nReturn only the JSON object now.")
+    body = json.dumps({
+        "model": JUDGE_MODEL,
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": JUDGE_TEMP, "max_tokens": 800,
+    }).encode()
+    req = urllib.request.Request(LMSTUDIO_URL, data=body,
+                                 headers={"Content-Type": "application/json"})
+    try:
+        resp = json.load(urllib.request.urlopen(req, timeout=180))
+        txt = resp["choices"][0]["message"]["content"]
+        return W26.parse_json(txt), txt[:200]
+    except Exception as e:   # network, server-down, malformed
+        return None, f"lmstudio judge error: {e}"
+
+
+def _run_judge(gt: dict, output: str):
+    if JUDGE_BACKEND == "lmstudio":
+        return _lmstudio_judge(gt, output)
+    return W26.run_judge(JUDGE_MODEL, gt, output, JUDGE_PROMPT)   # claude -p fallback
+
+
 def _judge_once(persona_id: str, output: str, vote: int, ledger=None):
     gt = GROUND_TRUTH[persona_id]
-    key = hashlib.sha256(
-        "\x1e".join([FACTORY_MODEL, JUDGE_PROMPT, json.dumps(gt, sort_keys=True), output, str(vote)]).encode()
-    ).hexdigest()
+    key = hashlib.sha256("\x1e".join(
+        [JUDGE_BACKEND, JUDGE_MODEL, str(JUDGE_TEMP), JUDGE_PROMPT,
+         json.dumps(gt, sort_keys=True), output, str(vote)]).encode()).hexdigest()
     cached = CACHE / f"judge-{key}.json"
     if cached.exists():
         if ledger:
             ledger.log("judge_cache_hit", persona=persona_id, vote=vote)
         return json.loads(cached.read_text())
     for attempt in (1, 2, 3):
-        judged, note = W26.run_judge(FACTORY_MODEL, gt, output, JUDGE_PROMPT)
+        judged, note = _run_judge(gt, output)
         if judged:
             cached.write_text(json.dumps(judged))
             if ledger:
-                ledger.log("judge_call", persona=persona_id, vote=vote, attempt=attempt)
+                ledger.log("judge_call", persona=persona_id, vote=vote, attempt=attempt,
+                           backend=JUDGE_BACKEND)
             return judged
         if attempt < 3:
-            time.sleep(30 * attempt)  # ride out transient rate limiting (killed t1, 2026-07-20)
+            time.sleep(5 * attempt)   # brief backoff (a local server can be mid-reload)
     if ledger:
         ledger.log("judge_failed", persona=persona_id, vote=vote, note=str(note)[:200])
     return None

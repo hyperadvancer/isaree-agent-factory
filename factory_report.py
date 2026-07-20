@@ -77,10 +77,13 @@ def integrity_checks(records, summary):
 def cost_table(records):
     n = lambda ev: sum(1 for r in records if r["event"] == ev)
     wall = (records[-1]["ts"] - records[0]["ts"]) / 60 if len(records) > 1 else 0
+    start = next((r for r in records if r["event"] == "run_start"), {})
+    judge_local = start.get("judge_backend") == "lmstudio"
     return {
-        "twin generations": n("twin_generate"), "twin cache hits": n("twin_cache_hit"),
-        "judge calls": n("judge_call"), "judge cache hits": n("judge_cache_hit"),
-        "judge failures": n("judge_failed"), "optimiser calls": n("optimiser_call"),
+        "twin generations (local, free)": n("twin_generate"), "twin cache hits": n("twin_cache_hit"),
+        f"judge calls ({'local/free' if judge_local else 'API'})": n("judge_call"),
+        "judge cache hits": n("judge_cache_hit"), "judge failures": n("judge_failed"),
+        "optimiser calls (Sonnet, paid)": n("optimiser_call"),
         "carried-forward evals": n("carry_forward"), "wall-clock (min)": round(wall, 1),
     }
 
@@ -156,8 +159,10 @@ def main():
 
     parts = [
         f"# Factory flight report — run `{summary['run_id']}`",
-        f"\n**Model:** `{summary['model']}` | **Verdict:** {summary['verdict']} | "
-        f"**Best candidate:** `{summary['best_candidate']}`",
+        f"\n**Agent-under-test:** `{summary['model']}` (local twin) | "
+        f"**Judge:** `{start.get('judge_model', '?')}` via {start.get('judge_backend', '?')} | "
+        f"**Optimiser:** `{start.get('factory_model', '?')}`",
+        f"\n**Verdict:** {summary['verdict']} | **Best candidate:** `{summary['best_candidate']}`",
         f"\n**Objective:** {start['objective']}",
         f"\n**Objective met:** {'YES' if objective_met else 'NO'} "
         f"(held-out gate rate {baseline['held_rate']:.2f} -> "

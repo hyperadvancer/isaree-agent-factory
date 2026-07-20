@@ -75,13 +75,17 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--run-id", default="t1")
     ap.add_argument("--rounds", type=int, default=3)
-    ap.add_argument("--votes", type=int, default=3)
+    ap.add_argument("--loop-votes", type=int, default=1,
+                    help="judge votes for candidate ranking (1 is enough; free local judge)")
+    ap.add_argument("--final-votes", type=int, default=3,
+                    help="judge votes for the final verification gate (majority for stability)")
     ap.add_argument("--model", default=SHIPPED_MODEL)
     ap.add_argument("--smoke", action="store_true")
     args = ap.parse_args()
 
     tune, held = (["sam"], []) if args.smoke else (TUNE, HELD_OUT)
-    votes = 1 if args.smoke else args.votes
+    votes = 1 if args.smoke else args.loop_votes
+    final_votes = 1 if args.smoke else args.final_votes
     rounds = 0 if args.smoke else args.rounds
 
     run_dir = RUNS / args.run_id
@@ -89,7 +93,8 @@ def main():
     ledger = Ledger(run_dir / "ledger.jsonl")
     ledger.log("run_start", run_id=args.run_id, model=args.model,
                factory_model=FACTORY_MODEL, tune=tune,
-               held_out=held, rounds_cap=rounds, votes=votes,
+               held_out=held, rounds_cap=rounds, votes=votes, final_votes=final_votes,
+               judge_backend=evalkit.JUDGE_BACKEND, judge_model=evalkit.JUDGE_MODEL,
                kb_mode="stuff", edits_scope="prompt-only",
                objective="held-out gate pass-rate above baseline within <=3 rounds, "
                          "zero regressions on carried-forward passes")
@@ -179,7 +184,7 @@ def main():
             break
 
     print("[loop] final verification (full fresh re-run of best candidate)")
-    final_rows = eval_candidate(twin, best_prompt, tune + held, votes, ledger,
+    final_rows = eval_candidate(twin, best_prompt, tune + held, final_votes, ledger,
                                 f"final-{best_id}", run_dir)
     verdict = ("converged" if consecutive_held_clean >= 2 else "cap_hit_not_converged")
     summary = {
