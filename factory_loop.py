@@ -224,7 +224,7 @@ def main():
             ledger.log("round_end", round=rnd, outcome="no_winner")
             continue
 
-        cid, new_prompt, rows, _, cand = max(viable, key=lambda c: tune_key(c[2], TUNE if not args.smoke else tune))
+        cid, new_prompt, rows, _, cand = max(viable, key=lambda c: tune_key(c[2], tune))
         ledger.log("round_winner", round=rnd, candidate=cid,
                    tune_gate=tune_key(rows, tune)[0])
 
