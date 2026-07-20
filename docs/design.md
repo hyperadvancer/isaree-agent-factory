@@ -115,9 +115,9 @@ Two full loop runs on the shipped Qwen3-1.7B twin (local Gemma judge, ~13 min, ~
 - **Backlog progress:**
   - ✅ **Phase A (done 2026-07-20):** optimiser now carries structured rejection memory (exact edits tried per dimension + why) and is forced to a structurally-different mechanism after a repeat failure; `apply_edits` enforces single-`# SECTION` isolation and blocks OUTPUT-FORMAT edits unless the target is format_drift. Verified in t4: mechanism-switching + isolation engaged, zero isolation-guard leaks.
   - ✅ **Phase B (done 2026-07-20):** resume-from-ledger via `state.json` checkpoint + `--resume`; verified by kill-at-round-2 then resume (baseline not re-run, rounds carried across the crash boundary, cached work reused).
-  - ⏳ **Run-to-run variance is the real open problem.** t3 accepted a 4/6 candidate; t4 and t5 (identical setup) cap-hit at baseline because no candidate survived the correctly-firing guards. A single factory run is a noisy sample against a brittle 1.7B; reliable improvement needs more candidates per round and/or multiple optimiser samples/seeds. **Next phase candidate.**
-  - ⏳ Held-out n=2 too small to trust a 1.0 — scale via the data generator (Phase D).
-  - ⏳ Retrieval-mode twin (design Q2 fidelity) — Phase C.
+  - ✅ **Phase C — variance mitigation (done 2026-07-20):** 5 diverse candidates/optimiser-call + a 2nd sample only on a barren round. Verified in t6: **FIND rate went 0→3/3** (every round produced a viable tune winner, vs t4/t5's barren rounds) at **no added cost** (2nd sample never triggered; still 3 Sonnet calls). **But it exposed the deeper bottleneck: generalisation, not candidate supply.** All 3 t6 winners improved tune (gate 1→2) yet overfit — held-out FAILs 1→1/3/2, never improving — so the graded gate correctly rejected all and the run cap-hit at baseline. With 4 tune / 2 held-out personas, a prompt edit that helps a tune persona is persona-specific and doesn't transfer.
+  - ⏳ **Generalisation bottleneck is now the top problem → Phase D (scale + stratify personas).** More personas per rubric dimension means a tune win is more likely a genuine *dimension* fix that registers on held-out, not a persona hack. Needs the synthetic data generator; the honest next build.
+  - ⏳ Retrieval-mode twin (design Q2 fidelity) — deferred behind Phase D.
 
 ## 6. Optimiser doctrine
 
