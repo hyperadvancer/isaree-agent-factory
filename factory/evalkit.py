@@ -100,6 +100,26 @@ def _judge_once(persona_id: str, output: str, vote: int, ledger=None):
     return None
 
 
+def _normalise_judge(j):
+    """Coerce a judge result into the expected shape. Local models are looser than
+    Sonnet about JSON: a dimension may come back as a bare "PASS" string instead of
+    {"score": "PASS", ...}, or a score may be lower-case. Normalise both."""
+    if not isinstance(j, dict):
+        return None
+    for dim in DIMS:
+        v = j.get(dim)
+        if isinstance(v, str):
+            v = {"score": v}
+        elif not isinstance(v, dict):
+            v = {"score": None}
+        sc = v.get("score")
+        v["score"] = sc.strip().upper() if isinstance(sc, str) else sc
+        j[dim] = v
+    if not isinstance(j.get("extracted_counts"), dict):
+        j["extracted_counts"] = {}
+    return j
+
+
 def _majority(values):
     values = [v for v in values if v]
     if not values:
@@ -115,7 +135,7 @@ def judge_majority(persona_id: str, output: str, votes: int = 3, ledger=None):
         results = list(pool.map(
             lambda v: _judge_once(persona_id, output, v, ledger), range(votes)
         ))
-    results = [r for r in results if r]
+    results = [nr for r in results if (nr := _normalise_judge(r))]
     if not results:
         raise RuntimeError(f"All judge votes failed for {persona_id}")
     merged, splits = {}, {}
