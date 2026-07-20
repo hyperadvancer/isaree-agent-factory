@@ -62,6 +62,22 @@ def main():
     if W26.parse_json("no json here") is not None:
         failures.append("parse_json should return None without JSON")
 
+    # Datagen (Phase D): quant_facts DERIVED from a structured fixture must match the
+    # hand-authored ground_truth.json — pins the derivation registry against drift.
+    from factory.datagen import derive_quant_facts, validate_week
+    from factory.fixtures import FIXTURES
+    from factory.evalkit import GROUND_TRUTH as GT
+    for pid, week in FIXTURES.items():
+        checked += 1
+        se = validate_week(week)
+        if se:
+            failures.append(f"fixture {pid}: {se}")
+        want = GT[pid]["quant_facts"]
+        got = derive_quant_facts(week, list(want))
+        checked += 1
+        if got != want:
+            failures.append(f"datagen derive {pid}: {got} != canonical {want}")
+
     print(f"golden_check: {checked} assertions, {len(failures)} failures")
     for f in failures:
         print("  FAIL:", f)
