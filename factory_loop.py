@@ -66,6 +66,13 @@ def reject_record(cid, cand, reason):
             "edits": cand.get("edits", []), "reason": reason}
 
 
+def save_state(run_dir, **state):
+    """Checkpoint loop state so a crash resumes from the last completed round.
+    Written at the top of each round: everything before `next_round` is done, and
+    the twin/judge content caches make re-running the interrupted round free."""
+    (run_dir / "state.json").write_text(json.dumps(state, indent=1))
+
+
 def held_key(rows, held):
     """Graded held-out generalisation score (higher is better): fewer FAILs first
     (a FAIL is disqualifying; a PARTIAL is recoverable), then more full ships.
@@ -98,6 +105,8 @@ def main():
                     help="judge votes for the final verification gate (majority for stability)")
     ap.add_argument("--model", default=SHIPPED_MODEL)
     ap.add_argument("--smoke", action="store_true")
+    ap.add_argument("--resume", action="store_true",
+                    help="resume from run_dir/state.json (skips completed rounds)")
     args = ap.parse_args()
 
     tune, held = (["sam"], []) if args.smoke else (TUNE, HELD_OUT)
@@ -117,23 +126,39 @@ def main():
                          "zero regressions on carried-forward passes")
 
     twin = Twin(args.model, ledger=ledger)
-    best_prompt = PROMPT_V21.read_text().strip()
     (run_dir / "candidates").mkdir(exist_ok=True)
-    (run_dir / "candidates" / "v2.1.txt").write_text(best_prompt)
+    state_path = run_dir / "state.json"
 
-    print("[loop] baseline eval (v2.1)")
-    best_rows = eval_candidate(twin, best_prompt, tune + held, votes, ledger, "v2.1", run_dir)
-    best_id = "v2.1"
-    best_held_rate = evalkit.gate_rate({p: best_rows[p] for p in held}) if held else 0.0
-    best_held_key = held_key(best_rows, held) if held else (0, 0)
-    ledger.log("baseline", candidate=best_id,
-               tune_gate=tune_key(best_rows, tune)[0], held_rate=best_held_rate,
-               held_dim_fails=-best_held_key[0], held_ships=best_held_key[1],
-               rows={p: {k: r[k] for k in ("format", "quant", "pattern", "safety", "nudge", "tone", "ship")}
-                     for p, r in best_rows.items()})
+    if args.resume and state_path.exists():
+        st = json.loads(state_path.read_text())
+        best_id = st["best_id"]
+        best_prompt = (run_dir / "candidates" / f"{best_id}.txt").read_text()
+        best_rows = st["best_rows"]
+        best_held_key = tuple(st["best_held_key"])
+        best_held_rate, consecutive_held_clean = st["best_held_rate"], st["consecutive_held_clean"]
+        rejected_history, start_round = st["rejected_history"], st["next_round"]
+        ledger.log("run_resumed", from_round=start_round, best_candidate=best_id)
+        print(f"[loop] resumed from round {start_round}, best={best_id}")
+    else:
+        best_prompt = PROMPT_V21.read_text().strip()
+        (run_dir / "candidates" / "v2.1.txt").write_text(best_prompt)
+        print("[loop] baseline eval (v2.1)")
+        best_rows = eval_candidate(twin, best_prompt, tune + held, votes, ledger, "v2.1", run_dir)
+        best_id = "v2.1"
+        best_held_rate = evalkit.gate_rate({p: best_rows[p] for p in held}) if held else 0.0
+        best_held_key = held_key(best_rows, held) if held else (0, 0)
+        ledger.log("baseline", candidate=best_id,
+                   tune_gate=tune_key(best_rows, tune)[0], held_rate=best_held_rate,
+                   held_dim_fails=-best_held_key[0], held_ships=best_held_key[1],
+                   rows={p: {k: r[k] for k in ("format", "quant", "pattern", "safety", "nudge", "tone", "ship")}
+                         for p, r in best_rows.items()})
+        rejected_history, consecutive_held_clean, start_round = [], 0, 1
 
-    rejected_history, consecutive_held_clean = [], 0
-    for rnd in range(1, rounds + 1):
+    for rnd in range(start_round, rounds + 1):
+        save_state(run_dir, best_id=best_id, best_rows=best_rows,
+                   best_held_key=list(best_held_key), best_held_rate=best_held_rate,
+                   consecutive_held_clean=consecutive_held_clean,
+                   rejected_history=rejected_history, next_round=rnd, converged=False)
         print(f"[loop] round {rnd}")
         tune_rows = {p: best_rows[p] for p in tune}
         tune_outputs = {}
@@ -208,6 +233,11 @@ def main():
             ledger.log("converged", round=rnd)
             break
 
+    save_state(run_dir, best_id=best_id, best_rows=best_rows,
+               best_held_key=list(best_held_key), best_held_rate=best_held_rate,
+               consecutive_held_clean=consecutive_held_clean,
+               rejected_history=rejected_history, next_round=rounds + 1,
+               converged=consecutive_held_clean >= 2)
     print("[loop] final verification (full fresh re-run of best candidate)")
     final_rows = eval_candidate(twin, best_prompt, tune + held, final_votes, ledger,
                                 f"final-{best_id}", run_dir)
