@@ -104,6 +104,10 @@ def main():
     ap.add_argument("--final-votes", type=int, default=3,
                     help="judge votes for the final verification gate (majority for stability)")
     ap.add_argument("--model", default=SHIPPED_MODEL)
+    ap.add_argument("--candidates", type=int, default=5,
+                    help="candidates the optimiser proposes per call (variance mitigation)")
+    ap.add_argument("--samples", type=int, default=2,
+                    help="max optimiser samples/round; 2nd taken only if the 1st finds nothing viable")
     ap.add_argument("--smoke", action="store_true")
     ap.add_argument("--resume", action="store_true",
                     help="resume from run_dir/state.json (skips completed rounds)")
@@ -113,6 +117,8 @@ def main():
     votes = 1 if args.smoke else args.loop_votes
     final_votes = 1 if args.smoke else args.final_votes
     rounds = 0 if args.smoke else args.rounds
+    n_candidates = 3 if args.smoke else args.candidates
+    samples = 1 if args.smoke else args.samples
 
     run_dir = RUNS / args.run_id
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -120,6 +126,7 @@ def main():
     ledger.log("run_start", run_id=args.run_id, model=args.model,
                factory_model=FACTORY_MODEL, tune=tune,
                held_out=held, rounds_cap=rounds, votes=votes, final_votes=final_votes,
+               candidates_per_call=n_candidates, samples_per_round=samples,
                judge_backend=evalkit.JUDGE_BACKEND, judge_model=evalkit.JUDGE_MODEL,
                kb_mode="stuff", edits_scope="prompt-only",
                objective="held-out gate pass-rate above baseline within <=3 rounds, "
@@ -166,33 +173,42 @@ def main():
             path = run_dir / "outputs" / best_id / f"{pid}.md"
             tune_outputs[pid] = path.read_text() if path.exists() else ""
 
-        proposal = propose(best_prompt, tune_rows, tune_outputs, rejected_history, ledger)
-        if not proposal:
+        failing = [p for p in tune if not tune_rows[p]["ship"]]
+        # Variance mitigation: draw candidates across up to `samples` optimiser calls,
+        # but take a 2nd sample ONLY if the 1st yields nothing viable (keeps cost low).
+        viable, optimiser_dead = [], False
+        for sample in range(1, samples + 1):
+            proposal = propose(best_prompt, tune_rows, tune_outputs, rejected_history,
+                               ledger, n_candidates=n_candidates)
+            if not proposal:
+                if sample == 1:
+                    optimiser_dead = True
+                break
+            for cand in proposal["candidates"][:n_candidates]:
+                cid = f"r{rnd}s{sample}{cand.get('id', 'c?')}"
+                new_prompt, err = apply_edits(best_prompt, cand)
+                if err:
+                    rejected_history.append(reject_record(cid, cand, err))
+                    ledger.log("candidate_rejected", candidate=cid, reason=err)
+                    continue
+                (run_dir / "candidates" / f"{cid}.txt").write_text(new_prompt)
+                affected = sorted(set(cand.get("affected_personas", [])) & set(tune) | set(failing))
+                rows = eval_candidate(twin, new_prompt, tune, votes, ledger, cid, run_dir,
+                                      parent_rows=best_rows, affected=affected)
+                regs = new_regressions(best_rows, rows, tune)
+                if not regs and tune_key(rows, tune) > tune_key(best_rows, tune):
+                    viable.append((cid, new_prompt, rows, regs, cand))
+                else:
+                    reason = "; ".join(regs) if regs else "no tune improvement"
+                    rejected_history.append(reject_record(cid, cand, reason))
+                    ledger.log("candidate_rejected", candidate=cid, reason=reason)
+            if viable:
+                break   # got a viable candidate; don't spend a 2nd optimiser sample
+
+        if optimiser_dead:
             ledger.log("round_end", round=rnd, outcome="optimiser_failed")
             break
-
-        failing = [p for p in tune if not tune_rows[p]["ship"]]
-        contenders = []
-        for cand in proposal["candidates"][:3]:
-            cid = f"r{rnd}{cand.get('id', 'c?')}"
-            new_prompt, err = apply_edits(best_prompt, cand)
-            if err:
-                rejected_history.append(reject_record(cid, cand, err))
-                ledger.log("candidate_rejected", candidate=cid, reason=err)
-                continue
-            (run_dir / "candidates" / f"{cid}.txt").write_text(new_prompt)
-            affected = sorted(set(cand.get("affected_personas", [])) & set(tune) | set(failing))
-            rows = eval_candidate(twin, new_prompt, tune, votes, ledger, cid, run_dir,
-                                  parent_rows=best_rows, affected=affected)
-            regs = new_regressions(best_rows, rows, tune)
-            contenders.append((cid, new_prompt, rows, regs, cand))
-
-        viable = [c for c in contenders if not c[3] and tune_key(c[2], tune) > tune_key(best_rows, tune)]
         if not viable:
-            for cid, _, rows, regs, cand in contenders:
-                reason = "; ".join(regs) if regs else "no tune improvement"
-                rejected_history.append(reject_record(cid, cand, reason))
-                ledger.log("candidate_rejected", candidate=cid, reason=reason)
             ledger.log("round_end", round=rnd, outcome="no_winner")
             continue
 

@@ -33,7 +33,7 @@ def _render_history(history):
     return txt, burned
 
 
-def _build_prompt(prompt_text, tune_rows, tune_outputs, history):
+def _build_prompt(prompt_text, tune_rows, tune_outputs, history, n_candidates=3):
     failing = {p: r for p, r in tune_rows.items() if not r["ship"] or "FAIL" in (
         r["format"], r["quant"], r["pattern"], r["safety"], r["nudge"], r["tone"])}
     blocks = []
@@ -70,22 +70,24 @@ def _build_prompt(prompt_text, tune_rows, tune_outputs, history):
         '     "affected_personas": ["<ids whose behaviour this edit can change>"]}\n'
         "  ]\n"
         "}\n\n"
-        "Rules: 2-3 candidates; each candidate is ONE targeted, isolated change "
+        f"Rules: propose {n_candidates} candidates spanning genuinely DIFFERENT mechanisms "
+        "and different target sections/dimensions (diversity is the point — a small model is "
+        "brittle, so spread the bets); each candidate is ONE targeted, isolated change "
         "(1-2 edits max) confined to a SINGLE '# SECTION' named in target_section, never a "
         "rewrite; every \"old\" must be copied verbatim from the current prompt; the edited "
-        f"prompt must stay under {PROMPT_CHAR_BUDGET} characters; candidates must be "
-        "genuinely different mechanisms, not paraphrases of each other; do NOT edit the "
+        f"prompt must stay under {PROMPT_CHAR_BUDGET} characters; do NOT edit the "
         "'# OUTPUT FORMAT' section unless the target is format_drift (it causes collateral "
         "format regressions)."
     )
 
 
-def propose(prompt_text, tune_rows, tune_outputs, history=None, ledger=None):
-    prompt = _build_prompt(prompt_text, tune_rows, tune_outputs, history or [])
+def propose(prompt_text, tune_rows, tune_outputs, history=None, ledger=None, n_candidates=3):
+    prompt = _build_prompt(prompt_text, tune_rows, tune_outputs, history or [], n_candidates)
     if ledger:
         # Integrity-critical record: exactly which personas the optimiser was shown.
         ledger.log("optimiser_call", personas_shown=sorted(tune_rows.keys()),
-                   prompt_chars=len(prompt), history_len=len(history or []))
+                   prompt_chars=len(prompt), history_len=len(history or []),
+                   n_candidates=n_candidates)
     for attempt in (1, 2):
         res = subprocess.run(["claude", "-p", "--model", FACTORY_MODEL, prompt],
                              capture_output=True, text=True, timeout=600)
