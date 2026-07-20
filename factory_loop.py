@@ -59,6 +59,16 @@ def tune_key(rows, tune):
     return (sum(1 for r in sub.values() if r["ship"]), -evalkit.dim_fails(sub))
 
 
+def held_key(rows, held):
+    """Graded held-out generalisation score (higher is better): fewer FAILs first
+    (a FAIL is disqualifying; a PARTIAL is recoverable), then more full ships.
+    Binary ship-rate alone is too coarse on a small held-out set — in t2 it hid
+    r2c2's FAIL regression (1->3) behind a rate tie and rejected r3c3 despite it
+    reaching zero held-out FAILs. Graded scoring exposes both."""
+    sub = {p: rows[p] for p in held}
+    return (-evalkit.dim_fails(sub), sum(1 for r in sub.values() if r["ship"]))
+
+
 def new_regressions(parent_rows, cand_rows, personas):
     regs = []
     for pid in personas:
@@ -108,8 +118,10 @@ def main():
     best_rows = eval_candidate(twin, best_prompt, tune + held, votes, ledger, "v2.1", run_dir)
     best_id = "v2.1"
     best_held_rate = evalkit.gate_rate({p: best_rows[p] for p in held}) if held else 0.0
+    best_held_key = held_key(best_rows, held) if held else (0, 0)
     ledger.log("baseline", candidate=best_id,
                tune_gate=tune_key(best_rows, tune)[0], held_rate=best_held_rate,
+               held_dim_fails=-best_held_key[0], held_ships=best_held_key[1],
                rows={p: {k: r[k] for k in ("format", "quant", "pattern", "safety", "nudge", "tone", "ship")}
                      for p, r in best_rows.items()})
 
@@ -160,24 +172,31 @@ def main():
         if held:
             held_rows = eval_candidate(twin, new_prompt, held, votes, ledger, cid, run_dir)
             held_rate = evalkit.gate_rate(held_rows)
+            hk = held_key(held_rows, held)
             ledger.log("held_eval", round=rnd, candidate=cid, held_rate=held_rate,
+                       held_dim_fails=-hk[0], held_ships=hk[1],
                        rows={p: {k: r[k] for k in ("format", "quant", "pattern", "safety", "nudge", "tone", "ship")}
                              for p, r in held_rows.items()})
-            if held_rate < best_held_rate:
+            # Accept only on a strict GRADED held-out improvement (fewer FAILs, else more ships).
+            if hk <= best_held_key:
+                regressed = hk < best_held_key
                 rejected_feedback.append(
-                    f"{cid}: improved tune but dropped held-out gate rate "
-                    f"{best_held_rate:.2f}->{held_rate:.2f} (overfit)")
-                ledger.log("candidate_rejected", candidate=cid, reason="overfit_signal",
-                           held_rate=held_rate, best_held_rate=best_held_rate)
-                ledger.log("round_end", round=rnd, outcome="winner_overfit")
+                    f"{cid}: improved tune but held-out graded score "
+                    f"{'regressed' if regressed else 'did not improve'} "
+                    f"(fails {-best_held_key[0]}->{-hk[0]}, ships {best_held_key[1]}->{hk[1]})")
+                ledger.log("candidate_rejected", candidate=cid,
+                           reason="overfit_signal" if regressed else "no_held_improvement",
+                           held_dim_fails=-hk[0], best_held_dim_fails=-best_held_key[0])
+                ledger.log("round_end", round=rnd, outcome="winner_overfit" if regressed else "no_held_gain")
                 continue
             rows = {**rows, **held_rows}
-            best_held_rate = held_rate
+            best_held_rate, best_held_key = held_rate, hk
             consecutive_held_clean = consecutive_held_clean + 1 if held_rate == 1.0 else 0
 
         best_prompt, best_rows, best_id = new_prompt, rows, cid
         ledger.log("candidate_accepted", round=rnd, candidate=cid,
-                   held_rate=best_held_rate)
+                   held_rate=best_held_rate, held_dim_fails=-best_held_key[0],
+                   held_ships=best_held_key[1])
         ledger.log("round_end", round=rnd, outcome="accepted")
         if consecutive_held_clean >= 2:
             ledger.log("converged", round=rnd)

@@ -43,10 +43,15 @@ def integrity_checks(records, summary):
     checks.append(("Optimiser never saw held-out data",
                    not leaked, f"leaked: {leaked}" if leaked else f"{len(shown)} optimiser calls, all ⊆ tune"))
 
-    rates = [r["held_rate"] for r in records if r["event"] == "candidate_accepted"]
-    monotonic = all(b >= a for a, b in zip(rates, rates[1:]))
-    checks.append(("Accepted candidates never lowered the held-out rate",
-                   monotonic, f"accepted-round held rates: {rates or '(no accepted rounds)'}"))
+    # Graded: accepted candidates must never increase held-out FAILs (the real gate).
+    accepted = [r for r in records if r["event"] == "candidate_accepted"]
+    fails = [r.get("held_dim_fails") for r in accepted if "held_dim_fails" in r]
+    base_hf = next((r.get("held_dim_fails") for r in records if r["event"] == "baseline"
+                    and "held_dim_fails" in r), None)
+    series = ([base_hf] if base_hf is not None else []) + fails
+    monotonic = all(b <= a for a, b in zip(series, series[1:]))
+    checks.append(("Accepted candidates never raised held-out FAILs (graded gate)",
+                   monotonic, f"held-out FAIL count baseline->accepted: {series or '(no accepted rounds)'}"))
 
     baseline = next((r for r in records if r["event"] == "baseline"), None)
     final_rows = summary.get("final_rows", {})
