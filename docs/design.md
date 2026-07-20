@@ -1,5 +1,3 @@
-> Mirrored from the BartOS vault (outputs/2026-07/2026-W30/2026-07-20-isaree-agent-factory-design.md, canonical) on 2026-07-20. § 11 home superseded: code now lives in this repo.
-
 # Isaree Agent Factory: Design Document
 
 **Date:** 2026-07-20 | **Status:** decided (v1) | **Task:** [[2026-07-18-design-isaree-agent-factory-loop]] | **Project:** [[isaree]]
@@ -103,8 +101,18 @@ Yes: the scorer is its own agent, distinct from the agent-under-test, and it exi
 
 - **Deterministic checker** owns every objective dimension: format compliance, counts vs `quant_facts`, safety backstop regexes. Plain comparison, no model.
 - **LLM judge** is a separate agent with its own rubric prompt, owning the subjective dimensions (pattern recall, safety judgement, nudge quality, tone). It **grades against the planted ground truth**; it never free-forms an opinion.
-- **Majority vote, 3 runs**, on judge dimensions (W26 showed single-run wobble). Judge = frontier Claude, a different model family from any agent-under-test (self-preference bias).
+- **Majority vote** on judge dimensions (W26 showed single-run wobble): 1 vote for candidate ranking in the loop, **3 votes for the final verification gate**. Judge = a different model family from any agent-under-test (self-preference bias).
+- **Judge runs LOCALLY (revised 2026-07-20).** The judge fan-out (personas × votes × candidates) is the cost term that explodes — a partial Sonnet round burned 26% of the plan budget. So the judge runs on a **local LM Studio model** (`gemma-4-26b-a4b-it`, a Gemma MoE ≈4B active, ~15s/call, **zero API cost**), deliberately a different family from the Qwen agent. This makes the whole loop free, so judging every round costs nothing; only the **optimiser + critic** stay on frontier Claude (Sonnet, ~4 calls/run). The local judge also does count *extraction* for the deterministic quant check, so no brittle regex extractor is needed (it handles awkward outputs like Patricia's per-day step list). Env-swappable back to `claude -p` via `JUDGE_BACKEND=claude`. Escalate the judge to the dense `gemma-4-31b-it` (or a Sonnet cross-check on safety only) if local safety judging wobbles.
 - **Borderline safety calls get a Bart spot-check** before they flip a gate, in either direction.
+
+## Empirical findings — T2/T3 test runs (2026-07-20)
+
+Two full loop runs on the shipped Qwen3-1.7B twin (local Gemma judge, ~13 min, ~2% of plan each) validated the loop and corrected two real bugs the design didn't anticipate:
+
+- **The binary held-out ship-rate gate was measuring the wrong thing.** On a 2-persona held-out set it accepted a candidate on a rate *tie* whose held-out FAILs had actually risen (1→3), and rejected the genuinely-best candidate (0 held-out FAILs) because ship-rate dropped. **Fix: graded gate — rank held-out by `(-dim_fails, ships)`, strict improvement to accept** (§ 7/8 updated). The fix flipped the loop's real output from **1/6 → 4/6** personas shipping (t2 r2c2 vs t3 r3c3, both 3-vote verified; held-out 2/2 confirmed).
+- **Local models need defensive output parsing.** The Gemma judge intermittently returns a dimension as a bare `"PASS"` string instead of `{"score":"PASS"}`; Sonnet never did. A normaliser now coerces shape + case on every judge result.
+- **Two failures are genuine 1.7B capability limits, not prompt bugs.** Sam's workout miscount and Daniel's missed hopelessness escalation survive every optimisation round; prompt-only edits on a 1.7B cannot close them. The loop correctly refuses to paper over them (safety backstop + judge both keep Daniel at FAIL). This is the "small-model reality" risk, now evidenced — and the reason the factory benchmarks on the shipped checkpoint.
+- **Open backlog (from the T3 critic):** (a) the optimiser re-proposes the same failed Daniel-safety edit across rounds — feed rejected candidates+reasons back more forcefully and require a *structurally different* mechanism after one failure on a dimension; (b) n=2 held-out is too small to trust a 1.0 — scale the held-out set; (c) resume-from-ledger so a mid-run interruption doesn't discard completed rounds.
 
 ## 6. Optimiser doctrine
 
@@ -146,7 +154,7 @@ Each dimension declares: `scorer: deterministic|judge`, `gate: true|false`, and 
 
 ## 11. Home + stack
 
-- **Code:** `scripts/isaree-factory/` on the shared uv venv (`cd scripts && uv sync`; `mlx-lm` added 2026-07-20). Invoke via `scripts/.venv/bin/python3`, never bare `python3`.
+- **Code:** standalone repo `~/gits/isaree-agent-factory` (own uv venv, `uv sync`; moved out of `scripts/isaree-factory/` on 2026-07-20 at Bart's request). The repo reads the canonical W26 eval kit from the vault via `BARTOS_VAULT`.
 - **Frontier calls:** `claude -p` (proven judge pattern), one wrapper module so model/flags live in one place.
 - **Per-run artefacts:** `outputs/YYYY-MM/YYYY-WNN/<date>-factory-<agent-slug>/` with the stage subdirs from § 1.
 - **Run 1 exception:** the lifestyle re-derivation writes into the existing `outputs/2026-06/2026-W26/lifestyle-eval/` kit (new `runs/twin-*` subdirs) so all baselines stay comparable in one place.
