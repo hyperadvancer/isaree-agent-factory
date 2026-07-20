@@ -113,7 +113,13 @@ def main():
                     help="resume from run_dir/state.json (skips completed rounds)")
     args = ap.parse_args()
 
-    tune, held = (["sam"], []) if args.smoke else (TUNE, HELD_OUT)
+    if args.smoke:
+        tune, held = ["sam"], []
+    elif evalkit.PERSONA_SET:
+        tune = [pid for pid, g in evalkit.GROUND_TRUTH.items() if g.get("split") == "tune"]
+        held = [pid for pid, g in evalkit.GROUND_TRUTH.items() if g.get("split") == "held_out"]
+    else:
+        tune, held = TUNE, HELD_OUT
     votes = 1 if args.smoke else args.loop_votes
     final_votes = 1 if args.smoke else args.final_votes
     rounds = 0 if args.smoke else args.rounds

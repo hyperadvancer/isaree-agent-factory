@@ -5,6 +5,7 @@ factory's additions: majority-vote judging and a single evaluate() row.
 import hashlib
 import importlib.util
 import json
+import os
 import re
 import time
 import urllib.request
@@ -25,11 +26,24 @@ def load_w26():
 
 
 W26 = load_w26()
-GROUND_TRUTH = json.load(open(EVAL_DIR / "ground_truth.json"))["personas"]
 JUDGE_PROMPT = (EVAL_DIR / "judge_prompt.md").read_text()
+
+# Persona source: a generated stratified set (Phase D) via FACTORY_PERSONA_SET, else
+# the canonical W26 6-persona set from the vault.
+PERSONA_SET = os.environ.get("FACTORY_PERSONA_SET")
+if PERSONA_SET:
+    _SET = json.load(open(PERSONA_SET))
+    GROUND_TRUTH = {pid: p["gt"] for pid, p in _SET.items()}
+else:
+    _SET = None
+    GROUND_TRUTH = json.load(open(EVAL_DIR / "ground_truth.json"))["personas"]
 
 
 def paste_block(persona_id: str) -> str:
+    if _SET is not None:
+        from .datagen import render_week
+        p = _SET[persona_id]
+        return render_week(p["meta"], p["week"])
     text = PERSONAS_NOTE.read_text()
     name = GROUND_TRUTH[persona_id]["name"]
     header = re.search(rf"###\s*.{{0,3}}\s*PASTE THIS \({re.escape(name)}\)", text, re.I)
