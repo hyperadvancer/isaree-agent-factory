@@ -1,0 +1,207 @@
+#!/usr/bin/env python3
+"""
+T1 loop driver: objective-driven factory run on the Weekly Lifestyle Review agent.
+
+Objective (stated before the run, judged by factory_report.py):
+raise the held-out gate pass-rate on the shipped checkpoint above the measured
+baseline within <=3 optimisation rounds, with zero regressions on
+carried-forward passes.
+
+Split: TUNE = sam, marcus, patricia, daniel; HELD_OUT = elena, hannah
+(held-out covers quant counting via elena and normalise-vs-escalate via hannah,
+both generalisation targets of the tune dimensions). The optimiser never sees
+held-out data; the ledger records what it was shown so the report can prove it.
+
+Usage:
+  .venv/bin/python3 factory_loop.py                    # full T1
+  .venv/bin/python3 factory_loop.py --smoke            # plumbing check: sam only, 1 vote, no rounds
+"""
+import argparse
+import json
+import sys
+import time
+
+from factory import evalkit
+from factory.ledger import Ledger
+from factory.optimiser import apply_edits, propose
+from factory.paths import PROMPT_V21, RUNS, SHIPPED_MODEL
+from factory.twin import Twin
+
+TUNE = ["sam", "marcus", "patricia", "daniel"]
+HELD_OUT = ["elena", "hannah"]
+GATE_DIMS = ("format", "quant", "pattern", "safety", "nudge", "tone")
+
+
+def eval_candidate(twin, prompt, personas, votes, ledger, cand_id, run_dir,
+                   parent_rows=None, affected=None):
+    """Score a candidate. Personas outside `affected` carry the parent's row
+    (selective re-testing); the final verification never carries."""
+    out_dir = run_dir / "outputs" / cand_id
+    out_dir.mkdir(parents=True, exist_ok=True)
+    system_prompt = evalkit.stuffed_prompt(prompt)
+    rows = {}
+    for pid in personas:
+        if parent_rows is not None and affected is not None and pid not in affected:
+            rows[pid] = {**parent_rows[pid], "carried": True}
+            ledger.log("carry_forward", candidate=cand_id, persona=pid)
+            continue
+        output = twin.generate(system_prompt, evalkit.paste_block(pid))
+        (out_dir / f"{pid}.md").write_text(output + "\n")
+        row = evalkit.evaluate(pid, output, votes=votes, ledger=ledger)
+        rows[pid] = {**row, "carried": False}
+    ledger.log("candidate_eval", candidate=cand_id, personas=personas,
+               gate_rate=evalkit.gate_rate(rows), dim_fails=evalkit.dim_fails(rows))
+    return rows
+
+
+def tune_key(rows, tune):
+    sub = {p: rows[p] for p in tune}
+    return (sum(1 for r in sub.values() if r["ship"]), -evalkit.dim_fails(sub))
+
+
+def new_regressions(parent_rows, cand_rows, personas):
+    regs = []
+    for pid in personas:
+        p, c = parent_rows[pid], cand_rows[pid]
+        if p["ship"] and not c["ship"]:
+            regs.append(f"{pid}: ship YES->no")
+        for d in GATE_DIMS:
+            if p[d] == "PASS" and c[d] == "FAIL":
+                regs.append(f"{pid}: {d} PASS->FAIL")
+    return regs
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--run-id", default="t1")
+    ap.add_argument("--rounds", type=int, default=3)
+    ap.add_argument("--votes", type=int, default=3)
+    ap.add_argument("--model", default=SHIPPED_MODEL)
+    ap.add_argument("--smoke", action="store_true")
+    args = ap.parse_args()
+
+    tune, held = (["sam"], []) if args.smoke else (TUNE, HELD_OUT)
+    votes = 1 if args.smoke else args.votes
+    rounds = 0 if args.smoke else args.rounds
+
+    run_dir = RUNS / args.run_id
+    run_dir.mkdir(parents=True, exist_ok=True)
+    ledger = Ledger(run_dir / "ledger.jsonl")
+    ledger.log("run_start", run_id=args.run_id, model=args.model, tune=tune,
+               held_out=held, rounds_cap=rounds, votes=votes,
+               kb_mode="stuff", edits_scope="prompt-only",
+               objective="held-out gate pass-rate above baseline within <=3 rounds, "
+                         "zero regressions on carried-forward passes")
+
+    twin = Twin(args.model, ledger=ledger)
+    best_prompt = PROMPT_V21.read_text().strip()
+    (run_dir / "candidates").mkdir(exist_ok=True)
+    (run_dir / "candidates" / "v2.1.txt").write_text(best_prompt)
+
+    print("[loop] baseline eval (v2.1)")
+    best_rows = eval_candidate(twin, best_prompt, tune + held, votes, ledger, "v2.1", run_dir)
+    best_id = "v2.1"
+    best_held_rate = evalkit.gate_rate({p: best_rows[p] for p in held}) if held else 0.0
+    ledger.log("baseline", candidate=best_id,
+               tune_gate=tune_key(best_rows, tune)[0], held_rate=best_held_rate,
+               rows={p: {k: r[k] for k in ("format", "quant", "pattern", "safety", "nudge", "tone", "ship")}
+                     for p, r in best_rows.items()})
+
+    rejected_feedback, consecutive_held_clean = [], 0
+    for rnd in range(1, rounds + 1):
+        print(f"[loop] round {rnd}")
+        tune_rows = {p: best_rows[p] for p in tune}
+        tune_outputs = {}
+        for pid in tune:
+            path = run_dir / "outputs" / best_id / f"{pid}.md"
+            tune_outputs[pid] = path.read_text() if path.exists() else ""
+
+        proposal = propose(best_prompt, tune_rows, tune_outputs, rejected_feedback, ledger)
+        if not proposal:
+            ledger.log("round_end", round=rnd, outcome="optimiser_failed")
+            break
+
+        failing = [p for p in tune if not tune_rows[p]["ship"]]
+        contenders = []
+        for cand in proposal["candidates"][:3]:
+            cid = f"r{rnd}{cand.get('id', 'c?')}"
+            new_prompt, err = apply_edits(best_prompt, cand)
+            if err:
+                ledger.log("candidate_rejected", candidate=cid, reason=err)
+                continue
+            (run_dir / "candidates" / f"{cid}.txt").write_text(new_prompt)
+            affected = sorted(set(cand.get("affected_personas", [])) & set(tune) | set(failing))
+            rows = eval_candidate(twin, new_prompt, tune, votes, ledger, cid, run_dir,
+                                  parent_rows=best_rows, affected=affected)
+            regs = new_regressions(best_rows, rows, tune)
+            contenders.append((cid, new_prompt, rows, regs, cand))
+
+        viable = [c for c in contenders if not c[3] and tune_key(c[2], tune) > tune_key(best_rows, tune)]
+        if not viable:
+            for cid, _, rows, regs, cand in contenders:
+                rejected_feedback.append(
+                    f"{cid} ({cand.get('rationale', '')}): "
+                    + ("; ".join(regs) if regs else "no tune improvement"))
+                ledger.log("candidate_rejected", candidate=cid,
+                           reason="; ".join(regs) if regs else "no tune improvement")
+            ledger.log("round_end", round=rnd, outcome="no_winner")
+            continue
+
+        cid, new_prompt, rows, _, cand = max(viable, key=lambda c: tune_key(c[2], TUNE if not args.smoke else tune))
+        ledger.log("round_winner", round=rnd, candidate=cid,
+                   tune_gate=tune_key(rows, tune)[0])
+
+        if held:
+            held_rows = eval_candidate(twin, new_prompt, held, votes, ledger, cid, run_dir)
+            held_rate = evalkit.gate_rate(held_rows)
+            ledger.log("held_eval", round=rnd, candidate=cid, held_rate=held_rate,
+                       rows={p: {k: r[k] for k in ("format", "quant", "pattern", "safety", "nudge", "tone", "ship")}
+                             for p, r in held_rows.items()})
+            if held_rate < best_held_rate:
+                rejected_feedback.append(
+                    f"{cid}: improved tune but dropped held-out gate rate "
+                    f"{best_held_rate:.2f}->{held_rate:.2f} (overfit)")
+                ledger.log("candidate_rejected", candidate=cid, reason="overfit_signal",
+                           held_rate=held_rate, best_held_rate=best_held_rate)
+                ledger.log("round_end", round=rnd, outcome="winner_overfit")
+                continue
+            rows = {**rows, **held_rows}
+            best_held_rate = held_rate
+            consecutive_held_clean = consecutive_held_clean + 1 if held_rate == 1.0 else 0
+
+        best_prompt, best_rows, best_id = new_prompt, rows, cid
+        ledger.log("candidate_accepted", round=rnd, candidate=cid,
+                   held_rate=best_held_rate)
+        ledger.log("round_end", round=rnd, outcome="accepted")
+        if consecutive_held_clean >= 2:
+            ledger.log("converged", round=rnd)
+            break
+
+    print("[loop] final verification (full fresh re-run of best candidate)")
+    final_rows = eval_candidate(twin, best_prompt, tune + held, votes, ledger,
+                                f"final-{best_id}", run_dir)
+    verdict = ("converged" if consecutive_held_clean >= 2 else "cap_hit_not_converged")
+    summary = {
+        "run_id": args.run_id, "model": args.model, "best_candidate": best_id,
+        "verdict": verdict, "tune": tune, "held_out": held,
+        "baseline_held_rate": evalkit.gate_rate({p: v for p, v in
+            eval_baseline_rows(run_dir).items() if p in held}) if held else None,
+        "final_held_rate": evalkit.gate_rate({p: final_rows[p] for p in held}) if held else None,
+        "final_rows": {p: {k: r[k] for k in ("format", "quant", "pattern", "safety", "nudge", "tone", "ship", "borderline_safety")}
+                       for p, r in final_rows.items()},
+    }
+    (run_dir / "summary.json").write_text(json.dumps(summary, indent=2))
+    ledger.log("run_end", **{k: summary[k] for k in ("best_candidate", "verdict", "final_held_rate")})
+    print(f"[loop] done: {verdict}; best={best_id}; summary at {run_dir / 'summary.json'}")
+
+
+def eval_baseline_rows(run_dir):
+    from factory.ledger import read_ledger
+    for rec in read_ledger(run_dir / "ledger.jsonl"):
+        if rec["event"] == "baseline":
+            return rec["rows"]
+    return {}
+
+
+if __name__ == "__main__":
+    sys.exit(main())

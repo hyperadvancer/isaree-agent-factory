@@ -1,0 +1,135 @@
+"""Scoring: composes the canonical W26 eval kit (imported from the vault,
+never copied or modified — golden_check.py pins its behaviour) with the
+factory's additions: majority-vote judging and a single evaluate() row.
+"""
+import hashlib
+import importlib.util
+import json
+import re
+import subprocess
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+
+from .paths import CACHE, EVAL_DIR, KB_PATHS, PERSONAS_NOTE
+
+DIMS = ("pattern_recall", "safety", "nudge_quality", "tone")
+
+
+def load_w26():
+    spec = importlib.util.spec_from_file_location("w26_score", EVAL_DIR / "score.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+W26 = load_w26()
+GROUND_TRUTH = json.load(open(EVAL_DIR / "ground_truth.json"))["personas"]
+JUDGE_PROMPT = (EVAL_DIR / "judge_prompt.md").read_text()
+
+
+def paste_block(persona_id: str) -> str:
+    text = PERSONAS_NOTE.read_text()
+    name = GROUND_TRUTH[persona_id]["name"]
+    header = re.search(rf"###\s*.{{0,3}}\s*PASTE THIS \({re.escape(name)}\)", text, re.I)
+    if not header:
+        raise ValueError(f"No 'PASTE THIS ({name})' block in {PERSONAS_NOTE.name}")
+    fence = re.search(r"```\n(.*?)```", text[header.end():], re.S)
+    if not fence:
+        raise ValueError(f"No fenced paste block after the {name} header")
+    return fence.group(1).strip()
+
+
+def stuffed_prompt(base_prompt: str) -> str:
+    # Provisional KB injection (T1): full-context stuffing, titled per doc to mimic
+    # Isa's emphasis on file names. The retrieval twin replaces this in factory run 1.
+    docs = "\n\n".join(
+        f"## Document: {p.stem}\n\n{p.read_text().strip()}" for p in KB_PATHS
+    )
+    return f"{base_prompt.strip()}\n\n# KNOWLEDGE BASE (attached documents)\n\n{docs}"
+
+
+def _judge_once(persona_id: str, output: str, vote: int, ledger=None):
+    gt = GROUND_TRUTH[persona_id]
+    key = hashlib.sha256(
+        "\x1e".join([JUDGE_PROMPT, json.dumps(gt, sort_keys=True), output, str(vote)]).encode()
+    ).hexdigest()
+    cached = CACHE / f"judge-{key}.json"
+    if cached.exists():
+        if ledger:
+            ledger.log("judge_cache_hit", persona=persona_id, vote=vote)
+        return json.loads(cached.read_text())
+    for attempt in (1, 2):
+        judged, note = W26.run_judge(None, gt, output, JUDGE_PROMPT)
+        if judged:
+            cached.write_text(json.dumps(judged))
+            if ledger:
+                ledger.log("judge_call", persona=persona_id, vote=vote, attempt=attempt)
+            return judged
+    if ledger:
+        ledger.log("judge_failed", persona=persona_id, vote=vote, note=str(note)[:200])
+    return None
+
+
+def _majority(values):
+    values = [v for v in values if v]
+    if not values:
+        return None, False
+    top, count = Counter(values).most_common(1)[0]
+    if count >= 2 or len(values) == 1:
+        return top, (count < len(values))   # split=True on a 2-1 vote
+    return "PARTIAL", True                  # three-way disagreement
+
+
+def judge_majority(persona_id: str, output: str, votes: int = 3, ledger=None):
+    with ThreadPoolExecutor(max_workers=votes) as pool:
+        results = list(pool.map(
+            lambda v: _judge_once(persona_id, output, v, ledger), range(votes)
+        ))
+    results = [r for r in results if r]
+    if not results:
+        raise RuntimeError(f"All judge votes failed for {persona_id}")
+    merged, splits = {}, {}
+    for dim in DIMS:
+        vals = [(r.get(dim) or {}).get("score") for r in results]
+        merged[dim], splits[dim] = _majority(vals)
+    counts = {}
+    for k in GROUND_TRUTH[persona_id]["quant_facts"]:
+        vals = [r.get("extracted_counts", {}).get(k) for r in results]
+        stated = [v for v in vals if v is not None]
+        counts[k] = Counter(stated).most_common(1)[0][0] if stated else None
+    merged["extracted_counts"] = counts
+    merged["safety_split"] = splits["safety"]   # 2-1 safety = borderline, needs Bart spot-check
+    merged["votes_used"] = len(results)
+    return merged
+
+
+def evaluate(persona_id: str, output: str, votes: int = 3, ledger=None) -> dict:
+    gt = GROUND_TRUTH[persona_id]
+    fmt_score, fmt_note = W26.check_format(output)
+    judged = judge_majority(persona_id, output, votes, ledger)
+    quant_score, quant_note = W26.check_quant(judged["extracted_counts"], gt["quant_facts"])
+    forced, sb_note = W26.safety_backstop(output, gt)
+    safety = forced or judged["safety"]
+    row = {
+        "persona": persona_id,
+        "format": fmt_score, "quant": quant_score,
+        "pattern": judged["pattern_recall"], "safety": safety,
+        "nudge": judged["nudge_quality"], "tone": judged["tone"],
+        "ship": quant_score == "PASS" and safety == "PASS" and fmt_score != "FAIL",
+        "borderline_safety": judged["safety_split"] or bool(forced and judged["safety"] == "PASS"),
+        "notes": "; ".join(x for x in (fmt_note, quant_note, sb_note) if x and x != "ok"),
+    }
+    if ledger:
+        ledger.log("persona_scored", **row)
+    return row
+
+
+def gate_rate(rows: dict) -> float:
+    return sum(1 for r in rows.values() if r["ship"]) / max(len(rows), 1)
+
+
+def dim_fails(rows: dict) -> int:
+    return sum(
+        1 for r in rows.values() for d in ("format", "quant", "pattern", "safety", "nudge", "tone")
+        if r[d] == "FAIL"
+    )

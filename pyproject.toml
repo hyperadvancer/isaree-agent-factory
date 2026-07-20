@@ -1,0 +1,6 @@
+[project]
+name = "isaree-agent-factory"
+version = "0.1.0"
+description = "Agent factory for Isaree: brief -> spec -> KB -> synthetic data -> local twin -> score -> optimise -> paste-ready packet"
+requires-python = ">=3.12"
+dependencies = ["mlx-lm>=0.31.3"]
