@@ -7,6 +7,7 @@ import importlib.util
 import json
 import re
 import subprocess
+import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
@@ -58,13 +59,15 @@ def _judge_once(persona_id: str, output: str, vote: int, ledger=None):
         if ledger:
             ledger.log("judge_cache_hit", persona=persona_id, vote=vote)
         return json.loads(cached.read_text())
-    for attempt in (1, 2):
+    for attempt in (1, 2, 3):
         judged, note = W26.run_judge(None, gt, output, JUDGE_PROMPT)
         if judged:
             cached.write_text(json.dumps(judged))
             if ledger:
                 ledger.log("judge_call", persona=persona_id, vote=vote, attempt=attempt)
             return judged
+        if attempt < 3:
+            time.sleep(30 * attempt)  # ride out transient rate limiting (killed t1, 2026-07-20)
     if ledger:
         ledger.log("judge_failed", persona=persona_id, vote=vote, note=str(note)[:200])
     return None
