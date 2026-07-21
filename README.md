@@ -44,10 +44,11 @@ Requires the `claude` CLI on PATH (judge + optimiser + critic run as `claude -p`
 ## Status (2026-07-21)
 
 Harness proven end-to-end: the loop runs, learns, resumes from crashes, and produces
-verified generalising improvements at near-zero API cost. Phases E (judge-noise guard
-+ name-independent boundary backstop) and F (collateral-damage attribution, which cured
-the "barren rounds") are in. Twin fidelity: greedy decoding, thinking off, 8K context
-budget enforced; KB injection is provisional full-context stuffing — the tool-based
-retrieval twin (per the Isaree docs' KB mechanism) lands with factory run 1.
+verified generalising improvements at near-zero API cost. Phase E (single-vote
+judge-noise guard + name-independent boundary backstop) is in and golden-pinned. Phase F
+(collateral-damage attribution) was built but a clean multi-seed A/B found no benefit, so
+it is default OFF behind `FACTORY_COLLATERAL`. Twin fidelity: greedy decoding, thinking
+off, 8K context budget enforced; KB injection is provisional full-context stuffing — the
+tool-based retrieval twin (per the Isaree docs' KB mechanism) lands with factory run 1.
 
 See `docs/CONTINUATION.md` for the live state, empirical results, and next steps.
