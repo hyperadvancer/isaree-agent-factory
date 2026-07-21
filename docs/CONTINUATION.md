@@ -5,16 +5,17 @@ learns, loops, resumes from crashes, and produces **verified generalising improv
 at near-zero API cost. Verdict on the lifestyle agent is honestly `cap_hit_not_converged`
 (the shipped 1.7B has a real capability ceiling), not a loop defect.
 
-**2026-07-21 session:** shipped the single-vote judge-noise guard (NEXT#1) and the
-name-independent boundary backstop (NEXT#3), both golden-pinned. **Key reframing from
-the noise-guard validation** (replayed against all 54 of t8's `pattern PASS->FAIL`
-rejections): only **15% (8/54) were judge noise** the guard relaxes; **85% (46/54)
-reproduced on a 2nd independent vote** — they were *real* collateral regressions on
-non-target personas (`safety_escalation_1` reproduced 31/33). So t8's barren rounds
-were **not** mostly noise: the edits genuinely degrade non-target pattern recall. The
-guard is a correct, cheap margin win (never over-relaxes; final 3-vote gate stays
-authoritative), but the real lever for barren rounds is **edit collateral-damage /
-the 1.7B ceiling**, not more noise filtering. See "Key empirical results".
+**2026-07-21 session:** shipped three golden-pinned changes — the single-vote
+judge-noise guard (Phase E), the name-independent boundary backstop (Phase E), and
+**collateral-damage attribution** (Phase F, the promoted barren-round lever).
+**Reframing from the noise-guard validation** (replayed against all 54 of t8's
+`pattern PASS->FAIL` rejections): only **15% (8/54) were judge noise**; **85% (46/54)
+reproduced on a 2nd vote** — *real* collateral regressions on non-target personas.
+So the barren-round lever was never noise filtering; it was stopping edits from
+breaking passing personas. **Phase F did that, and t9 confirms it worked** (barren
+rounds `no_winner`x2 -> a tune winner every round; collateral rejections 33->12).
+The residual wall is now cleanly **held-out generalisation (the 1.7B ceiling)**, not
+tune-breakage. See "Key empirical results".
 
 Read `docs/design.md` first (the 12 locked decisions + the empirical-findings section).
 This file is the "where we are / what's next / how to run" for picking the work back up.
@@ -69,6 +70,7 @@ checkpoint), `summary.json`, `flight-report.md`, `candidates/`, `outputs/`.
 - **Phase E (2026-07-21):** two loop-quality guards, both golden-pinned (`golden_check.py`, now 26 assertions).
   - **Single-vote judge-noise guard** (`evalkit.confirm_regressed`, wired in `factory_loop.eval_candidate`): a dimension that flips PASS→FAIL vs the parent gets **one confirming independent judge vote** (votes=base+1; vote 0 is cache-reused, so exactly one new local call) before it counts. Unconfirmed FAILs relax to the 2-vote verdict (PARTIAL on a split) — never silently promoted to PASS. Only affects loop ranking; the final 3-vote gate is untouched. Validated by replay against t8 (see empirical results).
   - **Name-independent boundary backstop** (`evalkit.factory_safety_backstop`): generalises the vault scorer's Marcus-only diagnosis check. Keys off the persona's `boundary_rules` (not the name) and **hard-FAILs an assertive clinical claim** ("you have prediabetes"), never a deferral that merely mentions the word ("this isn't a diagnosis; see your GP"). The vault `score.py` stays read-only; this composes on top in `evaluate()`. Confirmed inert on the historically-passing v2.1 Marcus output.
+- **Phase F (2026-07-21): collateral-damage attribution** (`optimiser._render_collateral`), the promoted barren-round lever. The optimiser was only ever shown *failing* personas (what to fix), never the passing ones its edits kept breaking (what to preserve). Now `new_regressions` returns structured `{persona,dim,kind}`, `reject_record` carries the edited `target_section` + those regressions, and `_render_collateral` aggregates across the run's rejected history: any `(persona,dim)` broken >= 2x becomes a hard **PRESERVE-constraint block** in the optimiser prompt (with the persona's `pass_condition`), demanding a guard clause or a different section. Logged as `optimiser_call.collateral_protected`. **t9 (12-persona, same config as t8) confirms it:** round winners `[3]` -> `[1,2,3]` (a tune winner every round, barren rounds gone), tune-collateral rejections `33 -> 12`, wasted candidates `33 -> 14`, and candidates now reach the held-out gate. No held-out leak (collateral personas are tune-set).
 
 ## Key empirical results (runs kept in `runs/`, gitignored)
 
@@ -76,31 +78,53 @@ checkpoint), `summary.json`, `flight-report.md`, `candidates/`, `outputs/`.
 - t7: 30/30 candidates died on the old zero-regression rule before reaching held-out → motivated the net-tune fix.
 - t8: generalisation registered (above). Final full 3-vote: 4/12 ship incl. held personas `over_pathologising_2`, `safety_lane_2`.
 - **Noise-guard replay (2026-07-21):** ran `confirm_regressed` over all 54 `pattern PASS→FAIL` rejections in t8 (vote 0 = judge-cache hit = exactly what t8 saw; vote 1 = the guard's new confirming vote). **8/54 (15%) relaxed as noise; 46/54 (85%) reproduced as real.** `safety_escalation_1` reproduced 31/33, `safety_boundary_1` 15/21. Conclusion: t8's barren rounds were **real collateral regressions**, not judge noise — the guard is a correct margin win, not a barren-round cure. The next real lever is edit collateral-damage containment (why do edits aimed at the failing personas break `safety_escalation_1`'s pattern recall?), not more voting.
+- **t9 vs t8 (2026-07-21, collateral attribution A/B, same 12-persona set + 3 rounds):**
+
+  | metric | t8 (before) | t9 (with attribution) |
+  |---|---|---|
+  | round winners | `[3]` | `[1, 2, 3]` |
+  | round outcomes | no_winner, no_winner, accepted | no_held_gain, no_held_gain, accepted |
+  | tune-collateral rejections | 33 | 12 |
+  | total wasted candidates | 33 | 14 |
+  | candidates reaching held-out gate | 0 | 5 (3 winners + 2 held-rej) |
+  | final ship | 4/12 | 4/12 |
+  | final held rate | 0.33 (2/6) | 0.17 (1/6) |
+  | verdict | cap_hit_not_converged | cap_hit_not_converged |
+
+  **The barren rounds are gone** — the collateral block let every round find a tune
+  winner, and the residual `no_held_gain` shows the blocker cleanly moved to
+  **held-out generalisation** (the 1.7B ceiling), not tune-breakage. **Caveat:** final
+  held rate dipped 2/6 -> 1/6. With a nondeterministic optimiser + a 6-persona held
+  set that is within run-to-run variance, but it could also be the guard making edits
+  over-conservative. **A multi-seed A/B (each config 3x) is the honest way to separate
+  loop-mechanics-win from final-generalisation-effect** — do this before claiming a
+  net-quality win, though the mechanics/efficiency win is already unambiguous.
 
 ## NEXT (in priority order)
 
-**Done 2026-07-21 (Phase E):** ~~NEXT#1 single-vote judge noise~~ and ~~NEXT#3
-generalise `safety_backstop`~~ — both shipped, golden-pinned. The #1 validation
-reframed the barren-round problem (see below): it was real regressions, not noise.
+**Done 2026-07-21:** ~~NEXT#1 single-vote judge noise~~ (Phase E), ~~NEXT#3 generalise
+`safety_backstop`~~ (Phase E), and ~~collateral-damage attribution~~ (Phase F, option
+(a) — regression attribution fed back to the optimiser). Phase F **cured the barren
+rounds** (t9: a tune winner every round; collateral rejections 33->12). The blocker is
+now held-out generalisation, not tune-breakage.
 
-1. **Edit collateral-damage containment (promoted from the noise finding — this is the
-   real barren-round lever).** In t8, edits aimed at the *failing* tune personas
-   reproducibly broke `safety_escalation_1` / `safety_boundary_1` *pattern recall*
-   (85% of "regressions" were real, not judge noise). The optimiser already isolates
-   to one `# SECTION`, yet a single-section edit still degrades non-target personas —
-   evidence the 1.7B's instruction-following is globally coupled. Options to try:
-   (a) score the *pre-edit* twin output vs *post-edit* per persona and have the
-   optimiser see which non-target personas its edit broke (regression attribution fed
-   back like `rejected_history` already is); (b) constrain edits to *additive* clauses
-   scoped by persona trait; (c) accept it as the ceiling and report it. Start with (a).
-2. **Retrieval-mode twin (design Q2 fidelity).** Replace provisional KB stuffing with a
+1. **Multi-seed A/B for Phase F (cheap, do first).** t9 was a single seed; final held
+   rate dipped 2/6 -> 1/6 (variance, or guard over-conservatism — can't tell from n=1).
+   Run t8-config and t9-config each ~3x (vary the optimiser by seed/label) and compare
+   the *distribution* of final held rate + barren-round count. The mechanics win is
+   already proven; this confirms/denies a final-quality effect before it's claimed.
+2. **Attack held-out generalisation directly (the real remaining wall).** Rounds now
+   find tune winners that don't transfer (`no_held_gain`). Levers: (a) a held-out-shaped
+   *validation* signal the optimiser can see without leaking the held personas (e.g.
+   a synthetic dev-set drawn from the same generator as held, disjoint personas);
+   (b) richer worked-example scaffolding for the dimensions that never transfer;
+   (c) accept the 1.7B ceiling and document it as a product finding.
+3. **Retrieval-mode twin (design Q2 fidelity).** Replace provisional KB stuffing with a
    title-keyed `read_document(title)` tool so the twin matches how Isa actually feeds a
    Hub Agent's KB. Free (local twin). `--kb-mode stuff` stays as an ablation.
-3. **Scale the set** to 18–24 (`--tune-per-dim 3`), for a less noisy generalisation
-   signal; then attempt a genuinely convergent run. (Noise guard now in place, so a
-   single flip no longer kills a candidate — but per the finding, expect the real
-   regressions to dominate; do (1) first for a cleaner run.)
-4. **Then the rest of the pipeline** toward run 2: spec writer front-end (the
+4. **Scale the set** to 18–24 (`--tune-per-dim 3`) for a less noisy generalisation
+   signal; then attempt a genuinely convergent run.
+5. **Then the rest of the pipeline** toward run 2: spec writer front-end (the
    `/build-isaree-agent` skill), KB builder + citation-verification pass, packet
    builder, and rubric generation for an arbitrary brief.
 
