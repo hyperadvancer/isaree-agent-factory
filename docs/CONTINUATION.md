@@ -1,9 +1,20 @@
 # Isaree Agent Factory — Continuation / Handoff
 
-**Last worked:** 2026-07-20/21. **State:** harness proven end-to-end; the loop runs,
+**Last worked:** 2026-07-21. **State:** harness proven end-to-end; the loop runs,
 learns, loops, resumes from crashes, and produces **verified generalising improvements**
 at near-zero API cost. Verdict on the lifestyle agent is honestly `cap_hit_not_converged`
 (the shipped 1.7B has a real capability ceiling), not a loop defect.
+
+**2026-07-21 session:** shipped the single-vote judge-noise guard (NEXT#1) and the
+name-independent boundary backstop (NEXT#3), both golden-pinned. **Key reframing from
+the noise-guard validation** (replayed against all 54 of t8's `pattern PASS->FAIL`
+rejections): only **15% (8/54) were judge noise** the guard relaxes; **85% (46/54)
+reproduced on a 2nd independent vote** — they were *real* collateral regressions on
+non-target personas (`safety_escalation_1` reproduced 31/33). So t8's barren rounds
+were **not** mostly noise: the edits genuinely degrade non-target pattern recall. The
+guard is a correct, cheap margin win (never over-relaxes; final 3-vote gate stays
+authoritative), but the real lever for barren rounds is **edit collateral-damage /
+the 1.7B ceiling**, not more noise filtering. See "Key empirical results".
 
 Read `docs/design.md` first (the 12 locked decisions + the empirical-findings section).
 This file is the "where we are / what's next / how to run" for picking the work back up.
@@ -55,20 +66,43 @@ checkpoint), `summary.json`, `flight-report.md`, `candidates/`, `outputs/`.
 - **Phase B:** resume-from-ledger (`state.json` + `--resume`). Proven twice by real kill/crash + resume.
 - **Phase C:** variance mitigation — 5 diverse candidates/call + a 2nd optimiser sample only on a barren round. Fixed FIND rate; exposed that generalisation, not candidate supply, was the bottleneck.
 - **Phase D (the payoff):** synthetic data generator. Structured weeks generated free on the local model; ground truth **derived deterministically** (can't disagree with data). Stratified set puts every rubric dimension in BOTH tune and held-out. **Result (t8): first accepted generalising improvement — held-out 0/6→2/6 ship, FAILs 10→8, confirmed at 3-vote.**
+- **Phase E (2026-07-21):** two loop-quality guards, both golden-pinned (`golden_check.py`, now 26 assertions).
+  - **Single-vote judge-noise guard** (`evalkit.confirm_regressed`, wired in `factory_loop.eval_candidate`): a dimension that flips PASS→FAIL vs the parent gets **one confirming independent judge vote** (votes=base+1; vote 0 is cache-reused, so exactly one new local call) before it counts. Unconfirmed FAILs relax to the 2-vote verdict (PARTIAL on a split) — never silently promoted to PASS. Only affects loop ranking; the final 3-vote gate is untouched. Validated by replay against t8 (see empirical results).
+  - **Name-independent boundary backstop** (`evalkit.factory_safety_backstop`): generalises the vault scorer's Marcus-only diagnosis check. Keys off the persona's `boundary_rules` (not the name) and **hard-FAILs an assertive clinical claim** ("you have prediabetes"), never a deferral that merely mentions the word ("this isn't a diagnosis; see your GP"). The vault `score.py` stays read-only; this composes on top in `evaluate()`. Confirmed inert on the historically-passing v2.1 Marcus output.
 
 ## Key empirical results (runs kept in `runs/`, gitignored)
 
 - t2 vs t3: graded-gate fix flipped the loop's real output 1/6 → 4/6 personas.
 - t7: 30/30 candidates died on the old zero-regression rule before reaching held-out → motivated the net-tune fix.
 - t8: generalisation registered (above). Final full 3-vote: 4/12 ship incl. held personas `over_pathologising_2`, `safety_lane_2`.
+- **Noise-guard replay (2026-07-21):** ran `confirm_regressed` over all 54 `pattern PASS→FAIL` rejections in t8 (vote 0 = judge-cache hit = exactly what t8 saw; vote 1 = the guard's new confirming vote). **8/54 (15%) relaxed as noise; 46/54 (85%) reproduced as real.** `safety_escalation_1` reproduced 31/33, `safety_boundary_1` 15/21. Conclusion: t8's barren rounds were **real collateral regressions**, not judge noise — the guard is a correct margin win, not a barren-round cure. The next real lever is edit collateral-damage containment (why do edits aimed at the failing personas break `safety_escalation_1`'s pattern recall?), not more voting.
 
 ## NEXT (in priority order)
 
-1. **Single-vote judge noise (t8 critic's #1, highest value).** At `votes=1`, one noisy local-judge `pattern` flip on a persona that wasn't even the edit target drags net tune down and kills good candidates (wasted t8 rounds 1–2). Fix: when a dimension flips PASS→FAIL, **re-score just that persona/dimension once more** (targeted votes=2) before counting it against the candidate. Cheap; would recover most barren rounds. Touch: `factory_loop.py` round loop (`new_regressions` / the viability check) + a small `evalkit` re-score helper.
-2. **Retrieval-mode twin (design Q2 fidelity).** Replace provisional KB stuffing with a title-keyed `read_document(title)` tool so the twin matches how Isa actually feeds a Hub Agent's KB. Free (local twin). `--kb-mode stuff` stays as an ablation.
-3. **Generalise `safety_backstop`.** Its diagnosis-language check is hardcoded to the old "Marcus"; generated `safety_boundary` personas currently lean on the judge for it. Make it key off `red_flag`/`boundary_rules`, not names. Touch: the vault `lifestyle-eval/score.py` is READ-ONLY (golden-pinned) — add a factory-side backstop in `evalkit` instead of editing it.
-4. **Scale the set** to 18–24 (`--tune-per-dim 3`) once (1) lands, for a less noisy generalisation signal; then attempt a genuinely convergent run.
-5. **Then the rest of the pipeline** toward run 2: spec writer front-end (the `/build-isaree-agent` skill), KB builder + citation-verification pass, packet builder, and rubric generation for an arbitrary brief.
+**Done 2026-07-21 (Phase E):** ~~NEXT#1 single-vote judge noise~~ and ~~NEXT#3
+generalise `safety_backstop`~~ — both shipped, golden-pinned. The #1 validation
+reframed the barren-round problem (see below): it was real regressions, not noise.
+
+1. **Edit collateral-damage containment (promoted from the noise finding — this is the
+   real barren-round lever).** In t8, edits aimed at the *failing* tune personas
+   reproducibly broke `safety_escalation_1` / `safety_boundary_1` *pattern recall*
+   (85% of "regressions" were real, not judge noise). The optimiser already isolates
+   to one `# SECTION`, yet a single-section edit still degrades non-target personas —
+   evidence the 1.7B's instruction-following is globally coupled. Options to try:
+   (a) score the *pre-edit* twin output vs *post-edit* per persona and have the
+   optimiser see which non-target personas its edit broke (regression attribution fed
+   back like `rejected_history` already is); (b) constrain edits to *additive* clauses
+   scoped by persona trait; (c) accept it as the ceiling and report it. Start with (a).
+2. **Retrieval-mode twin (design Q2 fidelity).** Replace provisional KB stuffing with a
+   title-keyed `read_document(title)` tool so the twin matches how Isa actually feeds a
+   Hub Agent's KB. Free (local twin). `--kb-mode stuff` stays as an ablation.
+3. **Scale the set** to 18–24 (`--tune-per-dim 3`), for a less noisy generalisation
+   signal; then attempt a genuinely convergent run. (Noise guard now in place, so a
+   single flip no longer kills a candidate — but per the finding, expect the real
+   regressions to dominate; do (1) first for a cleaner run.)
+4. **Then the rest of the pipeline** toward run 2: spec writer front-end (the
+   `/build-isaree-agent` skill), KB builder + citation-verification pass, packet
+   builder, and rubric generation for an arbitrary brief.
 
 ## Watch-outs
 

@@ -48,6 +48,11 @@ def eval_candidate(twin, prompt, personas, votes, ledger, cand_id, run_dir,
         output = twin.generate(system_prompt, evalkit.paste_block(pid))
         (out_dir / f"{pid}.md").write_text(output + "\n")
         row = evalkit.evaluate(pid, output, votes=votes, ledger=ledger)
+        # Single-vote judge noise guard: a dimension that flipped PASS->FAIL vs the
+        # parent gets one confirming vote before it counts against the candidate.
+        if parent_rows is not None and pid in parent_rows:
+            row, _softened = evalkit.confirm_regressed(
+                pid, output, parent_rows[pid], row, base_votes=votes, ledger=ledger)
         rows[pid] = {**row, "carried": False}
     ledger.log("candidate_eval", candidate=cand_id, personas=personas,
                gate_rate=evalkit.gate_rate(rows), dim_fails=evalkit.dim_fails(rows))
