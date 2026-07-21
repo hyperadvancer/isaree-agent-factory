@@ -3,6 +3,7 @@
 prompt. The driver applies edits verbatim; an edit that does not match exactly
 once, or that busts the prompt budget, disqualifies its candidate."""
 import json
+import os
 import re
 import subprocess
 from collections import Counter, defaultdict
@@ -91,7 +92,9 @@ def _build_prompt(prompt_text, tune_rows, tune_outputs, history, n_candidates=3)
             f"Agent output:\n{tune_outputs[pid]}\n"
         )
     feedback, burned = _render_history(history)
-    collateral, protected = _render_collateral(history)
+    # FACTORY_COLLATERAL=0 ablates the collateral-damage block (Phase F) for A/B runs.
+    collateral_on = os.environ.get("FACTORY_COLLATERAL", "1") != "0"
+    collateral, protected = _render_collateral(history) if collateral_on else ("", set())
     burned_note = ""
     if burned:
         burned_note = (f"\nDimensions where a fix has already failed once: {sorted(burned)}. "
