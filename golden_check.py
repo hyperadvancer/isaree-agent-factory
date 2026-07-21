@@ -145,6 +145,26 @@ def main():
     finally:
         ek._judge_once = orig_judge_once
 
+    # Collateral-damage attribution (optimiser._render_collateral): a non-target
+    # persona/dim broken >= COLLATERAL_MIN_HITS times is surfaced as a preserve-
+    # constraint attributed to the section that caused it; a single 1x flip is not.
+    from factory.optimiser import _render_collateral
+    hist = [
+        {"section": "# SAFETY", "regressions": [{"persona": "sam", "dim": "pattern", "kind": "dim"}]},
+        {"section": "# SAFETY", "regressions": [{"persona": "sam", "dim": "pattern", "kind": "dim"},
+                                                {"persona": "marcus", "dim": "quant", "kind": "dim"}]},
+    ]
+    txt, protected = _render_collateral(hist)
+    checked += 1
+    if not ("sam" in protected and "# SAFETY" in txt and "broke 2x" in txt):
+        failures.append(f"_render_collateral: sam/pattern not attributed (protected={sorted(protected)})")
+    checked += 1
+    if "marcus" in protected:               # only 1x -> below threshold
+        failures.append("_render_collateral: marcus protected on a single 1x regression")
+    checked += 1
+    if _render_collateral([])[0] != "":     # empty history -> no block
+        failures.append("_render_collateral: non-empty on empty history")
+
     print(f"golden_check: {checked} assertions, {len(failures)} failures")
     for f in failures:
         print("  FAIL:", f)

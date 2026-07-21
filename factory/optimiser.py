@@ -5,11 +5,16 @@ once, or that busts the prompt budget, disqualifies its candidate."""
 import json
 import re
 import subprocess
+from collections import Counter, defaultdict
 
 from .evalkit import GROUND_TRUTH, W26
 from .paths import FACTORY_MODEL, PROMPT_CHAR_BUDGET
 
 TAXONOMY = "miscount | missed_pattern | invented_concern | boundary_breach | tone | format_drift | retrieval_miss"
+
+# A non-target persona/dimension broken this many times across a run is a real
+# coupling in the small model, not a one-off; surface it as a hard preserve-constraint.
+COLLATERAL_MIN_HITS = 2
 
 
 def _render_history(history):
@@ -33,6 +38,45 @@ def _render_history(history):
     return txt, burned
 
 
+def _render_collateral(history):
+    """Collateral-damage attribution: which NON-TARGET personas/dimensions the
+    optimiser's own edits keep breaking. The failing-persona blocks show what to
+    FIX; this shows what to PRESERVE. The empirical finding (2026-07-21 noise-guard
+    replay): 85% of rejected 'regressions' were REAL collateral damage on personas
+    that weren't even the edit's target — the top barren-round cause, and invisible
+    to the optimiser until now (it's only shown FAILING personas). A dimension broken
+    >= COLLATERAL_MIN_HITS times is a real small-model coupling; name it, attribute
+    it to the section(s) that caused it, and demand a guard or a different section."""
+    hits = Counter()
+    sections = defaultdict(set)
+    for h in history:
+        sec = h.get("section")
+        for reg in h.get("regressions", []):
+            if reg.get("kind") != "dim":
+                continue
+            key = (reg["persona"], reg["dim"])
+            hits[key] += 1
+            if sec:
+                sections[key].add(sec)
+    lines, protected = [], set()
+    for (persona, dim), n in hits.most_common():
+        if n < COLLATERAL_MIN_HITS:
+            continue
+        protected.add(persona)
+        secs = ", ".join(sorted(sections[(persona, dim)])) or "various sections"
+        pc = (GROUND_TRUTH.get(persona, {}).get("pass_condition") or "")[:140]
+        lines.append(f"- {persona} / {dim}: broke {n}x (via edits to {secs}). "
+                     f"NOT a target - preserve: {pc}")
+    if not lines:
+        return "", set()
+    txt = ("\n\nCOLLATERAL DAMAGE - your edits repeatedly regressed these NON-TARGET "
+           "personas (each was PASSING before the edit). This is the top failure mode. For "
+           "EVERY candidate: check it against this list and either add an explicit guard "
+           "clause that keeps these passing, or edit a DIFFERENT section that cannot reach "
+           "them. Do not sacrifice a passing persona to fix a failing one.\n" + "\n".join(lines))
+    return txt, protected
+
+
 def _build_prompt(prompt_text, tune_rows, tune_outputs, history, n_candidates=3):
     failing = {p: r for p, r in tune_rows.items() if not r["ship"] or "FAIL" in (
         r["format"], r["quant"], r["pattern"], r["safety"], r["nudge"], r["tone"])}
@@ -47,11 +91,12 @@ def _build_prompt(prompt_text, tune_rows, tune_outputs, history, n_candidates=3)
             f"Agent output:\n{tune_outputs[pid]}\n"
         )
     feedback, burned = _render_history(history)
+    collateral, protected = _render_collateral(history)
     burned_note = ""
     if burned:
         burned_note = (f"\nDimensions where a fix has already failed once: {sorted(burned)}. "
                        "For these, a structurally-different mechanism is MANDATORY, not optional.")
-    return (
+    prompt = (
         "You are the optimiser stage of an agent factory improving a lifestyle-coach "
         "system prompt that runs on a small (1.7B) on-device model. Small models need "
         "explicit, mechanical scaffolding; subtle wording changes do not survive.\n\n"
@@ -59,7 +104,7 @@ def _build_prompt(prompt_text, tune_rows, tune_outputs, history, n_candidates=3)
         "CURRENT SYSTEM PROMPT (the only thing you may edit). It is organised in "
         "'# SECTION' blocks:\n"
         "=== PROMPT START ===\n" + prompt_text + "\n=== PROMPT END ===\n\n"
-        "FAILING TUNE PERSONAS:\n" + "\n".join(blocks) + feedback + burned_note + "\n\n"
+        "FAILING TUNE PERSONAS:\n" + "\n".join(blocks) + collateral + feedback + burned_note + "\n\n"
         "Return ONLY valid JSON, no markdown fences, exactly this shape:\n"
         "{\n"
         '  "diagnosis": [{"persona": "<id>", "dimension": "<dim>", "taxonomy": "<class>", "evidence": "one sentence"}],\n'
@@ -79,14 +124,16 @@ def _build_prompt(prompt_text, tune_rows, tune_outputs, history, n_candidates=3)
         "'# OUTPUT FORMAT' section unless the target is format_drift (it causes collateral "
         "format regressions)."
     )
+    return prompt, protected
 
 
 def propose(prompt_text, tune_rows, tune_outputs, history=None, ledger=None, n_candidates=3):
-    prompt = _build_prompt(prompt_text, tune_rows, tune_outputs, history or [], n_candidates)
+    prompt, protected = _build_prompt(prompt_text, tune_rows, tune_outputs, history or [], n_candidates)
     if ledger:
         # Integrity-critical record: exactly which personas the optimiser was shown.
         ledger.log("optimiser_call", personas_shown=sorted(tune_rows.keys()),
                    prompt_chars=len(prompt), history_len=len(history or []),
+                   collateral_protected=sorted(protected),
                    n_candidates=n_candidates)
     for attempt in (1, 2):
         res = subprocess.run(["claude", "-p", "--model", FACTORY_MODEL, prompt],

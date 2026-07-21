@@ -64,11 +64,16 @@ def tune_key(rows, tune):
     return (sum(1 for r in sub.values() if r["ship"]), -evalkit.dim_fails(sub))
 
 
-def reject_record(cid, cand, reason):
+def reject_record(cid, cand, reason, regressions=None):
     """Structured rejection memory fed back to the optimiser: the exact mechanism
-    tried (edits) + why it failed, so it switches mechanism instead of re-proposing."""
+    tried (edits) + why it failed, so it switches mechanism instead of re-proposing.
+    Also carries the edited `section` and the structured `regressions` this edit
+    caused, so the optimiser can be told which NON-TARGET personas its edits keep
+    breaking (collateral-damage attribution — see optimiser._render_collateral)."""
     return {"id": cid, "targets": cand.get("taxonomy_targets", []),
-            "edits": cand.get("edits", []), "reason": reason}
+            "section": cand.get("target_section"),
+            "edits": cand.get("edits", []), "reason": reason,
+            "regressions": regressions or []}
 
 
 def save_state(run_dir, **state):
@@ -89,15 +94,25 @@ def held_key(rows, held):
 
 
 def new_regressions(parent_rows, cand_rows, personas):
+    """Structured regressions vs the parent: per-dimension PASS->FAIL flips (the
+    attributable collateral signal) and ship losses. Dicts, not strings, so the
+    optimiser can be told exactly which non-target personas/dimensions its edits
+    keep breaking (fmt_regressions renders them for the human-readable reason)."""
     regs = []
     for pid in personas:
         p, c = parent_rows[pid], cand_rows[pid]
         if p["ship"] and not c["ship"]:
-            regs.append(f"{pid}: ship YES->no")
+            regs.append({"persona": pid, "dim": "ship", "kind": "ship"})
         for d in GATE_DIMS:
             if p[d] == "PASS" and c[d] == "FAIL":
-                regs.append(f"{pid}: {d} PASS->FAIL")
+                regs.append({"persona": pid, "dim": d, "kind": "dim"})
     return regs
+
+
+def fmt_regressions(regs):
+    return "; ".join(
+        f"{r['persona']}: {'ship YES->no' if r['kind'] == 'ship' else r['dim'] + ' PASS->FAIL'}"
+        for r in regs)
 
 
 def main():
@@ -216,8 +231,8 @@ def main():
                     viable.append((cid, new_prompt, rows, regs, cand))
                 else:
                     reason = ("net tune not improved" +
-                              (f" (regressions: {'; '.join(regs)})" if regs else ""))
-                    rejected_history.append(reject_record(cid, cand, reason))
+                              (f" (regressions: {fmt_regressions(regs)})" if regs else ""))
+                    rejected_history.append(reject_record(cid, cand, reason, regressions=regs))
                     ledger.log("candidate_rejected", candidate=cid, reason=reason)
             if viable:
                 break   # got a viable candidate; don't spend a 2nd optimiser sample
