@@ -1,5 +1,7 @@
 # Isaree Agent Factory
 
+![Isaree Agent Factory — building better agents for better care](docs/assets/isaree-agent-factory-cover.png)
+
 An agent factory for [Isaree](https://docs.alpha.isaree.ai): Bart describes an agent in one
 free-text brief; a pipeline writes the spec, builds the knowledge base, generates synthetic
 test data with planted ground truth, runs the agent in a **local twin** of the Isaree
@@ -39,8 +41,13 @@ Requires the `claude` CLI on PATH (judge + optimiser + critic run as `claude -p`
 .venv/bin/python3 factory_report.py --run-id t1   # flight report + critic
 ```
 
-## Status (2026-07-20)
+## Status (2026-07-21)
 
-Walking skeleton + T1 harness built. Twin fidelity: greedy decoding, thinking off,
-8K context budget enforced; KB injection is provisional full-context stuffing — the
-tool-based retrieval twin (per the Isaree docs' KB mechanism) lands with factory run 1.
+Harness proven end-to-end: the loop runs, learns, resumes from crashes, and produces
+verified generalising improvements at near-zero API cost. Phases E (judge-noise guard
++ name-independent boundary backstop) and F (collateral-damage attribution, which cured
+the "barren rounds") are in. Twin fidelity: greedy decoding, thinking off, 8K context
+budget enforced; KB injection is provisional full-context stuffing — the tool-based
+retrieval twin (per the Isaree docs' KB mechanism) lands with factory run 1.
+
+See `docs/CONTINUATION.md` for the live state, empirical results, and next steps.
