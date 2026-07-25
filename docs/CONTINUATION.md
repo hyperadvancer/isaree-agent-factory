@@ -163,6 +163,17 @@ held-out (0.50 -> 0.33).
    `/build-isaree-agent` skill), KB builder + citation-verification pass, packet
    builder, and rubric generation for an arbitrary brief.
 
+## Standing practice: document as you build (Bart's rule, 2026-07-25)
+
+Every phase/session that lands in this repo also lands its documentation, in the same
+commit or the same session — not super detailed, but enough for another builder to get:
+**purpose** (what this piece is for), **usage** (how to run/operate it), **rationale**
+(why it is built this way, incl. the decisions considered and rejected), **pitfalls**
+(what bit us; what will bite them), and **opportunities** (what this enables next).
+Homes: `README.md` (status + entry points), `running-the-factory.md` (operator
+workflow), `design.md` (locked decisions), `methodology-and-findings.md` (plain-language
+story + budgets), this file (live state). A phase without its documentation is not done.
+
 ## Watch-outs
 
 - `golden_check.py` must be run WITHOUT `FACTORY_PERSONA_SET` (it validates the canonical W26 scorer against the vault set).
