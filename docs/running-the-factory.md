@@ -1,0 +1,107 @@
+# Running the factory — operator's guide
+
+How to operate the loop as it exists today. This is not the end-user manual
+(that arrives with the brief-to-packet front-end); it is for someone with
+repo access who wants to run, resume, and read a factory run. For the design
+rationale see `design.md`; for live state and watch-outs see `CONTINUATION.md`.
+
+## Prerequisites
+
+- **A Mac with Apple silicon.** The agent-under-test runs locally via mlx-lm;
+  the exact shipped checkpoint (`lmstudio-community/Qwen3-1.7B-MLX-4bit`)
+  downloads itself from Hugging Face on first run.
+- **LM Studio** running its local server on `http://localhost:1234` with the
+  judge/generator model loaded: `gemma-4-26b-a4b-it-mlx`. The judge and the
+  synthetic-data generator both use it, for free. (No LM Studio? Set
+  `JUDGE_BACKEND=claude` to judge via the API instead: it works, but this is
+  the cost bomb the local judge exists to avoid.)
+- **The `claude` CLI on PATH, authenticated.** The optimiser and the post-run
+  critic are `claude -p` calls: 3-7 per run, the only paid part.
+- **`uv`** for the Python environment (`uv sync` creates `.venv`).
+- **The BartOS vault**, readable at `$BARTOS_VAULT` (default
+  `~/Obsidian/BartOS`). The canonical eval kit (scorer, ground truth, judge
+  prompt, baseline agent prompt, KB documents) is read from the vault, never
+  copied. **Without the vault the factory does not run.** If you have repo
+  access but not vault access, you can read runs and reports but not execute;
+  vendoring the eval kit into the repo is a known, unmade decision.
+
+## The standard workflow
+
+```sh
+cd ~/gits/isaree-agent-factory && uv sync
+export BARTOS_VAULT=~/Obsidian/BartOS
+
+# 1. Pin the scorer (ALWAYS first, and always WITHOUT FACTORY_PERSONA_SET).
+#    Must report 0 failures; if it drifts, stop and find out why.
+.venv/bin/python3 golden_check.py
+
+# 2. (Once) generate a stratified persona set with the honest 3-way split:
+#    tune (optimiser sees) / dev (acceptance gate) / held_out (true test,
+#    scored once, after selection). Local and free, ~5 min.
+.venv/bin/python3 gen_personas.py --out sets/lifestyle-18.json
+
+# 3. Run the loop. ~30-50 min wall-clock on an 18-persona set, almost all of
+#    it local compute; a --smoke run checks the plumbing in a couple of minutes.
+FACTORY_PERSONA_SET=sets/lifestyle-18.json .venv/bin/python3 factory_loop.py --run-id t11
+
+# 4. Report: run story, integrity checks, cost table, one paid critic call
+#    (skip the critic with --no-critic).
+FACTORY_PERSONA_SET=sets/lifestyle-18.json .venv/bin/python3 factory_report.py --run-id t11
+
+# Crashed or killed? Resume for free (ledger checkpoint + content caches):
+FACTORY_PERSONA_SET=sets/lifestyle-18.json .venv/bin/python3 factory_loop.py --run-id t11 --resume
+```
+
+Run artefacts land in `runs/<id>/` (gitignored): `ledger.jsonl` is the
+append-only truth, `summary.json` the machine-readable result,
+`flight-report.md` the human story, `candidates/` and `outputs/` the prompts
+and agent outputs. Keep `runs/` locally; it is what `--resume` resumes from.
+
+Running an A/B on a new lever: put the lever behind an env flag, list the runs
+in `ab_driver.sh` (n>=3 per arm, only the flag differing), then aggregate with
+`ab_aggregate.py`. Never conclude from a single run or a multi-variable
+comparison; this rule exists because it caught us once.
+
+## Reading a flight report
+
+- **Verdict.** `converged` (two consecutive clean gate rounds) or
+  `cap_hit_not_converged` (ran out of rounds: usually the 1.7B ceiling, a
+  finding rather than a failure).
+- **Split mode.** `3way` means the held-out numbers are honest (held touched
+  once, after selection). `legacy_2way` means held doubled as the acceptance
+  gate and its rate is optimistically biased; the report says so explicitly.
+- **The held delta.** "Objective met" compares baseline vs final on held-out.
+  In a 3-way run both are measured post-selection, so a negative delta is real
+  information: the loop over-fitted (this happened in t10: 0.50 -> 0.33).
+- **Integrity checks.** All should be green: optimiser never saw dev/held,
+  held first touched at final verification, gate FAILs never raised by an
+  accepted candidate, carried passes survived the final fresh re-run, no
+  unreviewed borderline safety verdicts. A red check is the report catching
+  something; read its note before trusting the run's numbers.
+- **Cost table.** Twin and judge calls are local and free; the only paid rows
+  are the optimiser (and critic) calls.
+
+## Environment variables
+
+| Variable | Default | What it does |
+|---|---|---|
+| `BARTOS_VAULT` | `~/Obsidian/BartOS` | Where the canonical eval kit is read from |
+| `FACTORY_PERSONA_SET` | (unset) | Path to a generated persona set; unset = canonical 6-persona vault set (legacy 2-way) |
+| `FACTORY_MODEL` | `claude-sonnet-5` | Optimiser + critic model (via `claude -p`) |
+| `JUDGE_BACKEND` | `lmstudio` | `lmstudio` (free, local) or `claude` (paid fallback) |
+| `JUDGE_MODEL` | `gemma-4-26b-a4b-it-mlx` | Judge + data-generator model |
+| `LMSTUDIO_URL` | `http://localhost:1234/v1/chat/completions` | Local server endpoint |
+| `JUDGE_TEMP` | `0.4` | Judge temperature (>0 so majority voting has signal) |
+| `FACTORY_COLLATERAL` | `0` | Phase F collateral attribution; leave OFF (A/B-refuted), it exists for future redesign work |
+
+## Do not
+
+- Do not edit the vault eval kit (`lifestyle-eval/score.py`,
+  `ground_truth.json`, `judge_prompt.md`): it is canonical and golden-pinned;
+  the factory composes on top of it in `factory/evalkit.py`.
+- Do not run `golden_check.py` with `FACTORY_PERSONA_SET` set: it validates
+  the canonical scorer against the vault set.
+- Do not let held-out anywhere near selection. The "Held-out scored only after
+  selection" integrity check must stay green; every candidate id touching held
+  starts with `final`.
+- Do not ship a new lever as default without a flag-only A/B, n>=3 per arm.

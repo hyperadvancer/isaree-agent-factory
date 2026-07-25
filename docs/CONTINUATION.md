@@ -38,6 +38,8 @@ noise-guard replay finding stands (85% of t8's flips were real, not noise), but 
 
 Read `docs/design.md` first (the 12 locked decisions + the empirical-findings section).
 This file is the "where we are / what's next / how to run" for picking the work back up.
+Operating instructions (prerequisites, workflow, report-reading, env vars) live in
+`docs/running-the-factory.md`; keep it in sync when the interface changes.
 
 ## What the factory is
 

@@ -13,6 +13,8 @@ Canonical design document: `docs/design.md` (mirrored from the BartOS vault,
 `outputs/2026-07/2026-W30/2026-07-20-isaree-agent-factory-design.md`).
 Plain-language build story: `docs/methodology-and-findings.md` (method, what
 went well, what didn't, what surprised us, and loose time/token budgets).
+Operator's guide: `docs/running-the-factory.md` (prerequisites, the run
+workflow, reading a flight report, env-var reference).
 
 ## Layout
 
