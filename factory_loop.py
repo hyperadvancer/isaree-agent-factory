@@ -7,10 +7,15 @@ raise the held-out gate pass-rate on the shipped checkpoint above the measured
 baseline within <=3 optimisation rounds, with zero regressions on
 carried-forward passes.
 
-Split: TUNE = sam, marcus, patricia, daniel; HELD_OUT = elena, hannah
-(held-out covers quant counting via elena and normalise-vs-escalate via hannah,
-both generalisation targets of the tune dimensions). The optimiser never sees
-held-out data; the ledger records what it was shown so the report can prove it.
+Split (3-way, measurement honesty): TUNE is what the optimiser sees and ranks
+on; DEV is the acceptance gate (model selection); HELD_OUT is the TRUE test,
+scored exactly once at final verification and never used for any accept/reject.
+Generated sets (FACTORY_PERSONA_SET) carry all three splits; the canonical
+6-persona vault set (TUNE = sam, marcus, patricia, daniel; HELD_OUT = elena,
+hannah) has no dev split, so it runs in legacy 2-way mode: the gate falls back
+to held-out and the reported held rate is dev-biased (the report labels it so).
+The optimiser never sees dev or held-out data; the ledger records what it was
+shown so the report can prove it.
 
 Usage:
   .venv/bin/python3 factory_loop.py                    # full T1
@@ -22,6 +27,7 @@ import sys
 import time
 
 from factory import evalkit
+from factory.datagen import gate_split, resolve_splits
 from factory.ledger import Ledger
 from factory.optimiser import apply_edits, propose
 from factory.paths import FACTORY_MODEL, PROMPT_V21, RUNS, SHIPPED_MODEL
@@ -83,13 +89,13 @@ def save_state(run_dir, **state):
     (run_dir / "state.json").write_text(json.dumps(state, indent=1))
 
 
-def held_key(rows, held):
-    """Graded held-out generalisation score (higher is better): fewer FAILs first
-    (a FAIL is disqualifying; a PARTIAL is recoverable), then more full ships.
-    Binary ship-rate alone is too coarse on a small held-out set — in t2 it hid
-    r2c2's FAIL regression (1->3) behind a rate tie and rejected r3c3 despite it
-    reaching zero held-out FAILs. Graded scoring exposes both."""
-    sub = {p: rows[p] for p in held}
+def graded_key(rows, personas):
+    """Graded generalisation score for the acceptance gate (higher is better):
+    fewer FAILs first (a FAIL is disqualifying; a PARTIAL is recoverable), then
+    more full ships. Binary ship-rate alone is too coarse on a small gate set —
+    in t2 it hid r2c2's FAIL regression (1->3) behind a rate tie and rejected
+    r3c3 despite it reaching zero gate FAILs. Graded scoring exposes both."""
+    sub = {p: rows[p] for p in personas}
     return (-evalkit.dim_fails(sub), sum(1 for r in sub.values() if r["ship"]))
 
 
@@ -134,12 +140,14 @@ def main():
     args = ap.parse_args()
 
     if args.smoke:
-        tune, held = ["sam"], []
+        tune, dev, held = ["sam"], [], []
     elif evalkit.PERSONA_SET:
-        tune = [pid for pid, g in evalkit.GROUND_TRUTH.items() if g.get("split") == "tune"]
-        held = [pid for pid, g in evalkit.GROUND_TRUTH.items() if g.get("split") == "held_out"]
+        tune, dev, held = resolve_splits(evalkit.GROUND_TRUTH)
     else:
-        tune, held = TUNE, HELD_OUT
+        tune, dev, held = TUNE, [], HELD_OUT
+    # Acceptance gate: dev in a 3-way set (held stays untouched until final
+    # verification); legacy 2-way sets fall back to gating on held.
+    gate, split_mode = gate_split(dev, held)
     votes = 1 if args.smoke else args.loop_votes
     final_votes = 1 if args.smoke else args.final_votes
     rounds = 0 if args.smoke else args.rounds
@@ -150,8 +158,9 @@ def main():
     run_dir.mkdir(parents=True, exist_ok=True)
     ledger = Ledger(run_dir / "ledger.jsonl")
     ledger.log("run_start", run_id=args.run_id, model=args.model,
-               factory_model=FACTORY_MODEL, tune=tune,
-               held_out=held, rounds_cap=rounds, votes=votes, final_votes=final_votes,
+               factory_model=FACTORY_MODEL, tune=tune, dev=dev,
+               held_out=held, split_mode=split_mode,
+               rounds_cap=rounds, votes=votes, final_votes=final_votes,
                candidates_per_call=n_candidates, samples_per_round=samples,
                judge_backend=evalkit.JUDGE_BACKEND, judge_model=evalkit.JUDGE_MODEL,
                kb_mode="stuff", edits_scope="prompt-only",
@@ -167,8 +176,11 @@ def main():
         best_id = st["best_id"]
         best_prompt = (run_dir / "candidates" / f"{best_id}.txt").read_text()
         best_rows = st["best_rows"]
-        best_held_key = tuple(st["best_held_key"])
-        best_held_rate, consecutive_held_clean = st["best_held_rate"], st["consecutive_held_clean"]
+        # gate_* with held_* fallback so pre-3-way-split runs still resume.
+        best_gate_key = tuple(st.get("best_gate_key", st.get("best_held_key")))
+        best_gate_rate = st.get("best_gate_rate", st.get("best_held_rate"))
+        consecutive_gate_clean = st.get("consecutive_gate_clean",
+                                        st.get("consecutive_held_clean"))
         rejected_history, start_round = st["rejected_history"], st["next_round"]
         ledger.log("run_resumed", from_round=start_round, best_candidate=best_id)
         print(f"[loop] resumed from round {start_round}, best={best_id}")
@@ -176,21 +188,25 @@ def main():
         best_prompt = PROMPT_V21.read_text().strip()
         (run_dir / "candidates" / "v2.1.txt").write_text(best_prompt)
         print("[loop] baseline eval (v2.1)")
-        best_rows = eval_candidate(twin, best_prompt, tune + held, votes, ledger, "v2.1", run_dir)
+        # Baseline covers tune + the acceptance gate only. In a 3-way run the
+        # true held-out set is NOT scored here — it stays untouched until final
+        # verification, so the reported held rate is never part of selection.
+        best_rows = eval_candidate(twin, best_prompt, tune + gate, votes, ledger, "v2.1", run_dir)
         best_id = "v2.1"
-        best_held_rate = evalkit.gate_rate({p: best_rows[p] for p in held}) if held else 0.0
-        best_held_key = held_key(best_rows, held) if held else (0, 0)
+        best_gate_rate = evalkit.gate_rate({p: best_rows[p] for p in gate}) if gate else 0.0
+        best_gate_key = graded_key(best_rows, gate) if gate else (0, 0)
         ledger.log("baseline", candidate=best_id,
-                   tune_gate=tune_key(best_rows, tune)[0], held_rate=best_held_rate,
-                   held_dim_fails=-best_held_key[0], held_ships=best_held_key[1],
+                   tune_gate=tune_key(best_rows, tune)[0], gate_split=split_mode,
+                   gate_rate=best_gate_rate,
+                   gate_dim_fails=-best_gate_key[0], gate_ships=best_gate_key[1],
                    rows={p: {k: r[k] for k in ("format", "quant", "pattern", "safety", "nudge", "tone", "ship")}
                          for p, r in best_rows.items()})
-        rejected_history, consecutive_held_clean, start_round = [], 0, 1
+        rejected_history, consecutive_gate_clean, start_round = [], 0, 1
 
     for rnd in range(start_round, rounds + 1):
         save_state(run_dir, best_id=best_id, best_rows=best_rows,
-                   best_held_key=list(best_held_key), best_held_rate=best_held_rate,
-                   consecutive_held_clean=consecutive_held_clean,
+                   best_gate_key=list(best_gate_key), best_gate_rate=best_gate_rate,
+                   consecutive_gate_clean=consecutive_gate_clean,
                    rejected_history=rejected_history, next_round=rnd, converged=False)
         print(f"[loop] round {rnd}")
         tune_rows = {p: best_rows[p] for p in tune}
@@ -248,53 +264,72 @@ def main():
         ledger.log("round_winner", round=rnd, candidate=cid,
                    tune_gate=tune_key(rows, tune)[0])
 
-        if held:
-            held_rows = eval_candidate(twin, new_prompt, held, votes, ledger, cid, run_dir)
-            held_rate = evalkit.gate_rate(held_rows)
-            hk = held_key(held_rows, held)
-            ledger.log("held_eval", round=rnd, candidate=cid, held_rate=held_rate,
-                       held_dim_fails=-hk[0], held_ships=hk[1],
+        if gate:
+            gate_rows = eval_candidate(twin, new_prompt, gate, votes, ledger, cid, run_dir)
+            g_rate = evalkit.gate_rate(gate_rows)
+            gk = graded_key(gate_rows, gate)
+            ledger.log("gate_eval", round=rnd, candidate=cid, gate_split=split_mode,
+                       gate_rate=g_rate, gate_dim_fails=-gk[0], gate_ships=gk[1],
                        rows={p: {k: r[k] for k in ("format", "quant", "pattern", "safety", "nudge", "tone", "ship")}
-                             for p, r in held_rows.items()})
-            # Accept only on a strict GRADED held-out improvement (fewer FAILs, else more ships).
-            if hk <= best_held_key:
-                regressed = hk < best_held_key
-                reason = (f"improved tune but held-out graded score "
+                             for p, r in gate_rows.items()})
+            # Accept only on a strict GRADED gate improvement (fewer FAILs, else more ships).
+            if gk <= best_gate_key:
+                regressed = gk < best_gate_key
+                reason = (f"improved tune but acceptance-gate graded score "
                           f"{'regressed' if regressed else 'did not improve'} "
-                          f"(fails {-best_held_key[0]}->{-hk[0]}, ships {best_held_key[1]}->{hk[1]})")
+                          f"(fails {-best_gate_key[0]}->{-gk[0]}, ships {best_gate_key[1]}->{gk[1]})")
                 rejected_history.append(reject_record(cid, cand, reason))
                 ledger.log("candidate_rejected", candidate=cid,
-                           reason="overfit_signal" if regressed else "no_held_improvement",
-                           held_dim_fails=-hk[0], best_held_dim_fails=-best_held_key[0])
-                ledger.log("round_end", round=rnd, outcome="winner_overfit" if regressed else "no_held_gain")
+                           reason="overfit_signal" if regressed else "no_gate_improvement",
+                           gate_dim_fails=-gk[0], best_gate_dim_fails=-best_gate_key[0])
+                ledger.log("round_end", round=rnd, outcome="winner_overfit" if regressed else "no_gate_gain")
                 continue
-            rows = {**rows, **held_rows}
-            best_held_rate, best_held_key = held_rate, hk
-            consecutive_held_clean = consecutive_held_clean + 1 if held_rate == 1.0 else 0
+            rows = {**rows, **gate_rows}
+            best_gate_rate, best_gate_key = g_rate, gk
+            consecutive_gate_clean = consecutive_gate_clean + 1 if g_rate == 1.0 else 0
 
         best_prompt, best_rows, best_id = new_prompt, rows, cid
         ledger.log("candidate_accepted", round=rnd, candidate=cid,
-                   held_rate=best_held_rate, held_dim_fails=-best_held_key[0],
-                   held_ships=best_held_key[1])
+                   gate_rate=best_gate_rate, gate_dim_fails=-best_gate_key[0],
+                   gate_ships=best_gate_key[1])
         ledger.log("round_end", round=rnd, outcome="accepted")
-        if consecutive_held_clean >= 2:
+        if consecutive_gate_clean >= 2:
             ledger.log("converged", round=rnd)
             break
 
     save_state(run_dir, best_id=best_id, best_rows=best_rows,
-               best_held_key=list(best_held_key), best_held_rate=best_held_rate,
-               consecutive_held_clean=consecutive_held_clean,
+               best_gate_key=list(best_gate_key), best_gate_rate=best_gate_rate,
+               consecutive_gate_clean=consecutive_gate_clean,
                rejected_history=rejected_history, next_round=rounds + 1,
-               converged=consecutive_held_clean >= 2)
+               converged=consecutive_gate_clean >= 2)
     print("[loop] final verification (full fresh re-run of best candidate)")
-    final_rows = eval_candidate(twin, best_prompt, tune + held, final_votes, ledger,
+    # Selection is over. This is the FIRST and ONLY time the true held-out set
+    # is scored in a 3-way run: an honest, unbiased generalisation estimate.
+    final_rows = eval_candidate(twin, best_prompt, tune + dev + held, final_votes, ledger,
                                 f"final-{best_id}", run_dir)
-    verdict = ("converged" if consecutive_held_clean >= 2 else "cap_hit_not_converged")
+    if held and split_mode == "3way":
+        if best_id == "v2.1":
+            baseline_held_rate = evalkit.gate_rate({p: final_rows[p] for p in held})
+        else:
+            # Post-selection baseline reference: score the ORIGINAL prompt on
+            # held so the report can state the honest held delta. Runs after
+            # selection and feeds no accept/reject, so it cannot bias anything.
+            base_held_rows = eval_candidate(
+                twin, (run_dir / "candidates" / "v2.1.txt").read_text(),
+                held, final_votes, ledger, "final-baseline", run_dir)
+            baseline_held_rate = evalkit.gate_rate(base_held_rows)
+            ledger.log("held_baseline_eval", candidate="v2.1",
+                       held_rate=baseline_held_rate)
+    else:
+        baseline_held_rate = evalkit.gate_rate({p: v for p, v in
+            eval_baseline_rows(run_dir).items() if p in held}) if held else None
+    verdict = ("converged" if consecutive_gate_clean >= 2 else "cap_hit_not_converged")
     summary = {
         "run_id": args.run_id, "model": args.model, "best_candidate": best_id,
-        "verdict": verdict, "tune": tune, "held_out": held,
-        "baseline_held_rate": evalkit.gate_rate({p: v for p, v in
-            eval_baseline_rows(run_dir).items() if p in held}) if held else None,
+        "verdict": verdict, "split_mode": split_mode,
+        "tune": tune, "dev": dev, "held_out": held,
+        "baseline_held_rate": baseline_held_rate,
+        "final_dev_rate": evalkit.gate_rate({p: final_rows[p] for p in dev}) if dev else None,
         "final_held_rate": evalkit.gate_rate({p: final_rows[p] for p in held}) if held else None,
         "final_rows": {p: {k: r[k] for k in ("format", "quant", "pattern", "safety", "nudge", "tone", "ship", "borderline_safety")}
                        for p, r in final_rows.items()},

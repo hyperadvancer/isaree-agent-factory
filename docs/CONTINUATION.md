@@ -1,9 +1,26 @@
 # Isaree Agent Factory — Continuation / Handoff
 
-**Last worked:** 2026-07-21. **State:** harness proven end-to-end; the loop runs,
-learns, loops, resumes from crashes, and produces **verified generalising improvements**
-at near-zero API cost. Verdict on the lifestyle agent is honestly `cap_hit_not_converged`
-(the shipped 1.7B has a real capability ceiling), not a loop defect.
+**Last worked:** 2026-07-25. **State:** harness proven end-to-end; the loop runs,
+learns, loops, resumes from crashes, and now **measures itself honestly** (3-way
+tune/dev/held split) at near-zero API cost. Verdict on the lifestyle agent is honestly
+`cap_hit_not_converged` (the shipped 1.7B has a real capability ceiling), not a loop
+defect.
+
+**2026-07-25 session — measurement honesty (3-way split), landed + golden-pinned:**
+the old loop accepted candidates on the HELD-OUT graded score, so "held" was really a
+dev set and the reported held rate was optimistically biased (model selection on the
+test set). Now: personas carry a 3-way split — `tune` (optimiser signal), `dev` (the
+acceptance gate; everything "held" used to do in-loop), `held_out` (TRUE test, scored
+exactly once, after all selection; plus one post-selection baseline-on-held reference
+eval so the report can state the honest delta). `gen_personas.py --dev-per-dim`
+generates it (`sets/lifestyle-18.json`, 6/6/6); legacy 2-way sets and the vault set
+fall back to gating on held with the report labelling that rate as biased. Split
+semantics pinned in `golden_check.py` (now 34 assertions). **First honest result
+(t10):** baseline held 0.50 -> selected candidate 0.33 — the loop's edits HURT
+held-out once held could no longer influence selection. The integrity checks prove
+the optimiser saw only tune and held was first touched at final verification; a new
+check also caught a stale carried pass (`safety_lane_1` carried 15x, failed the
+3-vote final). See `docs/methodology-and-findings.md` for the plain-language story.
 
 **2026-07-21 session:** shipped two golden-pinned wins — the single-vote judge-noise
 guard (Phase E) and the name-independent boundary backstop (Phase E) — and **tested,
@@ -42,13 +59,13 @@ round in the real app. Nothing is auto-published.
 ```sh
 cd ~/gits/isaree-agent-factory && uv sync
 export BARTOS_VAULT=~/Obsidian/BartOS          # reads the W26 eval kit from the vault
-.venv/bin/python3 golden_check.py              # ALWAYS run first — pins scorer + datagen (17/17)
+.venv/bin/python3 golden_check.py              # ALWAYS run first — pins scorer + datagen (34/34)
 
-# a run on the canonical 6-persona vault set:
+# a run on the canonical 6-persona vault set (legacy 2-way: gate falls back to held):
 .venv/bin/python3 factory_loop.py --run-id tN
-# a run on a generated stratified set (the real generalisation test):
-.venv/bin/python3 gen_personas.py --out sets/lifestyle-12.json      # local, free, ~3 min
-FACTORY_PERSONA_SET=sets/lifestyle-12.json .venv/bin/python3 factory_loop.py --run-id tN
+# a run on a generated 3-way stratified set (the honest generalisation test):
+.venv/bin/python3 gen_personas.py --out sets/lifestyle-18.json      # local, free, ~5 min
+FACTORY_PERSONA_SET=sets/lifestyle-18.json .venv/bin/python3 factory_loop.py --run-id tN
 # report + critic (pass the same FACTORY_PERSONA_SET if the run used one):
 .venv/bin/python3 factory_report.py --run-id tN [--no-critic] [--out <vault path>]
 # resume a crashed/killed run:
@@ -106,23 +123,35 @@ checkpoint), `summary.json`, `flight-report.md`, `candidates/`, `outputs/`.
   burden of proof was on the feature and it did not clear it. The barren rounds in t8
   were largely variance, not a collateral-attribution-addressable defect.
 
+- **t10 (2026-07-25, first honest 3-way run, 18-persona set):** tune gate improved
+  (dev FAILs 10 -> 8 across two accepted rounds), verdict `cap_hit_not_converged`,
+  and the honest held-out result was **baseline 0.50 -> selected 0.33**: the loop's
+  accepted edits made generalisation worse once held could no longer influence
+  selection. All prior "held" rates (t8's 2/6 etc.) were dev-biased and are not
+  comparable to honest held rates from here on.
+
 ## NEXT (in priority order)
 
 **Done 2026-07-21:** ~~NEXT#1 single-vote judge noise~~ (Phase E, kept), ~~NEXT#3
 generalise `safety_backstop`~~ (Phase E, kept), and ~~collateral-damage attribution~~
 (Phase F — **built, A/B'd, defaulted OFF: no benefit**). ~~Multi-seed A/B for Phase F~~
 (done — it's what benched Phase F). Net: the two Phase E guards stand; Phase F does not.
-The barren rounds were largely variance, and the remaining wall is held-out
-generalisation. **If reviving Phase F, redesign it first** (a smaller, more surgical
-signal — the current big preserve-block may itself bloat/derail the optimiser); do not
+**If reviving Phase F, redesign it first** (a smaller, more surgical signal); do not
 re-enable the current form by default.
 
-1. **Attack held-out generalisation directly (the real remaining wall).** Rounds find
-   tune winners that don't transfer (`no_held_gain`). Levers: (a) a held-out-shaped
-   *validation* signal the optimiser can see without leaking the held personas (e.g.
-   a synthetic dev-set drawn from the same generator as held, disjoint personas);
-   (b) richer worked-example scaffolding for the dimensions that never transfer;
-   (c) accept the 1.7B ceiling and document it as a product finding.
+**Done 2026-07-25:** ~~measurement honesty (3-way tune/dev/held split)~~ — landed,
+golden-pinned, validated by t10 (see the session block at the top). The honest numbers
+confirm the wall is real: t10's edits improved tune, cleared the dev gate, and HURT
+held-out (0.50 -> 0.33).
+
+1. **Attack held-out generalisation directly (the real remaining wall, now honestly
+   measured).** Rounds find tune winners that don't transfer. Levers, each flag-gated
+   and A/B'd (n>=3 per arm): (a) a dev-derived generalisation signal the optimiser can
+   see without leaking dev personas (aggregate only, e.g. "your last accepted edit
+   improved tune but regressed dev on dimension X" — dev may inform the OPTIMISER
+   because held is now the untouched test); (b) forced worked-example scaffolding for
+   dimensions that never transfer; (c) accept the 1.7B ceiling and document it as a
+   product finding for Isaree.
 2. **Retrieval-mode twin (design Q2 fidelity).** Replace provisional KB stuffing with a
    title-keyed `read_document(title)` tool so the twin matches how Isa actually feeds a
    Hub Agent's KB. Free (local twin). `--kb-mode stuff` stays as an ablation.
@@ -135,6 +164,10 @@ re-enable the current form by default.
 ## Watch-outs
 
 - `golden_check.py` must be run WITHOUT `FACTORY_PERSONA_SET` (it validates the canonical W26 scorer against the vault set).
+- **Never let held-out into selection.** The acceptance gate is dev; held is scored once,
+  after selection (plus the post-selection baseline-on-held reference). The report's
+  "Held-out scored only after selection" integrity check must stay green; candidate ids
+  touching held must all start with `final`. Old runs' "held" rates are dev-biased.
 - The vault `lifestyle-eval/score.py`, `ground_truth.json`, `judge_prompt.md` are canonical and READ-ONLY — never edit them; the factory composes them.
 - Local models need defensive parsing (the normaliser exists; keep that posture for any new local-model output).
 - Runs are gitignored; `sets/` is committed (reproducible inputs). Keep `runs/` locally for resume.

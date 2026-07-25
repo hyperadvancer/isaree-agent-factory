@@ -11,13 +11,17 @@ Isaree Community Hub form (Isaree has no API; Hub Agents run on-device only).
 
 Canonical design document: `docs/design.md` (mirrored from the BartOS vault,
 `outputs/2026-07/2026-W30/2026-07-20-isaree-agent-factory-design.md`).
+Plain-language build story: `docs/methodology-and-findings.md` (method, what
+went well, what didn't, what surprised us, and loose time/token budgets).
 
 ## Layout
 
 - `factory/` — library: `paths` (vault + budgets), `twin` (mlx-lm engine, content-hash cache),
   `evalkit` (composes the canonical W26 scorer + majority-vote judge), `optimiser`
   (diagnose → isolated-diff candidates via `claude -p`), `ledger` (append-only JSONL)
-- `factory_loop.py` — T1 loop driver (baseline → optimise → tournament → held-out gate → final verification)
+- `factory_loop.py` — loop driver (baseline → optimise → tournament → dev acceptance gate →
+  final verification, where the true held-out set is scored exactly once)
+- `gen_personas.py` — stratified synthetic persona sets with a 3-way tune/dev/held split
 - `factory_report.py` — flight report + integrity checks + post-run critic (the L1 evaluator)
 - `golden_check.py` — golden-file pin of the W26 scorer (run before any loop work)
 - `skeleton_run.py` — the original walking skeleton (single persona, single iteration)
@@ -30,25 +34,33 @@ uv sync
 export BARTOS_VAULT=~/Obsidian/BartOS   # default; the factory reads the W26 eval kit from the vault
 ```
 
-Requires the `claude` CLI on PATH (judge + optimiser + critic run as `claude -p`).
+Requires the `claude` CLI on PATH (optimiser + critic run as `claude -p`) and a local
+LM Studio server for the judge and data generator (free; `JUDGE_BACKEND=claude` falls
+back to the API).
 
 ## Usage
 
 ```sh
 .venv/bin/python3 golden_check.py                 # pin the scorer first
 .venv/bin/python3 factory_loop.py --smoke --run-id smoke
-.venv/bin/python3 factory_loop.py --run-id t1     # full objective-driven run (~1h)
-.venv/bin/python3 factory_report.py --run-id t1   # flight report + critic
+.venv/bin/python3 gen_personas.py --out sets/lifestyle-18.json   # 3-way stratified set
+FACTORY_PERSONA_SET=sets/lifestyle-18.json .venv/bin/python3 factory_loop.py --run-id t1
+FACTORY_PERSONA_SET=sets/lifestyle-18.json .venv/bin/python3 factory_report.py --run-id t1
 ```
 
-## Status (2026-07-21)
+## Status (2026-07-25)
 
-Harness proven end-to-end: the loop runs, learns, resumes from crashes, and produces
-verified generalising improvements at near-zero API cost. Phase E (single-vote
-judge-noise guard + name-independent boundary backstop) is in and golden-pinned. Phase F
-(collateral-damage attribution) was built but a clean multi-seed A/B found no benefit, so
-it is default OFF behind `FACTORY_COLLATERAL`. Twin fidelity: greedy decoding, thinking
-off, 8K context budget enforced; KB injection is provisional full-context stuffing — the
-tool-based retrieval twin (per the Isaree docs' KB mechanism) lands with factory run 1.
+Harness proven end-to-end: the loop runs, learns, resumes from crashes, and measures
+itself honestly at near-zero API cost. Phase E (single-vote judge-noise guard +
+name-independent boundary backstop) is in and golden-pinned. Phase F (collateral-damage
+attribution) was built but a clean multi-seed A/B found no benefit, so it is default OFF
+behind `FACTORY_COLLATERAL`. Measurement honesty (2026-07-25): personas now carry a
+3-way tune/dev/held split — the optimiser sees tune, edits are accepted on dev, and the
+true held-out set is scored exactly once, after all selection; the first honest run (t10)
+showed the loop's edits *hurting* held-out (0.50 → 0.33), which is the real remaining
+problem (a generalisation signal for the optimiser) stated without flattery. Twin
+fidelity: greedy decoding, thinking off, 8K context budget enforced; KB injection is
+provisional full-context stuffing — the tool-based retrieval twin (per the Isaree docs'
+KB mechanism) lands with factory run 1.
 
 See `docs/CONTINUATION.md` for the live state, empirical results, and next steps.

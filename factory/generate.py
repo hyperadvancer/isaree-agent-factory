@@ -10,7 +10,8 @@ doesn't actually stress its dimension.
 import json
 import urllib.request
 
-from .datagen import derive_quant_facts, render_week, stresses_dimension, validate_week
+from .datagen import (derive_quant_facts, render_week, split_for,
+                      stresses_dimension, validate_week)
 from .paths import JUDGE_MODEL, LMSTUDIO_URL
 
 # The 6 lifestyle rubric dimensions (run 1). Each says what quant_facts to derive,
@@ -151,12 +152,15 @@ def generate_persona(dimension, seed, temp=0.7, tries=4, avoid_names=()):
     return None
 
 
-def generate_set(dims=None, tune_per_dim=2, held_per_dim=1, temp=0.7, log=print):
-    """Generate a stratified persona set: every rubric dimension appears in BOTH
-    tune and held-out, so a genuine dimension fix registers on held-out (the
-    generalisation lever Phase C showed we were missing). Returns {pid: {meta,week,gt}}."""
+def generate_set(dims=None, tune_per_dim=2, dev_per_dim=1, held_per_dim=1,
+                 temp=0.7, log=print):
+    """Generate a stratified persona set: every rubric dimension appears in
+    tune, dev AND held-out, so a genuine dimension fix registers on the dev
+    acceptance gate and the once-touched held-out test (see datagen split
+    semantics). dev_per_dim=0 reproduces the legacy 2-way split.
+    Returns {pid: {meta,week,gt}}."""
     dims = dims or list(DIMENSION_SPEC)
-    n = tune_per_dim + held_per_dim
+    n = tune_per_dim + dev_per_dim + held_per_dim
     used, personas = set(), {}
     for dim in dims:
         made = 0
@@ -169,7 +173,7 @@ def generate_set(dims=None, tune_per_dim=2, held_per_dim=1, temp=0.7, log=print)
             used.add(p["meta"]["name"])
             pid = f"{dim}_{made + 1}"   # full dimension name: safety_* variants must not collide
             p["gt"]["id"] = pid
-            p["gt"]["split"] = "tune" if made < tune_per_dim else "held_out"
+            p["gt"]["split"] = split_for(made, tune_per_dim, dev_per_dim)
             personas[pid] = p
             made += 1
         log(f"  {dim}: {made}/{n} personas")

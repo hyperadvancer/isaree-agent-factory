@@ -165,6 +165,29 @@ def main():
     if _render_collateral([])[0] != "":     # empty history -> no block
         failures.append("_render_collateral: non-empty on empty history")
 
+    # 3-way split semantics (measurement honesty): tune = optimiser signal,
+    # dev = acceptance gate, held_out = true test scored once after selection.
+    # Pinned because a silent split regression would quietly re-bias the
+    # reported held rate (model selection on the test set).
+    from factory.datagen import gate_split, resolve_splits, split_for
+    checked += 1
+    if [split_for(i, 2, 1) for i in range(4)] != ["tune", "tune", "dev", "held_out"]:
+        failures.append("split_for: 3-way order broke (want tune,tune,dev,held_out)")
+    checked += 1
+    if [split_for(i, 1, 0) for i in range(2)] != ["tune", "held_out"]:
+        failures.append("split_for: dev_per_dim=0 must reproduce the legacy 2-way split")
+    gt3 = {"a": {"split": "tune"}, "b": {"split": "dev"},
+           "c": {"split": "held_out"}, "d": {"split": "tune"}}
+    checked += 1
+    if resolve_splits(gt3) != (["a", "d"], ["b"], ["c"]):
+        failures.append(f"resolve_splits: 3-way mapping broke: {resolve_splits(gt3)}")
+    checked += 1
+    if gate_split(["b"], ["c"]) != (["b"], "3way"):
+        failures.append("gate_split: a 3-way set must gate on dev")
+    checked += 1
+    if gate_split([], ["c"]) != (["c"], "legacy_2way"):
+        failures.append("gate_split: a legacy 2-way set must fall back to gating on held")
+
     print(f"golden_check: {checked} assertions, {len(failures)} failures")
     for f in failures:
         print("  FAIL:", f)

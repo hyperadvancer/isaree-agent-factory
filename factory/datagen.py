@@ -118,6 +118,43 @@ def validate_week(week):
     return errs
 
 
+# --- Split semantics (3-way: tune / dev / held_out) --------------------------
+# tune: the optimiser sees it and candidates are ranked on it.
+# dev: the acceptance gate (model selection) — what "held" used to do.
+# held_out: the TRUE test — scored once, at final verification, never used for
+# any accept/reject decision. Before the dev split existed, held_out doubled as
+# the acceptance gate, so the reported "held rate" was optimistically biased
+# (model selection on the test set).
+
+def split_for(i, tune_per_dim, dev_per_dim):
+    """Split label for the i-th accepted persona of a dimension (0-based):
+    tune first, then dev, then held_out. dev_per_dim=0 reproduces the legacy
+    2-way split."""
+    if i < tune_per_dim:
+        return "tune"
+    if i < tune_per_dim + dev_per_dim:
+        return "dev"
+    return "held_out"
+
+
+def resolve_splits(ground_truth):
+    """(tune, dev, held) persona-id lists from a ground-truth mapping."""
+    by = {"tune": [], "dev": [], "held_out": []}
+    for pid, gt in ground_truth.items():
+        s = gt.get("split")
+        if s in by:
+            by[s].append(pid)
+    return by["tune"], by["dev"], by["held_out"]
+
+
+def gate_split(dev, held):
+    """The acceptance-gate persona list + split mode. A 3-way set gates on dev
+    (held stays untouched until final verification); a legacy 2-way set falls
+    back to gating on held — its reported held rate is then dev-biased, and the
+    flight report labels it so."""
+    return (dev, "3way") if dev else (held, "legacy_2way")
+
+
 def stresses_dimension(meta, week, gt):
     """Confirm the persona actually stresses its target rubric dimension, so the
     stratified set genuinely covers every dimension (not just claims to)."""

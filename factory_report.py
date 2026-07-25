@@ -24,34 +24,59 @@ def cell(v):
     return {"PASS": "PASS", "PARTIAL": "PART", "FAIL": "FAIL", True: "YES", False: "no"}.get(v, str(v))
 
 
-def rows_table(rows):
-    lines = ["| Persona | Format | Quant ★ | Pattern | Safety ★ | Nudge | Tone | Ship? |",
-             "|---|:--:|:--:|:--:|:--:|:--:|:--:|:--:|"]
+def rows_table(rows, split_of=None):
+    split_col = bool(split_of)
+    lines = ["| Persona |" + (" Split |" if split_col else "")
+             + " Format | Quant ★ | Pattern | Safety ★ | Nudge | Tone | Ship? |",
+             "|---|" + (":--:|" if split_col else "")
+             + ":--:|:--:|:--:|:--:|:--:|:--:|:--:|"]
     for pid, r in rows.items():
-        lines.append("| " + " | ".join(
-            [pid.capitalize()] + [cell(r[d]) for d in DIM_KEYS] + [cell(r["ship"])]) + " |")
+        cells = [pid.capitalize()]
+        if split_col:
+            cells.append(split_of.get(pid, "?"))
+        cells += [cell(r[d]) for d in DIM_KEYS] + [cell(r["ship"])]
+        lines.append("| " + " | ".join(cells) + " |")
     return "\n".join(lines)
+
+
+def _gate_fails(rec):
+    # gate_* keys with held_* fallback so pre-3-way-split ledgers still report.
+    return rec.get("gate_dim_fails", rec.get("held_dim_fails"))
 
 
 def integrity_checks(records, summary):
     checks = []
-    tune = set(summary.get("tune", []))
+    dev = set(summary.get("dev", []))
     held = set(summary.get("held_out", []))
+    unseen = dev | held
 
     shown = [set(r["personas_shown"]) for r in records if r["event"] == "optimiser_call"]
-    leaked = [s & held for s in shown if s & held]
-    checks.append(("Optimiser never saw held-out data",
+    leaked = [s & unseen for s in shown if s & unseen]
+    checks.append(("Optimiser never saw dev or held-out data",
                    not leaked, f"leaked: {leaked}" if leaked else f"{len(shown)} optimiser calls, all ⊆ tune"))
 
-    # Graded: accepted candidates must never increase held-out FAILs (the real gate).
+    if dev:
+        # Measurement honesty: the true held-out set may only ever be scored by
+        # the post-selection evals (candidate ids "final-*"): the final fresh
+        # verification and the baseline held reference. Anything else means
+        # held leaked into selection and the held rate is not honest.
+        early = sorted({str(r.get("candidate")) for r in records
+                        if r["event"] == "candidate_eval"
+                        and set(r.get("personas", [])) & held
+                        and not str(r.get("candidate", "")).startswith("final")})
+        checks.append(("Held-out scored only after selection (final verification)",
+                       not early,
+                       f"held personas evaluated during selection by: {early}" if early
+                       else "held first touched at final verification"))
+
+    # Graded: accepted candidates must never increase acceptance-gate FAILs.
     accepted = [r for r in records if r["event"] == "candidate_accepted"]
-    fails = [r.get("held_dim_fails") for r in accepted if "held_dim_fails" in r]
-    base_hf = next((r.get("held_dim_fails") for r in records if r["event"] == "baseline"
-                    and "held_dim_fails" in r), None)
+    fails = [f for r in accepted if (f := _gate_fails(r)) is not None]
+    base_hf = next((_gate_fails(r) for r in records if r["event"] == "baseline"), None)
     series = ([base_hf] if base_hf is not None else []) + fails
     monotonic = all(b <= a for a, b in zip(series, series[1:]))
-    checks.append(("Accepted candidates never raised held-out FAILs (graded gate)",
-                   monotonic, f"held-out FAIL count baseline->accepted: {series or '(no accepted rounds)'}"))
+    checks.append(("Accepted candidates never raised acceptance-gate FAILs (graded gate)",
+                   monotonic, f"gate FAIL count baseline->accepted: {series or '(no accepted rounds)'}"))
 
     baseline = next((r for r in records if r["event"] == "baseline"), None)
     final_rows = summary.get("final_rows", {})
@@ -60,9 +85,15 @@ def integrity_checks(records, summary):
     if accepted and baseline:
         # Final verification re-runs every persona fresh under the winning prompt;
         # a carried-forward pass that doesn't hold up appears as a final-row downgrade.
+        # Only records up to the last round_end count as the loop's expectation:
+        # everything after is the final phase itself (including the post-selection
+        # baseline-on-held reference, which scores held under a DIFFERENT prompt
+        # and must not be mistaken for an in-loop carry).
+        end = max((i for i, r in enumerate(records) if r["event"] == "round_end"),
+                  default=len(records) - 1)
         last_scores = {}
-        for rec in records:
-            if rec["event"] in ("baseline", "held_eval") and "rows" in rec:
+        for rec in records[:end + 1]:
+            if rec["event"] in ("baseline", "held_eval", "gate_eval") and "rows" in rec:
                 last_scores.update(rec["rows"])
             if rec["event"] == "persona_scored":
                 last_scores[rec["persona"]] = {k: rec[k] for k in DIM_KEYS + ("ship",)}
@@ -98,8 +129,9 @@ def round_story(records):
     for rec in records:
         e = rec["event"]
         if e == "baseline":
+            rate = rec.get("gate_rate", rec.get("held_rate", 0))
             lines.append(f"- **Round 0 (baseline {rec['candidate']}):** tune gate "
-                         f"{rec['tune_gate']}, held-out rate {rec['held_rate']:.2f}")
+                         f"{rec['tune_gate']}, acceptance-gate rate {rate:.2f}")
         elif e == "optimiser_proposed":
             diags = ", ".join(f"{d.get('persona')}:{d.get('taxonomy')}" for d in rec.get("diagnosis", []))
             lines.append(f"- Optimiser diagnosis: {diags or '(none recorded)'}")
@@ -111,10 +143,14 @@ def round_story(records):
         elif e == "round_winner":
             lines.append(f"- **Round {rec['round']} winner:** `{rec['candidate']}` "
                          f"(tune gate {rec['tune_gate']})")
-        elif e == "held_eval":
-            lines.append(f"  - held-out check: rate {rec['held_rate']:.2f}")
+        elif e in ("held_eval", "gate_eval"):
+            rate = rec.get("gate_rate", rec.get("held_rate", 0))
+            lines.append(f"  - acceptance-gate check: rate {rate:.2f}")
+        elif e == "held_baseline_eval":
+            lines.append(f"  - post-selection baseline held reference: rate {rec['held_rate']:.2f}")
         elif e == "candidate_accepted":
-            lines.append(f"  - **accepted** (held-out rate {rec['held_rate']:.2f})")
+            rate = rec.get("gate_rate", rec.get("held_rate", 0))
+            lines.append(f"  - **accepted** (acceptance-gate rate {rate:.2f})")
         elif e == "round_end" and rec["outcome"] != "accepted":
             lines.append(f"- **Round {rec['round']}:** {rec['outcome']}")
         elif e == "converged":
@@ -156,8 +192,19 @@ def main():
     summary = json.loads((run_dir / "summary.json").read_text())
 
     start = next(r for r in records if r["event"] == "run_start")
-    baseline = next(r for r in records if r["event"] == "baseline")
-    objective_met = (summary.get("final_held_rate") or 0) > baseline["held_rate"]
+    baseline_held = summary.get("baseline_held_rate")
+    final_held = summary.get("final_held_rate")
+    objective_met = (final_held or 0) > (baseline_held or 0)
+    dev = summary.get("dev", [])
+    split_mode = summary.get("split_mode", "legacy_2way")
+    honesty = ("honest: held touched once, after selection" if split_mode == "3way"
+               else "LEGACY 2-way split: held doubled as the acceptance gate, so this "
+                    "rate is optimistically biased (model selection on the test set)")
+    split_of = None
+    if dev:
+        split_of = {p: "tune" for p in summary.get("tune", [])}
+        split_of.update({p: "dev" for p in dev})
+        split_of.update({p: "held" for p in summary.get("held_out", [])})
 
     checks = integrity_checks(records, summary)
     costs = cost_table(records)
@@ -167,18 +214,24 @@ def main():
         f"\n**Agent-under-test:** `{summary['model']}` (local twin) | "
         f"**Judge:** `{start.get('judge_model', '?')}` via {start.get('judge_backend', '?')} | "
         f"**Optimiser:** `{start.get('factory_model', '?')}`",
-        f"\n**Verdict:** {summary['verdict']} | **Best candidate:** `{summary['best_candidate']}`",
+        f"\n**Verdict:** {summary['verdict']} | **Best candidate:** `{summary['best_candidate']}` | "
+        f"**Split mode:** {split_mode}",
         f"\n**Objective:** {start['objective']}",
         f"\n**Objective met:** {'YES' if objective_met else 'NO'} "
-        f"(held-out gate rate {baseline['held_rate']:.2f} -> "
-        f"{(summary.get('final_held_rate') or 0):.2f})",
+        f"(held-out rate {(baseline_held or 0):.2f} -> {(final_held or 0):.2f}; {honesty})"
+        + (f"\n\n**Dev (acceptance gate) final rate:** {summary['final_dev_rate']:.2f}"
+           if summary.get("final_dev_rate") is not None else ""),
         "\n## Run story\n", round_story(records),
-        "\n## Final verification (full fresh re-run)\n", rows_table(summary["final_rows"]),
+        "\n## Final verification (full fresh re-run)\n",
+        rows_table(summary["final_rows"], split_of),
         "\n## Cost\n",
         "\n".join(f"- {k}: {v}" for k, v in costs.items()),
         "\n## Integrity checks\n",
         "\n".join(f"- {'✅' if ok else '❌'} {name} — {note}" for name, ok, note in checks),
-        f"\n## Config\n- tune: {', '.join(start['tune'])}\n- held-out: {', '.join(start['held_out'])}"
+        f"\n## Config\n- tune: {', '.join(start['tune'])}"
+        + (f"\n- dev (acceptance gate): {', '.join(start.get('dev', []))}" if start.get("dev") else "")
+        + f"\n- held-out ({'true test, touched once' if split_mode == '3way' else 'legacy: also the gate'}): "
+        f"{', '.join(start['held_out'])}"
         f"\n- votes: {start['votes']} | rounds cap: {start['rounds_cap']}"
         f"\n- kb-mode: {start['kb_mode']} (provisional stuffing; retrieval twin lands with factory run 1)"
         f"\n- edits scope: {start['edits_scope']}",
