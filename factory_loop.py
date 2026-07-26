@@ -23,6 +23,7 @@ Usage:
 """
 import argparse
 import json
+import os
 import sys
 import time
 
@@ -119,6 +120,51 @@ def fmt_regressions(regs):
     return "; ".join(
         f"{r['persona']}: {'ship YES->no' if r['kind'] == 'ship' else r['dim'] + ' PASS->FAIL'}"
         for r in regs)
+
+
+# Gate-dimension -> failure-taxonomy classes, for Lever B enforcement. `nudge`
+# has no clean taxonomy class, so it gets prompt-side guidance only.
+DIM_TO_TAXONOMY = {
+    "format": {"format_drift"},
+    "quant": {"miscount"},
+    "pattern": {"missed_pattern"},
+    "safety": {"boundary_breach", "invented_concern"},
+    "tone": {"tone"},
+    "nudge": set(),
+}
+
+
+def gate_fail_counts(rows, gate):
+    """Per-dimension FAIL counts across the gate set: one entry of the
+    non-transfer history (persona-free: dimension names and counts only)."""
+    return {d: sum(1 for p in gate if rows[p][d] == "FAIL") for d in GATE_DIMS}
+
+
+def persistent_nontransfer_dims(history, current):
+    """Lever B trigger: dimensions the INCUMBENT best still fails on the gate
+    (`current` = its gate fail counts) that have failed in >=2 gate evaluations
+    overall (baseline included). Judged against the incumbent, not the last
+    evaluated candidate: a dimension only a rejected candidate broke is
+    collateral damage, not non-transfer. A recovered dimension is not forced;
+    a single-eval blip is not forced."""
+    return sorted(d for d in GATE_DIMS
+                  if current.get(d, 0) > 0
+                  and sum(1 for h in history if h.get(d, 0) > 0) >= 2)
+
+
+def forced_mechanism_violation(cand, forced_dims):
+    """Lever B enforcement: a candidate whose taxonomy targets a dimension that
+    persistently fails to transfer MUST use the worked-example mechanism.
+    Returns a rejection reason, or None when the candidate is compliant."""
+    if cand.get("mechanism") == "worked-example":
+        return None
+    targets = set(cand.get("taxonomy_targets") or [])
+    for dim in forced_dims:
+        if targets & DIM_TO_TAXONOMY.get(dim, set()):
+            return (f"forced worked-example: dimension '{dim}' has failed to transfer "
+                    f">=2 rounds; mechanism '{cand.get('mechanism')}' is not allowed "
+                    "for it — re-propose as a worked example")
+    return None
 
 
 def dev_dim_deltas(best_rows, cand_rows, gate):
@@ -219,6 +265,7 @@ def main():
                                         st.get("consecutive_held_clean"))
         rejected_history, start_round = st["rejected_history"], st["next_round"]
         dev_notes = st.get("dev_notes", [])
+        gate_fail_history = st.get("gate_fail_history", [])
         ledger.log("run_resumed", from_round=start_round, best_candidate=best_id)
         print(f"[loop] resumed from round {start_round}, best={best_id}")
     else:
@@ -240,12 +287,14 @@ def main():
                          for p, r in best_rows.items()})
         rejected_history, consecutive_gate_clean, start_round = [], 0, 1
         dev_notes = []
+        gate_fail_history = [gate_fail_counts(best_rows, gate)] if gate else []
 
     for rnd in range(start_round, rounds + 1):
         save_state(run_dir, best_id=best_id, best_rows=best_rows,
                    best_gate_key=list(best_gate_key), best_gate_rate=best_gate_rate,
                    consecutive_gate_clean=consecutive_gate_clean,
                    rejected_history=rejected_history, dev_notes=dev_notes,
+                   gate_fail_history=gate_fail_history,
                    next_round=rnd, converged=False)
         print(f"[loop] round {rnd}")
         tune_rows = {p: best_rows[p] for p in tune}
@@ -255,12 +304,22 @@ def main():
             tune_outputs[pid] = path.read_text() if path.exists() else ""
 
         failing = [p for p in tune if not tune_rows[p]["ship"]]
+        # Lever B (forced worked-example scaffolding): dimensions persistently
+        # failing on the dev gate get a mandatory worked-example mechanism.
+        # 3-way runs only — in legacy 2-way mode the gate is held-out and keying
+        # anything on it would leak the test into selection. Enforcement (and the
+        # prompt block, in optimiser._build_prompt) only under FACTORY_WORKED_EXAMPLE=1.
+        forced_dims = (persistent_nontransfer_dims(gate_fail_history,
+                                                   gate_fail_counts(best_rows, gate))
+                       if split_mode == "3way" else [])
+        wex_on = os.environ.get("FACTORY_WORKED_EXAMPLE", "0") == "1"
         # Variance mitigation: draw candidates across up to `samples` optimiser calls,
         # but take a 2nd sample ONLY if the 1st yields nothing viable (keeps cost low).
         viable, optimiser_dead = [], False
         for sample in range(1, samples + 1):
             proposal = propose(best_prompt, tune_rows, tune_outputs, rejected_history,
-                               ledger, n_candidates=n_candidates, dev_notes=dev_notes)
+                               ledger, n_candidates=n_candidates, dev_notes=dev_notes,
+                               forced_dims=forced_dims)
             if not proposal:
                 if sample == 1:
                     optimiser_dead = True
@@ -272,6 +331,14 @@ def main():
                     rejected_history.append(reject_record(cid, cand, err))
                     ledger.log("candidate_rejected", candidate=cid, reason=err)
                     continue
+                # Lever B enforcement: checked before any twin/judge spend, and fed
+                # into the rejection memory so the optimiser learns the constraint.
+                if wex_on and forced_dims:
+                    verr = forced_mechanism_violation(cand, forced_dims)
+                    if verr:
+                        rejected_history.append(reject_record(cid, cand, verr))
+                        ledger.log("candidate_rejected", candidate=cid, reason=verr)
+                        continue
                 (run_dir / "candidates" / f"{cid}.txt").write_text(new_prompt)
                 affected = sorted(set(cand.get("affected_personas", [])) & set(tune) | set(failing))
                 rows = eval_candidate(twin, new_prompt, tune, votes, ledger, cid, run_dir,
@@ -307,6 +374,9 @@ def main():
             gate_rows = eval_candidate(twin, new_prompt, gate, votes, ledger, cid, run_dir)
             g_rate = evalkit.gate_rate(gate_rows)
             gk = graded_key(gate_rows, gate)
+            # Non-transfer history entry (Lever B trigger data): recorded for every
+            # gate eval, accepted or not, so persistence is measured per round winner.
+            gate_fail_history.append(gate_fail_counts(gate_rows, gate))
             ledger.log("gate_eval", round=rnd, candidate=cid, gate_split=split_mode,
                        gate_rate=g_rate, gate_dim_fails=-gk[0], gate_ships=gk[1],
                        rows={p: {k: r[k] for k in ("format", "quant", "pattern", "safety", "nudge", "tone", "ship")}
@@ -355,6 +425,7 @@ def main():
                best_gate_key=list(best_gate_key), best_gate_rate=best_gate_rate,
                consecutive_gate_clean=consecutive_gate_clean,
                rejected_history=rejected_history, dev_notes=dev_notes,
+               gate_fail_history=gate_fail_history,
                next_round=rounds + 1, converged=consecutive_gate_clean >= 2)
     print("[loop] final verification (full fresh re-run of best candidate)")
     # Selection is over. This is the FIRST and ONLY time the true held-out set

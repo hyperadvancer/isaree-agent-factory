@@ -223,6 +223,68 @@ def main():
         else:
             os.environ["FACTORY_DEV_SIGNAL"] = saved_flag
 
+    # Forced worked-example scaffolding, Lever B (gate_fail_counts /
+    # persistent_nontransfer_dims / forced_mechanism_violation /
+    # _render_forced_mechanism). Pinned invariants: the trigger needs the
+    # INCUMBENT still failing plus >=2 failing gate evals (a recovered dim or a
+    # one-eval blip never forces); enforcement keys on taxonomy targets and only
+    # blocks non-worked-example mechanisms; the prompt block renders only under
+    # FACTORY_WORKED_EXAMPLE=1 (default OFF).
+    from factory.optimiser import _render_forced_mechanism
+    from factory_loop import (forced_mechanism_violation, gate_fail_counts,
+                              persistent_nontransfer_dims)
+    grows = {g1: {**ALLPASS, "quant": "FAIL"}, g2: dict(ALLPASS)}
+    checked += 1
+    got_counts = gate_fail_counts(grows, [g1, g2])
+    if got_counts["quant"] != 1 or got_counts["pattern"] != 0:
+        failures.append(f"gate_fail_counts wrong: {got_counts}")
+    checked += 1
+    if persistent_nontransfer_dims([{"quant": 1}, {"quant": 1, "pattern": 1}],
+                                   {"quant": 1, "pattern": 1}) != ["quant"]:
+        failures.append("persistent_nontransfer_dims: quant (2x + current) must force; "
+                        "pattern (1x) must not")
+    checked += 1
+    if persistent_nontransfer_dims([{"quant": 1}, {"quant": 1}], {"quant": 0}) != []:
+        failures.append("persistent_nontransfer_dims: recovered dim must not force")
+    checked += 1
+    if persistent_nontransfer_dims([{"quant": 1}], {"quant": 1}) != []:
+        failures.append("persistent_nontransfer_dims: single-eval blip must not force")
+    checked += 1
+    verr = forced_mechanism_violation(
+        {"taxonomy_targets": ["miscount"], "mechanism": "prose"}, ["quant"])
+    if not verr or "forced worked-example" not in verr:
+        failures.append(f"forced_mechanism_violation: prose on a forced dim must reject: {verr}")
+    checked += 1
+    if forced_mechanism_violation(
+            {"taxonomy_targets": ["miscount"], "mechanism": "worked-example"}, ["quant"]):
+        failures.append("forced_mechanism_violation: worked-example must always pass")
+    checked += 1
+    if forced_mechanism_violation(
+            {"taxonomy_targets": ["tone"], "mechanism": "prose"}, ["quant"]):
+        failures.append("forced_mechanism_violation: non-forced target must pass")
+    checked += 1
+    if _render_forced_mechanism([]) != "":
+        failures.append("_render_forced_mechanism: non-empty on no forced dims")
+    checked += 1
+    if "FORCED MECHANISM" not in _render_forced_mechanism(["quant"]):
+        failures.append("_render_forced_mechanism: block missing its header")
+    saved_wex = os.environ.pop("FACTORY_WORKED_EXAMPLE", None)
+    try:
+        p_off, _ = _build_prompt("# A\nbody", tr, {pid0: ""}, [], forced_dims=["quant"])
+        checked += 1
+        if "FORCED MECHANISM" in p_off:
+            failures.append("_build_prompt: forced block rendered while flag OFF (default)")
+        os.environ["FACTORY_WORKED_EXAMPLE"] = "1"
+        p_on, _ = _build_prompt("# A\nbody", tr, {pid0: ""}, [], forced_dims=["quant"])
+        checked += 1
+        if "FORCED MECHANISM" not in p_on:
+            failures.append("_build_prompt: forced block missing with FACTORY_WORKED_EXAMPLE=1")
+    finally:
+        if saved_wex is None:
+            os.environ.pop("FACTORY_WORKED_EXAMPLE", None)
+        else:
+            os.environ["FACTORY_WORKED_EXAMPLE"] = saved_wex
+
     # 3-way split semantics (measurement honesty): tune = optimiser signal,
     # dev = acceptance gate, held_out = true test scored once after selection.
     # Pinned because a silent split regression would quietly re-bias the

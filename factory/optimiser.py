@@ -99,8 +99,26 @@ def _render_dev_signal(dev_notes):
             "above as regressed.")
 
 
+def _render_forced_mechanism(forced_dims):
+    """Lever B (forced worked-example scaffolding): dimensions that persistently
+    fail to transfer to the hidden validation set get a MANDATORY mechanism. The
+    doctrine already ranks worked examples above prose; this stops the optimiser
+    spending candidates on mechanisms that have demonstrably not transferred.
+    Rendered only under FACTORY_WORKED_EXAMPLE=1 (default OFF pending its
+    flag-only A/B); the driver enforces the same rule on proposals."""
+    if not forced_dims:
+        return ""
+    return ("\n\nFORCED MECHANISM — these dimensions have repeatedly failed to transfer "
+            f"to the hidden validation set: {', '.join(forced_dims)}. Any candidate "
+            'targeting one of them MUST use mechanism "worked-example": embed a compact '
+            "worked example in the target section using PLACEHOLDER values (a generic "
+            "client, NOT the visible personas' specifics), showing the correct behaviour "
+            "step by step. Candidates that target these dimensions with any other "
+            "mechanism are auto-rejected by the driver, so do not propose them.")
+
+
 def _build_prompt(prompt_text, tune_rows, tune_outputs, history, n_candidates=3,
-                  dev_notes=None):
+                  dev_notes=None, forced_dims=None):
     failing = {p: r for p, r in tune_rows.items() if not r["ship"] or "FAIL" in (
         r["format"], r["quant"], r["pattern"], r["safety"], r["nudge"], r["tone"])}
     blocks = []
@@ -124,6 +142,10 @@ def _build_prompt(prompt_text, tune_rows, tune_outputs, history, n_candidates=3,
     # flag-only A/B (n>=3 per arm) clears it. FACTORY_DEV_SIGNAL=1 enables it.
     dev_signal_on = os.environ.get("FACTORY_DEV_SIGNAL", "0") == "1"
     dev_signal = _render_dev_signal(dev_notes or []) if dev_signal_on else ""
+    # Forced worked-example block (Lever B) is OPT-IN and default OFF until its
+    # own flag-only A/B (n>=3 per arm) clears it. FACTORY_WORKED_EXAMPLE=1 enables.
+    wex_on = os.environ.get("FACTORY_WORKED_EXAMPLE", "0") == "1"
+    forced = _render_forced_mechanism(forced_dims or []) if wex_on else ""
     burned_note = ""
     if burned:
         burned_note = (f"\nDimensions where a fix has already failed once: {sorted(burned)}. "
@@ -136,7 +158,7 @@ def _build_prompt(prompt_text, tune_rows, tune_outputs, history, n_candidates=3,
         "CURRENT SYSTEM PROMPT (the only thing you may edit). It is organised in "
         "'# SECTION' blocks:\n"
         "=== PROMPT START ===\n" + prompt_text + "\n=== PROMPT END ===\n\n"
-        "FAILING TUNE PERSONAS:\n" + "\n".join(blocks) + collateral + dev_signal + feedback + burned_note + "\n\n"
+        "FAILING TUNE PERSONAS:\n" + "\n".join(blocks) + collateral + dev_signal + forced + feedback + burned_note + "\n\n"
         "Return ONLY valid JSON, no markdown fences, exactly this shape:\n"
         "{\n"
         '  "diagnosis": [{"persona": "<id>", "dimension": "<dim>", "taxonomy": "<class>", "evidence": "one sentence"}],\n'
@@ -160,18 +182,21 @@ def _build_prompt(prompt_text, tune_rows, tune_outputs, history, n_candidates=3,
 
 
 def propose(prompt_text, tune_rows, tune_outputs, history=None, ledger=None, n_candidates=3,
-            dev_notes=None):
+            dev_notes=None, forced_dims=None):
     prompt, protected = _build_prompt(prompt_text, tune_rows, tune_outputs, history or [],
-                                      n_candidates, dev_notes=dev_notes)
+                                      n_candidates, dev_notes=dev_notes,
+                                      forced_dims=forced_dims)
     if ledger:
         # Integrity-critical record: exactly which personas the optimiser was shown.
-        # dev_signal_notes counts the aggregate (persona-free) generalisation lines
+        # dev_signal_notes / forced_dims record the aggregate (persona-free) blocks
         # rendered into the prompt; personas_shown stays ⊆ tune regardless.
         dev_signal_on = os.environ.get("FACTORY_DEV_SIGNAL", "0") == "1"
+        wex_on = os.environ.get("FACTORY_WORKED_EXAMPLE", "0") == "1"
         ledger.log("optimiser_call", personas_shown=sorted(tune_rows.keys()),
                    prompt_chars=len(prompt), history_len=len(history or []),
                    collateral_protected=sorted(protected),
                    dev_signal_notes=min(len(dev_notes or []), 6) if dev_signal_on else 0,
+                   forced_dims=sorted(forced_dims or []) if wex_on else [],
                    n_candidates=n_candidates)
     for attempt in (1, 2):
         res = subprocess.run(["claude", "-p", "--model", FACTORY_MODEL, prompt],
