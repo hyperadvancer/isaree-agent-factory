@@ -39,8 +39,20 @@ ON -0.222 vs OFF -0.056, held rate 0.278 vs 0.444, dev rate 0.056 vs 0.389, ship
 narrows the candidate diversity the doctrine deliberately spreads, and worked
 examples are token-expensive edits under the hard prompt char budget. Default
 OFF. `golden_check.py` is now 54 assertions. **With Lever A null and Lever B
-harmful, the generalisation wall stands as a capability finding: next is Lever C
-— the 1.7B-ceiling write-up as the product deliverable.**
+harmful, the generalisation wall stands as a capability finding.**
+
+**2026-07-26 session, evening — Lever C DONE: the ceiling is documented.**
+`docs/capability-ceiling.md` is the product finding, mined from all 13 honest
+3-way runs (regenerate its tables with `ceiling_evidence.py`). Headline: the
+loop never once beat baseline on held-out (13/13 runs); the quant-accuracy and
+safety-escalation strata are **zero ships in 39/39 persona-runs each including
+their TUNE personas** (unreachable even under direct optimisation pressure —
+the decisive it's-the-model-not-the-loop argument); pattern recall is the
+pervasive killer (45/78 held persona-runs); what holds at 1.7B is tone (0.85),
+lane-keeping (0.77) and boundary deferral. Product guidance in the doc: app-side
+arithmetic, deterministic escalation lanes, pre-digested summaries for trends;
+tone/lane/boundary agents ship confidently as-is. **The generalisation arc is
+closed.** Next: the post-generalisation queue (retrieval-mode twin first).
 
 **2026-07-25 session — measurement honesty (3-way split), landed + golden-pinned:**
 the old loop accepted candidates on the HELD-OUT graded score, so "held" was really a
@@ -224,27 +236,18 @@ golden-pinned, validated by t10 (see the session block at the top). The honest n
 confirm the wall is real: t10's edits improved tune, cleared the dev gate, and HURT
 held-out (0.50 -> 0.33).
 
-**Done 2026-07-26:** ~~Lever A (dev-derived generalisation signal)~~ — A/B **NULL**,
-default OFF behind `FACTORY_DEV_SIGNAL`. ~~Lever B (forced worked-example
-scaffolding)~~ — A/B **REFUTED, consistent harm**, default OFF behind
-`FACTORY_WORKED_EXAMPLE`. See the session blocks and the empirical-results tables.
-Feedback doesn't fix transfer and forcing the mechanism makes it worse; the wall
-is capability.
-
-1. **Lever C — document the 1.7B ceiling as the product finding for Isaree (the
-   honest close of the generalisation arc).** Which rubric dimensions the shipped
-   model cannot hold reliably (the persistent non-transfer dims: pattern recall,
-   quant/counting, safety escalation), with the evidence from t10 and the two
-   refuted levers, so the cohort feedback channel can recommend a bigger model or
-   more scaffolding for briefs that need those behaviours. A valid, valuable
-   outcome, not a failure. Deliverable: a `docs/` write-up (+ the flight-report
-   evidence), not new loop code.
-2. **Retrieval-mode twin (design Q2 fidelity).** Replace provisional KB stuffing with a
+**Done 2026-07-26 — the generalisation arc, complete:** ~~Lever A~~ (A/B **NULL**,
+default OFF behind `FACTORY_DEV_SIGNAL`), ~~Lever B~~ (A/B **REFUTED, consistent
+harm**, default OFF behind `FACTORY_WORKED_EXAMPLE`), ~~Lever C~~ (**the ceiling
+write-up: `docs/capability-ceiling.md`**, evidence regenerable via
+`ceiling_evidence.py`). Feedback doesn't fix transfer, forcing the mechanism makes
+it worse, and the ceiling is now precisely documented as product signal.
+1. **Retrieval-mode twin (design Q2 fidelity).** Replace provisional KB stuffing with a
    title-keyed `read_document(title)` tool so the twin matches how Isa actually feeds a
    Hub Agent's KB. Free (local twin). `--kb-mode stuff` stays as an ablation.
-3. **Scale the set** to 18–24 (`--tune-per-dim 3`) for a less noisy generalisation
+2. **Scale the set** to 18–24 (`--tune-per-dim 3`) for a less noisy generalisation
    signal; then attempt a genuinely convergent run.
-4. **Then the rest of the pipeline** toward run 2: spec writer front-end (the
+3. **Then the rest of the pipeline** toward run 2: spec writer front-end (the
    `/build-isaree-agent` skill), KB builder + citation-verification pass, packet
    builder, and rubric generation for an arbitrary brief.
 

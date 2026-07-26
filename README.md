@@ -66,8 +66,13 @@ gate — null on every quality metric (default OFF behind `FACTORY_DEV_SIGNAL`);
 forced worked-example scaffolding on persistently non-transferring dimensions — refuted
 with consistent harm on every signal (default OFF behind `FACTORY_WORKED_EXAMPLE`).
 Feedback doesn't fix transfer and coercing the mechanism makes it worse: the wall is
-capability, and the next deliverable is Lever C, the honest 1.7B-ceiling write-up as
-product signal. Twin fidelity: greedy decoding, thinking off, 8K context budget
+capability, and it is now documented as product signal in
+[`docs/capability-ceiling.md`](docs/capability-ceiling.md) (Lever C, closing the
+generalisation arc): counting, safety escalation and week-level pattern recall are
+beyond the shipped 1.7B in this configuration — zero ships in 39/39 persona-runs for
+the first two, even on the tune personas the optimiser saw directly — while tone,
+lane-keeping and boundary deferral hold. Twin fidelity: greedy decoding, thinking off,
+8K context budget
 enforced; KB injection is provisional full-context stuffing — the tool-based retrieval
 twin (per the Isaree docs' KB mechanism) lands with factory run 1.
 
