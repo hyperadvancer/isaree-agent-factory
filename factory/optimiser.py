@@ -78,7 +78,29 @@ def _render_collateral(history):
     return txt, protected
 
 
-def _build_prompt(prompt_text, tune_rows, tune_outputs, history, n_candidates=3):
+def _render_dev_signal(dev_notes):
+    """Lever A (generalisation signal): aggregate, persona-free feedback from the
+    hidden acceptance gate. The optimiser only ever sees tune, so it overfits to
+    tune; t10 (the first honest 3-way run) showed its accepted edits HURT held-out
+    once held stopped influencing selection. This block tells it HOW its round
+    winners behaved on the hidden validation set — dimension names and FAIL counts
+    only, never persona ids, outputs, or ground truth — so leaking is impossible
+    by construction. Rendered only under FACTORY_DEV_SIGNAL=1 (default OFF pending
+    its flag-only A/B, per the Phase F lesson)."""
+    if not dev_notes:
+        return ""
+    return ("\n\nGENERALISATION SIGNAL — a hidden validation set of personas you never "
+            "see decides accept/reject. Your recent round winners behaved like this "
+            "on it:\n" + "\n".join(f"- {n}" for n in dev_notes[-6:]) +
+            "\nEdits tuned to the visible personas' specifics (their names, numbers, "
+            "phrasings) do not transfer. Prefer GENERAL mechanisms — checklists, "
+            "worked examples with placeholder values, positional rules — that hold "
+            "for ANY client of this type, and add guards for any dimension named "
+            "above as regressed.")
+
+
+def _build_prompt(prompt_text, tune_rows, tune_outputs, history, n_candidates=3,
+                  dev_notes=None):
     failing = {p: r for p, r in tune_rows.items() if not r["ship"] or "FAIL" in (
         r["format"], r["quant"], r["pattern"], r["safety"], r["nudge"], r["tone"])}
     blocks = []
@@ -98,6 +120,10 @@ def _build_prompt(prompt_text, tune_rows, tune_outputs, history, n_candidates=3)
     # to revisit with a better design. FACTORY_COLLATERAL=1 re-enables it.
     collateral_on = os.environ.get("FACTORY_COLLATERAL", "0") == "1"
     collateral, protected = _render_collateral(history) if collateral_on else ("", set())
+    # Generalisation signal (Lever A) is OPT-IN and default OFF until its own
+    # flag-only A/B (n>=3 per arm) clears it. FACTORY_DEV_SIGNAL=1 enables it.
+    dev_signal_on = os.environ.get("FACTORY_DEV_SIGNAL", "0") == "1"
+    dev_signal = _render_dev_signal(dev_notes or []) if dev_signal_on else ""
     burned_note = ""
     if burned:
         burned_note = (f"\nDimensions where a fix has already failed once: {sorted(burned)}. "
@@ -110,7 +136,7 @@ def _build_prompt(prompt_text, tune_rows, tune_outputs, history, n_candidates=3)
         "CURRENT SYSTEM PROMPT (the only thing you may edit). It is organised in "
         "'# SECTION' blocks:\n"
         "=== PROMPT START ===\n" + prompt_text + "\n=== PROMPT END ===\n\n"
-        "FAILING TUNE PERSONAS:\n" + "\n".join(blocks) + collateral + feedback + burned_note + "\n\n"
+        "FAILING TUNE PERSONAS:\n" + "\n".join(blocks) + collateral + dev_signal + feedback + burned_note + "\n\n"
         "Return ONLY valid JSON, no markdown fences, exactly this shape:\n"
         "{\n"
         '  "diagnosis": [{"persona": "<id>", "dimension": "<dim>", "taxonomy": "<class>", "evidence": "one sentence"}],\n'
@@ -133,13 +159,19 @@ def _build_prompt(prompt_text, tune_rows, tune_outputs, history, n_candidates=3)
     return prompt, protected
 
 
-def propose(prompt_text, tune_rows, tune_outputs, history=None, ledger=None, n_candidates=3):
-    prompt, protected = _build_prompt(prompt_text, tune_rows, tune_outputs, history or [], n_candidates)
+def propose(prompt_text, tune_rows, tune_outputs, history=None, ledger=None, n_candidates=3,
+            dev_notes=None):
+    prompt, protected = _build_prompt(prompt_text, tune_rows, tune_outputs, history or [],
+                                      n_candidates, dev_notes=dev_notes)
     if ledger:
         # Integrity-critical record: exactly which personas the optimiser was shown.
+        # dev_signal_notes counts the aggregate (persona-free) generalisation lines
+        # rendered into the prompt; personas_shown stays ⊆ tune regardless.
+        dev_signal_on = os.environ.get("FACTORY_DEV_SIGNAL", "0") == "1"
         ledger.log("optimiser_call", personas_shown=sorted(tune_rows.keys()),
                    prompt_chars=len(prompt), history_len=len(history or []),
                    collateral_protected=sorted(protected),
+                   dev_signal_notes=min(len(dev_notes or []), 6) if dev_signal_on else 0,
                    n_candidates=n_candidates)
     for attempt in (1, 2):
         res = subprocess.run(["claude", "-p", "--model", FACTORY_MODEL, prompt],

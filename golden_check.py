@@ -165,6 +165,64 @@ def main():
     if _render_collateral([])[0] != "":     # empty history -> no block
         failures.append("_render_collateral: non-empty on empty history")
 
+    # Generalisation signal, Lever A (dev_dim_deltas / dev_note / _render_dev_signal):
+    # aggregate dev-gate movement fed to the optimiser. Pinned invariants: the
+    # aggregation is correct; notes are PERSONA-FREE by construction (a gate persona
+    # id must never appear); the block renders only under FACTORY_DEV_SIGNAL=1
+    # (default OFF), so an env regression can't silently change optimiser behaviour.
+    import os
+    from factory.optimiser import _build_prompt, _render_dev_signal
+    from factory_loop import dev_dim_deltas, dev_note
+    ALLPASS = {d: "PASS" for d in ("format", "quant", "pattern", "safety", "nudge", "tone")}
+    g1, g2 = "gate_persona_1", "gate_persona_2"
+    best = {g1: dict(ALLPASS), g2: {**ALLPASS, "quant": "FAIL"}}
+    cand = {g1: {**ALLPASS, "pattern": "FAIL"}, g2: dict(ALLPASS)}
+    deltas = dev_dim_deltas(best, cand, [g1, g2])
+    checked += 1
+    if deltas != [{"dim": "quant", "before": 1, "after": 0},
+                  {"dim": "pattern", "before": 0, "after": 1}]:
+        failures.append(f"dev_dim_deltas: wrong aggregation: {deltas}")
+    note = dev_note("r1s1c1", {"target_section": "# SAFETY", "mechanism": "checklist"},
+                    deltas, accepted=False)
+    checked += 1
+    if "WORSE: pattern FAILs 0->1" not in note or "# SAFETY" not in note:
+        failures.append(f"dev_note rejected-case content wrong: {note}")
+    checked += 1
+    if g1 in note or g2 in note:
+        failures.append("dev_note leaked a gate persona id")
+    checked += 1
+    if dev_note("r1s1c1", {}, [{"dim": "quant", "before": 1, "after": 0}],
+                accepted=True) is not None:
+        failures.append("dev_note: accepted with no regressed dim must be None")
+    accepted_note = dev_note("r1s1c1", {}, deltas, accepted=True)
+    checked += 1
+    if "ACCEPTED" not in accepted_note or "pattern FAILs 0->1" not in accepted_note:
+        failures.append(f"dev_note accepted-case content wrong: {accepted_note}")
+    checked += 1
+    if _render_dev_signal([]) != "":
+        failures.append("_render_dev_signal: non-empty on no notes")
+    checked += 1
+    if "GENERALISATION SIGNAL" not in _render_dev_signal([note]):
+        failures.append("_render_dev_signal: block missing its header")
+    pid0 = next(iter(GROUND_TRUTH))
+    tr = {pid0: {**ALLPASS, "ship": True, "notes": ""}}
+    saved_flag = os.environ.pop("FACTORY_DEV_SIGNAL", None)
+    try:
+        p_off, _ = _build_prompt("# A\nbody", tr, {pid0: ""}, [], dev_notes=[note])
+        checked += 1
+        if "GENERALISATION SIGNAL" in p_off:
+            failures.append("_build_prompt: dev signal rendered while flag OFF (default)")
+        os.environ["FACTORY_DEV_SIGNAL"] = "1"
+        p_on, _ = _build_prompt("# A\nbody", tr, {pid0: ""}, [], dev_notes=[note])
+        checked += 1
+        if "GENERALISATION SIGNAL" not in p_on or note not in p_on:
+            failures.append("_build_prompt: dev signal missing with FACTORY_DEV_SIGNAL=1")
+    finally:
+        if saved_flag is None:
+            os.environ.pop("FACTORY_DEV_SIGNAL", None)
+        else:
+            os.environ["FACTORY_DEV_SIGNAL"] = saved_flag
+
     # 3-way split semantics (measurement honesty): tune = optimiser signal,
     # dev = acceptance gate, held_out = true test scored once after selection.
     # Pinned because a silent split regression would quietly re-bias the

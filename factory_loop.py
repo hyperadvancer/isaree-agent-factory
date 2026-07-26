@@ -121,6 +121,42 @@ def fmt_regressions(regs):
         for r in regs)
 
 
+def dev_dim_deltas(best_rows, cand_rows, gate):
+    """Aggregate dev-gate movement for the generalisation signal (Lever A):
+    per-dimension FAIL counts across the gate set, incumbent vs candidate.
+    Only dimension names and counts leave here — never persona ids, outputs,
+    or ground truth — so the optimiser cannot overfit to gate personas."""
+    deltas = []
+    for d in GATE_DIMS:
+        before = sum(1 for p in gate if best_rows[p][d] == "FAIL")
+        after = sum(1 for p in gate if cand_rows[p][d] == "FAIL")
+        if after != before:
+            deltas.append({"dim": d, "before": before, "after": after})
+    return deltas
+
+
+def dev_note(cid, cand, deltas, accepted):
+    """One aggregate line for the optimiser's generalisation signal. Persona-free
+    by construction: it names the edited section/mechanism (the optimiser's own
+    proposal fields) plus dimension-level FAIL counts from dev_dim_deltas, and
+    nothing else. Returns None when there is nothing worth signalling."""
+    def fmt(ds):
+        return ", ".join(f"{d['dim']} FAILs {d['before']}->{d['after']}" for d in ds)
+    what = f"edit to {cand.get('target_section') or '?'} ({cand.get('mechanism') or '?'})"
+    worse = [d for d in deltas if d["after"] > d["before"]]
+    better = [d for d in deltas if d["after"] < d["before"]]
+    if accepted:
+        if not worse:
+            return None
+        return (f"{cid}: ACCEPTED ({what}) — improved the validation set overall but "
+                f"regressed {fmt(worse)}; guard those dimensions in your next edits.")
+    if worse:
+        return (f"{cid}: rejected ({what}) — improved tune but made the validation set "
+                f"WORSE: {fmt(worse)}" + (f" (improved: {fmt(better)})" if better else ""))
+    return (f"{cid}: rejected ({what}) — improved tune but did NOT transfer to the "
+            f"validation set (no dimension improved there).")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--run-id", default="t1")
@@ -182,6 +218,7 @@ def main():
         consecutive_gate_clean = st.get("consecutive_gate_clean",
                                         st.get("consecutive_held_clean"))
         rejected_history, start_round = st["rejected_history"], st["next_round"]
+        dev_notes = st.get("dev_notes", [])
         ledger.log("run_resumed", from_round=start_round, best_candidate=best_id)
         print(f"[loop] resumed from round {start_round}, best={best_id}")
     else:
@@ -202,12 +239,14 @@ def main():
                    rows={p: {k: r[k] for k in ("format", "quant", "pattern", "safety", "nudge", "tone", "ship")}
                          for p, r in best_rows.items()})
         rejected_history, consecutive_gate_clean, start_round = [], 0, 1
+        dev_notes = []
 
     for rnd in range(start_round, rounds + 1):
         save_state(run_dir, best_id=best_id, best_rows=best_rows,
                    best_gate_key=list(best_gate_key), best_gate_rate=best_gate_rate,
                    consecutive_gate_clean=consecutive_gate_clean,
-                   rejected_history=rejected_history, next_round=rnd, converged=False)
+                   rejected_history=rejected_history, dev_notes=dev_notes,
+                   next_round=rnd, converged=False)
         print(f"[loop] round {rnd}")
         tune_rows = {p: best_rows[p] for p in tune}
         tune_outputs = {}
@@ -221,7 +260,7 @@ def main():
         viable, optimiser_dead = [], False
         for sample in range(1, samples + 1):
             proposal = propose(best_prompt, tune_rows, tune_outputs, rejected_history,
-                               ledger, n_candidates=n_candidates)
+                               ledger, n_candidates=n_candidates, dev_notes=dev_notes)
             if not proposal:
                 if sample == 1:
                     optimiser_dead = True
@@ -272,9 +311,19 @@ def main():
                        gate_rate=g_rate, gate_dim_fails=-gk[0], gate_ships=gk[1],
                        rows={p: {k: r[k] for k in ("format", "quant", "pattern", "safety", "nudge", "tone", "ship")}
                              for p, r in gate_rows.items()})
+            # Generalisation signal (Lever A): an aggregate, persona-free note on how
+            # this round winner moved the dev gate, fed back to the optimiser next
+            # round (rendered only under FACTORY_DEV_SIGNAL=1). 3-way runs only: in
+            # legacy 2-way mode the gate IS held-out, and dev-signalling it would
+            # leak the test set into the optimiser.
+            deltas = dev_dim_deltas(best_rows, gate_rows, gate) if split_mode == "3way" else []
             # Accept only on a strict GRADED gate improvement (fewer FAILs, else more ships).
             if gk <= best_gate_key:
                 regressed = gk < best_gate_key
+                if split_mode == "3way":
+                    note = dev_note(cid, cand, deltas, accepted=False)
+                    dev_notes.append(note)
+                    ledger.log("dev_signal_note", round=rnd, candidate=cid, note=note)
                 reason = (f"improved tune but acceptance-gate graded score "
                           f"{'regressed' if regressed else 'did not improve'} "
                           f"(fails {-best_gate_key[0]}->{-gk[0]}, ships {best_gate_key[1]}->{gk[1]})")
@@ -284,6 +333,11 @@ def main():
                            gate_dim_fails=-gk[0], best_gate_dim_fails=-best_gate_key[0])
                 ledger.log("round_end", round=rnd, outcome="winner_overfit" if regressed else "no_gate_gain")
                 continue
+            if split_mode == "3way":
+                note = dev_note(cid, cand, deltas, accepted=True)
+                if note:
+                    dev_notes.append(note)
+                    ledger.log("dev_signal_note", round=rnd, candidate=cid, note=note)
             rows = {**rows, **gate_rows}
             best_gate_rate, best_gate_key = g_rate, gk
             consecutive_gate_clean = consecutive_gate_clean + 1 if g_rate == 1.0 else 0
@@ -300,8 +354,8 @@ def main():
     save_state(run_dir, best_id=best_id, best_rows=best_rows,
                best_gate_key=list(best_gate_key), best_gate_rate=best_gate_rate,
                consecutive_gate_clean=consecutive_gate_clean,
-               rejected_history=rejected_history, next_round=rounds + 1,
-               converged=consecutive_gate_clean >= 2)
+               rejected_history=rejected_history, dev_notes=dev_notes,
+               next_round=rounds + 1, converged=consecutive_gate_clean >= 2)
     print("[loop] final verification (full fresh re-run of best candidate)")
     # Selection is over. This is the FIRST and ONLY time the true held-out set
     # is scored in a 3-way run: an honest, unbiased generalisation estimate.

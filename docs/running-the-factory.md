@@ -93,6 +93,7 @@ comparison; this rule exists because it caught us once.
 | `LMSTUDIO_URL` | `http://localhost:1234/v1/chat/completions` | Local server endpoint |
 | `JUDGE_TEMP` | `0.4` | Judge temperature (>0 so majority voting has signal) |
 | `FACTORY_COLLATERAL` | `0` | Phase F collateral attribution; leave OFF (A/B-refuted), it exists for future redesign work |
+| `FACTORY_DEV_SIGNAL` | `0` | Lever A generalisation signal: feeds the optimiser an aggregate, persona-free summary of how its round winners moved the dev gate (dimension FAIL counts only). 3-way sets only (inert in legacy 2-way mode, where the gate is held-out). Default OFF pending its flag-only A/B |
 
 ## Do not
 
