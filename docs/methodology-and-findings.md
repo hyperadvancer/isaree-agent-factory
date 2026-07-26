@@ -149,6 +149,34 @@ bad news about the factory: it is the measurement finally telling the truth,
 and it sharpens the next piece of work (giving the optimiser a generalisation
 signal, not just a tune signal).
 
+## The first repair attempt, and its honest null (Lever A)
+
+The obvious response to t10 was: if the optimiser overfits because it only ever
+sees the tuning personas, tell it how its edits fare beyond them. So we built
+exactly that — after each round the optimiser is shown an aggregate note like
+"your last winner improved tune but made the validation set worse: pattern
+FAILs 1→3". Deliberately aggregate: dimension names and counts only, never the
+hidden personas themselves, so it cannot simply start overfitting to *them*
+instead.
+
+Then we did what the Phase F lesson demands: a flag-only A/B, three runs per
+arm, with the decision rule written down *before* any run started (the honest
+held delta decides; the burden of proof is on the feature). The result was a
+textbook null: every quality metric — held delta, held rate, dev rate — came
+back identical between the arms, and the ledger proves the signal really was
+rendered in the ON runs. The feature stays off.
+
+The null is informative twice over. First, methodologically: without the
+pre-stated decision metric, the ON arm's slightly tidier mechanics (marginally
+more round winners, fewer barren rounds) could have been narrated into a win.
+Second, substantively: in *both* arms the accepted edits still hurt held-out
+on average. Telling the optimiser its edits don't transfer does not make them
+transfer — so the wall is not a feedback gap. Either the fix has to change the
+*mechanism* of the edits themselves (forcing worked-example scaffolding on
+dimensions that never transfer), or the 1.7B model simply cannot hold these
+behaviours at once, and the honest deliverable is documenting that ceiling for
+the product.
+
 ## Time and token budget (loose estimates for fellow builders)
 
 Rough numbers, reconstructed from the git history and the run ledgers. The

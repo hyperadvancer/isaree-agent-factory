@@ -50,7 +50,7 @@ FACTORY_PERSONA_SET=sets/lifestyle-18.json .venv/bin/python3 factory_loop.py --r
 FACTORY_PERSONA_SET=sets/lifestyle-18.json .venv/bin/python3 factory_report.py --run-id t1
 ```
 
-## Status (2026-07-25)
+## Status (2026-07-26)
 
 Harness proven end-to-end: the loop runs, learns, resumes from crashes, and measures
 itself honestly at near-zero API cost. Phase E (single-vote judge-noise guard +
@@ -59,10 +59,13 @@ attribution) was built but a clean multi-seed A/B found no benefit, so it is def
 behind `FACTORY_COLLATERAL`. Measurement honesty (2026-07-25): personas now carry a
 3-way tune/dev/held split — the optimiser sees tune, edits are accepted on dev, and the
 true held-out set is scored exactly once, after all selection; the first honest run (t10)
-showed the loop's edits *hurting* held-out (0.50 → 0.33), which is the real remaining
-problem (a generalisation signal for the optimiser) stated without flattery. Twin
-fidelity: greedy decoding, thinking off, 8K context budget enforced; KB injection is
-provisional full-context stuffing — the tool-based retrieval twin (per the Isaree docs'
-KB mechanism) lands with factory run 1.
+showed the loop's edits *hurting* held-out (0.50 → 0.33). Lever A (2026-07-26) fed the
+optimiser an aggregate, persona-free generalisation signal from the dev gate; its
+flag-only A/B (n=3 per arm) came back null on every quality metric, so it too is default
+OFF behind `FACTORY_DEV_SIGNAL` — and both arms' edits still hurt held-out, pointing the
+remaining work at mechanism-level scaffolding (Lever B) or an honest 1.7B-ceiling
+write-up (Lever C). Twin fidelity: greedy decoding, thinking off, 8K context budget
+enforced; KB injection is provisional full-context stuffing — the tool-based retrieval
+twin (per the Isaree docs' KB mechanism) lands with factory run 1.
 
 See `docs/CONTINUATION.md` for the live state, empirical results, and next steps.

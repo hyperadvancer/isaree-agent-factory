@@ -1,10 +1,30 @@
 # Isaree Agent Factory — Continuation / Handoff
 
-**Last worked:** 2026-07-25. **State:** harness proven end-to-end; the loop runs,
+**Last worked:** 2026-07-26. **State:** harness proven end-to-end; the loop runs,
 learns, loops, resumes from crashes, and now **measures itself honestly** (3-way
 tune/dev/held split) at near-zero API cost. Verdict on the lifestyle agent is honestly
 `cap_hit_not_converged` (the shipped 1.7B has a real capability ceiling), not a loop
 defect.
+
+**2026-07-26 session — Lever A (generalisation signal to the optimiser): built,
+golden-pinned, A/B'd — NULL result, stays default OFF.** Under `FACTORY_DEV_SIGNAL=1`
+the optimiser prompt gains a GENERALISATION SIGNAL block: an aggregate, persona-free
+summary of how its round winners moved the dev gate (dimension FAIL counts only, e.g.
+"pattern FAILs 1->3"; never persona ids, outputs, or ground truth, so leaking is
+impossible by construction). 3-way runs only — in legacy 2-way mode the gate IS
+held-out and signalling it would leak the test. Notes survive resume via `state.json`
+and are ledger-logged (`dev_signal_note` events + a `dev_signal_notes` count on every
+`optimiser_call`). The clean flag-only A/B (n=3 per arm, 18-persona set, decision
+metric stated in the script docstring BEFORE the runs: the honest held delta) came
+back **NULL**: identical arm means on held delta (-0.167 both), held rate (0.333
+both) and dev rate (0.389 both); the mechanics differences (winners +0.33, barren
+-0.33) are within noise. Burden of proof not cleared -> default OFF. The
+load-bearing shared finding: in BOTH arms the accepted edits still hurt held-out on
+average — *telling* the optimiser its edits don't transfer does not make them
+transfer. That points the next session at Lever B (forced worked-example
+scaffolding, a mechanism-level intervention) and, failing that, Lever C (document
+the 1.7B ceiling as the product finding). `golden_check.py` is now 43 assertions
+(dev-signal aggregation, persona-free invariant, flag-off default).
 
 **2026-07-25 session — measurement honesty (3-way split), landed + golden-pinned:**
 the old loop accepted candidates on the HELD-OUT graded score, so "held" was really a
@@ -132,6 +152,26 @@ checkpoint), `summary.json`, `flight-report.md`, `candidates/`, `outputs/`.
   selection. All prior "held" rates (t8's 2/6 etc.) were dev-biased and are not
   comparable to honest held rates from here on.
 
+- **Lever A multi-seed A/B (2026-07-26, AUTHORITATIVE — flag-only
+  `FACTORY_DEV_SIGNAL` diff, n=3 per arm, 18-persona 3-way set, 3 rounds): NULL
+  on the pre-stated decision metric.**
+
+  | metric (mean of 3) | ON (dev signal) | OFF (ablated) | Δ (ON-OFF) |
+  |---|---|---|---|
+  | honest held delta (final - baseline) | -0.167 | -0.167 | 0.000 |
+  | final held rate | 0.333 | 0.333 | 0.000 |
+  | final dev rate | 0.389 | 0.389 | 0.000 |
+  | round winners | 3.00 | 2.67 | +0.33 |
+  | barren rounds (no_winner) | 0.00 | 0.33 | -0.33 |
+
+  ON runs: dson1-3; OFF runs: dsoff1-3 (all `cap_hit_not_converged`). The signal
+  was verifiably rendered (1-2 notes per optimiser call in ON runs, always 0 in
+  OFF — the `dev_signal_notes` ledger field proves it), so this is a real null,
+  not a wiring failure. Both arms' accepted edits still HURT held-out on average
+  (delta -0.167): awareness of non-transfer does not produce transferring edits.
+  Evidence that the wall needs a mechanism-level fix (Lever B) or is capability
+  (Lever C), not a feedback problem. Aggregate: `ab_devsig_aggregate.py`.
+
 ## NEXT (in priority order)
 
 **Done 2026-07-21:** ~~NEXT#1 single-vote judge noise~~ (Phase E, kept), ~~NEXT#3
@@ -146,14 +186,21 @@ golden-pinned, validated by t10 (see the session block at the top). The honest n
 confirm the wall is real: t10's edits improved tune, cleared the dev gate, and HURT
 held-out (0.50 -> 0.33).
 
+**Done 2026-07-26:** ~~Lever A (dev-derived generalisation signal to the
+optimiser)~~ — built, golden-pinned, A/B'd: **NULL** (no effect on any quality
+metric); stays default OFF behind `FACTORY_DEV_SIGNAL`. See the session block and
+the empirical-results table.
+
 1. **Attack held-out generalisation directly (the real remaining wall, now honestly
-   measured).** Rounds find tune winners that don't transfer. Levers, each flag-gated
-   and A/B'd (n>=3 per arm): (a) a dev-derived generalisation signal the optimiser can
-   see without leaking dev personas (aggregate only, e.g. "your last accepted edit
-   improved tune but regressed dev on dimension X" — dev may inform the OPTIMISER
-   because held is now the untouched test); (b) forced worked-example scaffolding for
-   dimensions that never transfer; (c) accept the 1.7B ceiling and document it as a
-   product finding for Isaree.
+   measured).** Rounds find tune winners that don't transfer, and Lever A showed
+   feedback alone doesn't fix that. Remaining levers, each flag-gated and A/B'd
+   (n>=3 per arm): (b) forced worked-example scaffolding for dimensions that never
+   transfer (a mechanism-level intervention — the optimiser doctrine already ranks
+   worked examples above prose; force that mechanism on a dimension that has failed
+   to transfer >=2 rounds); (c) accept the 1.7B ceiling and document it as a
+   product finding for Isaree (which rubric dimensions the shipped model cannot do,
+   so the cohort feedback channel can recommend a bigger model / more scaffolding —
+   a valid, valuable outcome, not a failure).
 2. **Retrieval-mode twin (design Q2 fidelity).** Replace provisional KB stuffing with a
    title-keyed `read_document(title)` tool so the twin matches how Isa actually feeds a
    Hub Agent's KB. Free (local twin). `--kb-mode stuff` stays as an ablation.
@@ -185,4 +232,8 @@ story + budgets), this file (live state). A phase without its documentation is n
 - Local models need defensive parsing (the normaliser exists; keep that posture for any new local-model output).
 - Runs are gitignored; `sets/` is committed (reproducible inputs). Keep `runs/` locally for resume.
 - **Never conclude from a multi-variable comparison.** The Phase F false positive came from comparing t8 (no Phase E) with t9 (Phase E+F) and crediting Phase F. Isolate one change: use the `FACTORY_COLLATERAL`-style flag-only A/B, and run n>=3 per arm (held rate alone swings 0.167–0.5 run-to-run, so a single run proves nothing).
-- Phase F A/B tooling lives at repo root: `ab_driver.sh` (runs the arms) + `ab_aggregate.py` (per-run table + means; skips runs without `summary.json`). Reuse the pattern for the next A/B.
+- A/B tooling lives at repo root: Phase F used `ab_driver.sh` + `ab_aggregate.py`;
+  Lever A used `ab_devsig.sh` (+ `ab_devsig_continue.sh`, the resume-after-kill
+  continuation) + `ab_devsig_aggregate.py`. Reuse the pattern for the next A/B, and
+  keep the Lever A improvement: **state the decision metric in the script docstring
+  BEFORE the runs**, so the verdict rule cannot drift after seeing the numbers.
