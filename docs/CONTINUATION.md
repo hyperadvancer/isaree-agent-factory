@@ -21,10 +21,26 @@ both) and dev rate (0.389 both); the mechanics differences (winners +0.33, barre
 -0.33) are within noise. Burden of proof not cleared -> default OFF. The
 load-bearing shared finding: in BOTH arms the accepted edits still hurt held-out on
 average — *telling* the optimiser its edits don't transfer does not make them
-transfer. That points the next session at Lever B (forced worked-example
-scaffolding, a mechanism-level intervention) and, failing that, Lever C (document
-the 1.7B ceiling as the product finding). `golden_check.py` is now 43 assertions
-(dev-signal aggregation, persona-free invariant, flag-off default).
+transfer. That pointed the same session at Lever B (below) and, failing that, Lever C
+(document the 1.7B ceiling as the product finding).
+
+**2026-07-26 session, later — Lever B (forced worked-example scaffolding): built,
+golden-pinned, A/B'd — REFUTED (consistent harm), stays default OFF.** Under
+`FACTORY_WORKED_EXAMPLE=1` a dimension the INCUMBENT best still fails on the dev
+gate after >=2 failing gate evaluations becomes FORCED: the optimiser prompt
+mandates the worked-example mechanism for candidates targeting it (placeholder
+values, never tune-persona specifics) and the driver rejects non-compliant
+proposals into the rejection memory before any twin/judge spend. Judged against
+the incumbent so collateral breakage never forces; 3-way runs only. The flag-only
+A/B (n=3/arm, decision metric pre-stated: honest held delta) fired for real (3-4
+forced dims per ON run) and came back **negative on every signal** — held delta
+ON -0.222 vs OFF -0.056, held rate 0.278 vs 0.444, dev rate 0.056 vs 0.389, ship
+3.7/18 vs 6.7/18, plus a barren round in ON. Reading: forcing one mechanism
+narrows the candidate diversity the doctrine deliberately spreads, and worked
+examples are token-expensive edits under the hard prompt char budget. Default
+OFF. `golden_check.py` is now 54 assertions. **With Lever A null and Lever B
+harmful, the generalisation wall stands as a capability finding: next is Lever C
+— the 1.7B-ceiling write-up as the product deliverable.**
 
 **2026-07-25 session — measurement honesty (3-way split), landed + golden-pinned:**
 the old loop accepted candidates on the HELD-OUT graded score, so "held" was really a
@@ -172,6 +188,28 @@ checkpoint), `summary.json`, `flight-report.md`, `candidates/`, `outputs/`.
   Evidence that the wall needs a mechanism-level fix (Lever B) or is capability
   (Lever C), not a feedback problem. Aggregate: `ab_devsig_aggregate.py`.
 
+- **Lever B multi-seed A/B (2026-07-26, AUTHORITATIVE — flag-only
+  `FACTORY_WORKED_EXAMPLE` diff, n=3 per arm, 18-persona 3-way set, 3 rounds):
+  REFUTED — consistent harm.**
+
+  | metric (mean of 3) | ON (forced worked-example) | OFF (ablated) | Δ (ON-OFF) |
+  |---|---|---|---|
+  | honest held delta (decision metric) | -0.222 | -0.056 | -0.167 |
+  | final held rate | 0.278 | 0.444 | -0.167 |
+  | final dev rate | 0.056 | 0.389 | -0.333 |
+  | round winners | 2.67 | 3.00 | -0.33 |
+  | barren rounds (no_winner) | 0.33 | 0.00 | +0.33 |
+  | final ship | 3.7/18 | 6.7/18 | -3.0 |
+
+  ON runs: wexon1-3; OFF runs: wexoff1-3 (all `cap_hit_not_converged`). The
+  trigger verifiably fired (3-4 forced dims per ON run in the `forced_dims`
+  ledger field; one driver-side rejection), so this is a real refutation, not a
+  no-op. Every signal favours OFF. Reading: forcing one mechanism narrows the
+  candidate diversity the optimiser doctrine deliberately spreads across, and
+  worked examples are token-expensive edits under the hard prompt char budget.
+  With Lever A null and Lever B harmful, the generalisation wall stands as a
+  capability finding -> Lever C. Aggregate: `ab_wex_aggregate.py`.
+
 ## NEXT (in priority order)
 
 **Done 2026-07-21:** ~~NEXT#1 single-vote judge noise~~ (Phase E, kept), ~~NEXT#3
@@ -186,21 +224,21 @@ golden-pinned, validated by t10 (see the session block at the top). The honest n
 confirm the wall is real: t10's edits improved tune, cleared the dev gate, and HURT
 held-out (0.50 -> 0.33).
 
-**Done 2026-07-26:** ~~Lever A (dev-derived generalisation signal to the
-optimiser)~~ — built, golden-pinned, A/B'd: **NULL** (no effect on any quality
-metric); stays default OFF behind `FACTORY_DEV_SIGNAL`. See the session block and
-the empirical-results table.
+**Done 2026-07-26:** ~~Lever A (dev-derived generalisation signal)~~ — A/B **NULL**,
+default OFF behind `FACTORY_DEV_SIGNAL`. ~~Lever B (forced worked-example
+scaffolding)~~ — A/B **REFUTED, consistent harm**, default OFF behind
+`FACTORY_WORKED_EXAMPLE`. See the session blocks and the empirical-results tables.
+Feedback doesn't fix transfer and forcing the mechanism makes it worse; the wall
+is capability.
 
-1. **Attack held-out generalisation directly (the real remaining wall, now honestly
-   measured).** Rounds find tune winners that don't transfer, and Lever A showed
-   feedback alone doesn't fix that. Remaining levers, each flag-gated and A/B'd
-   (n>=3 per arm): (b) forced worked-example scaffolding for dimensions that never
-   transfer (a mechanism-level intervention — the optimiser doctrine already ranks
-   worked examples above prose; force that mechanism on a dimension that has failed
-   to transfer >=2 rounds); (c) accept the 1.7B ceiling and document it as a
-   product finding for Isaree (which rubric dimensions the shipped model cannot do,
-   so the cohort feedback channel can recommend a bigger model / more scaffolding —
-   a valid, valuable outcome, not a failure).
+1. **Lever C — document the 1.7B ceiling as the product finding for Isaree (the
+   honest close of the generalisation arc).** Which rubric dimensions the shipped
+   model cannot hold reliably (the persistent non-transfer dims: pattern recall,
+   quant/counting, safety escalation), with the evidence from t10 and the two
+   refuted levers, so the cohort feedback channel can recommend a bigger model or
+   more scaffolding for briefs that need those behaviours. A valid, valuable
+   outcome, not a failure. Deliverable: a `docs/` write-up (+ the flight-report
+   evidence), not new loop code.
 2. **Retrieval-mode twin (design Q2 fidelity).** Replace provisional KB stuffing with a
    title-keyed `read_document(title)` tool so the twin matches how Isa actually feeds a
    Hub Agent's KB. Free (local twin). `--kb-mode stuff` stays as an ablation.
@@ -234,6 +272,9 @@ story + budgets), this file (live state). A phase without its documentation is n
 - **Never conclude from a multi-variable comparison.** The Phase F false positive came from comparing t8 (no Phase E) with t9 (Phase E+F) and crediting Phase F. Isolate one change: use the `FACTORY_COLLATERAL`-style flag-only A/B, and run n>=3 per arm (held rate alone swings 0.167–0.5 run-to-run, so a single run proves nothing).
 - A/B tooling lives at repo root: Phase F used `ab_driver.sh` + `ab_aggregate.py`;
   Lever A used `ab_devsig.sh` (+ `ab_devsig_continue.sh`, the resume-after-kill
-  continuation) + `ab_devsig_aggregate.py`. Reuse the pattern for the next A/B, and
-  keep the Lever A improvement: **state the decision metric in the script docstring
-  BEFORE the runs**, so the verdict rule cannot drift after seeing the numbers.
+  continuation) + `ab_devsig_aggregate.py`; Lever B used `ab_wex.sh` +
+  `ab_wex_aggregate.py` (adds wiring-sanity columns proving the trigger fired —
+  keep those; an A/B whose ON arm never activates tests nothing). Reuse the
+  pattern for the next A/B, and keep the Lever A improvement: **state the decision
+  metric in the script docstring BEFORE the runs**, so the verdict rule cannot
+  drift after seeing the numbers.

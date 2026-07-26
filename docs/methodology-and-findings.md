@@ -177,6 +177,34 @@ dimensions that never transfer), or the 1.7B model simply cannot hold these
 behaviours at once, and the honest deliverable is documenting that ceiling for
 the product.
 
+## The second repair attempt (Lever B): actively worse
+
+If feedback was not the gap, perhaps the mechanism was. The optimiser's own
+doctrine ranks worked examples above prose for small models, yet left to
+itself it still spends candidates on softer edits. Lever B forced the issue:
+any dimension the current best prompt *keeps* failing on the hidden validation
+set — two or more gate evaluations in a row — could only be targeted with a
+worked example (built from placeholder values, so it cannot smuggle in the
+visible personas' specifics). The driver enforced it, rejecting non-compliant
+candidates before they cost anything.
+
+Same discipline, same pre-stated decision metric, and this time not a null but
+a refutation: the forced arm was worse on *every* signal — held-out, the
+validation gate, ships, even loop mechanics. The diagnosis, with hindsight, is
+that the two design pressures collide: the loop's variance mitigation works by
+spreading bets across genuinely different mechanisms, and forcing one
+mechanism collapses that spread; meanwhile worked examples are the most
+token-expensive edit under a hard prompt budget, so each forced candidate
+crowds out other scaffolding. The feature is off, kept behind its flag like
+the others.
+
+That closes the generalisation arc with an honest ranking: feedback (Lever A)
+changed nothing, coercion (Lever B) made it worse. What remains is the
+conclusion the evidence has pointed at since t10 — the shipped 1.7B model
+cannot hold all of this agent's behaviours at once, and the useful deliverable
+is the ceiling documented precisely (which dimensions, with what evidence), so
+the product can route such briefs to a bigger model or lighter expectations.
+
 ## Time and token budget (loose estimates for fellow builders)
 
 Rough numbers, reconstructed from the git history and the run ledgers. The

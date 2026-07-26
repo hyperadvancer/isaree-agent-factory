@@ -59,12 +59,15 @@ attribution) was built but a clean multi-seed A/B found no benefit, so it is def
 behind `FACTORY_COLLATERAL`. Measurement honesty (2026-07-25): personas now carry a
 3-way tune/dev/held split — the optimiser sees tune, edits are accepted on dev, and the
 true held-out set is scored exactly once, after all selection; the first honest run (t10)
-showed the loop's edits *hurting* held-out (0.50 → 0.33). Lever A (2026-07-26) fed the
-optimiser an aggregate, persona-free generalisation signal from the dev gate; its
-flag-only A/B (n=3 per arm) came back null on every quality metric, so it too is default
-OFF behind `FACTORY_DEV_SIGNAL` — and both arms' edits still hurt held-out, pointing the
-remaining work at mechanism-level scaffolding (Lever B) or an honest 1.7B-ceiling
-write-up (Lever C). Twin fidelity: greedy decoding, thinking off, 8K context budget
+showed the loop's edits *hurting* held-out (0.50 → 0.33). Two repair levers were then
+built and A/B'd the same day (flag-only diffs, n=3 per arm, decision metric pre-stated):
+Lever A fed the optimiser an aggregate, persona-free generalisation signal from the dev
+gate — null on every quality metric (default OFF behind `FACTORY_DEV_SIGNAL`); Lever B
+forced worked-example scaffolding on persistently non-transferring dimensions — refuted
+with consistent harm on every signal (default OFF behind `FACTORY_WORKED_EXAMPLE`).
+Feedback doesn't fix transfer and coercing the mechanism makes it worse: the wall is
+capability, and the next deliverable is Lever C, the honest 1.7B-ceiling write-up as
+product signal. Twin fidelity: greedy decoding, thinking off, 8K context budget
 enforced; KB injection is provisional full-context stuffing — the tool-based retrieval
 twin (per the Isaree docs' KB mechanism) lands with factory run 1.
 
