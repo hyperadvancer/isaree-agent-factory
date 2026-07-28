@@ -44,6 +44,20 @@ alone recovers compliance. `capability-ceiling.md` NOT yet updated (its 13
 runs are all stuffing-mode and unaffected; a retrieval-mode addendum needs a
 full optimisation run, not just this baseline, to be comparable).
 
+**Same-day follow-up, REFUTED:** the obvious next hypothesis — v2.1's own
+"TOOL INTEGRATION" section literally says "You do not call external tools",
+directly contradicting the tool we hand it — was tested in isolation via a
+new `--prompt-override` flag (reusable hook, `experiments/v2.1-tool-
+integration-fix.txt`, a verified single-line diff fixing only that sentence).
+**No effect on either finding**: still 0/18 tool calls, still 0/18 disclaimer,
+still 0/18 ship (`runs/retrieval-tool-integration-fix-1`). Full writeup in
+contract § 13. Reading points toward the tool-declaration MECHANISM itself
+(Qwen3's template inserts a `# Tools` block regardless of content) rather than
+prompt wording. Paused here — two single-variable rounds is a reasonable stop
+for optional/non-blocking follow-up work; a next idea (a decoy tool with no
+real KB stakes, to isolate "any tool present" from "this KB tool") is logged,
+not run.
+
 **2026-07-28 session, morning — retrieval-twin CONTRACT locked (no code yet):**
 `docs/retrieval-twin-contract.md` is the binding design for the next phase, written
 before any implementation so the verdict rule cannot drift after the numbers arrive.

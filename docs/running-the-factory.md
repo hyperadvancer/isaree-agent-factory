@@ -119,3 +119,18 @@ comparison; this rule exists because it caught us once.
   vice versa) — establish a fresh same-mode baseline first
   (`docs/retrieval-twin-contract.md` §10); `ceiling_evidence.py` refuses to
   pool mixed-mode runs into one table for the same reason.
+
+## Prompt-variant ablations (`--prompt-override`)
+
+`--prompt-override <path>` swaps the canonical vault v2.1 prompt for a local
+file, for one-off single-variable experiments (e.g. contract §13's tool-
+integration-wording test). Everything else stays identical: candidates are
+named `v2.1-override-<stem>` instead of `v2.1` so ledger/summary/report output
+stays legible, and `--resume` works unchanged. Put variant prompt files under
+`experiments/` (gitignored is NOT required — these are small, reviewable,
+worth keeping in git so the exact tested text stays in history). Never edit
+the canonical vault prompt directly to test a variant; always use this flag.
+Like `--kb-mode`, never pool an override run against a canonical-prompt run
+without saying so explicitly — there is no automated guard for this one
+(it is exploratory tooling, not a steady-state mode), so state it by hand
+in any writeup.

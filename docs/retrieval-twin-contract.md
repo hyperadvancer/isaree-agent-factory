@@ -341,12 +341,39 @@ floor and the disclaimer collapse, but not yet the pattern/quant/safety
 picture under retrieval, which needs a full optimisation run to be
 comparable to the existing table).
 
-**Immediate follow-up this surfaces (not yet done):** try a version of the
-system prompt with the disclaimer instruction moved directly adjacent to the
-output-format section (currently separated from it), and re-run the same
-`--rounds 0` retrieval baseline to see if compliance recovers — this would
-distinguish "tool block dilutes distant instructions" from "tool block breaks
-instruction-following generally." Left for the next session; not required to
-close this lever's build (§ 10's decision rule already permits shipping
-`--kb-mode retrieval` as an ablation-available, non-default option regardless
-of this score).
+**Follow-up experiment 1 — REFUTED (2026-07-28, same day):** the v2.1 prompt's
+own "TOOL INTEGRATION" section states, verbatim, "You do not call external
+tools or MCP servers" — a direct, explicit contradiction of the tool we then
+hand the model. That looked like the obvious cause of both findings above, so
+before touching anything else it was tested in isolation: `experiments/v2.1-
+tool-integration-fix.txt` changes ONLY that one sentence (single-line diff,
+verified with `diff`) to acknowledge `read_document` exists, nothing else —
+run via a new `--prompt-override` flag on `factory_loop.py` (a reusable hook:
+any future prompt-variant ablation needs the same thing; threads through the
+ledger/summary/candidate-naming exactly like `--kb-mode`, `best_id ==
+baseline_label` generalised off the old hardcoded `"v2.1"` literal so
+`--resume` and the post-selection baseline reference both still work).
+**Result: no effect on either finding.** Re-run (`runs/retrieval-tool-
+integration-fix-1`, same set, same `--rounds 0` baseline): 0/18 read_document
+calls (unchanged), 0/18 disclaimer compliance (unchanged), 0/18 ship
+(unchanged). The explicit-contradiction theory is refuted — removing it
+changed nothing. Reading: the cause is more likely structural (Qwen3's own
+Jinja template inserts a substantial `# Tools\n\n...` block between the
+system content and the conversation whenever `tools=` is passed — see § 3's
+template dump — regardless of what either the system prompt or the tool
+description says), consistent with § 2's docs finding that Qwen3's own
+maintainers disable Thinking specifically because reasoning "makes tool
+calling much less reliable." Not proven; the two clean single-variable
+experiments run so far (disclaimer-placement was proposed, then superseded by
+this more direct hypothesis before running) both point away from prompt
+CONTENT and toward the tool-declaration MECHANISM itself.
+
+**Status: paused here, not further chased.** Two rounds of single-variable
+testing (this one, refuted) is a reasonable stopping point for what the
+contract already scoped as optional, non-blocking follow-up work (§ 10's
+decision rule already permits shipping `--kb-mode retrieval` as an
+ablation-available, non-default option regardless of this score). A next
+experiment — e.g. a trivial decoy tool with no real KB stakes, to isolate
+"any tool schema present" from "this specific KB tool" — is a reasonable
+idea but was not run; left for a session where diagnosing this mechanism is
+explicitly the priority, rather than continuing to guess ad hoc.

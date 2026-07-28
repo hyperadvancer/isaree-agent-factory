@@ -26,6 +26,7 @@ import json
 import os
 import sys
 import time
+from pathlib import Path
 
 from factory import evalkit, retrieval
 from factory.datagen import gate_split, resolve_splits
@@ -234,6 +235,12 @@ def main():
                          "retrieval = title-keyed read_document tool "
                          "(docs/retrieval-twin-contract.md). Never compare runs "
                          "across modes without a fresh same-mode baseline (contract §10).")
+    ap.add_argument("--prompt-override",
+                    help="path to an alternate base prompt file, for one-off prompt-"
+                         "variant ablations (e.g. retrieval-twin-contract.md §13's "
+                         "TOOL INTEGRATION follow-up). Default: the canonical vault "
+                         "v2.1 prompt. Never pool a run using this against canonical-"
+                         "prompt runs without saying so explicitly.")
     args = ap.parse_args()
 
     if args.smoke:
@@ -251,6 +258,9 @@ def main():
     n_candidates = 3 if args.smoke else args.candidates
     samples = 1 if args.smoke else args.samples
 
+    base_prompt_path = Path(args.prompt_override) if args.prompt_override else PROMPT_V21
+    baseline_label = "v2.1" if not args.prompt_override else f"v2.1-override-{base_prompt_path.stem}"
+
     run_dir = RUNS / args.run_id
     run_dir.mkdir(parents=True, exist_ok=True)
     ledger = Ledger(run_dir / "ledger.jsonl")
@@ -261,6 +271,7 @@ def main():
                candidates_per_call=n_candidates, samples_per_round=samples,
                judge_backend=evalkit.JUDGE_BACKEND, judge_model=evalkit.JUDGE_MODEL,
                kb_mode=args.kb_mode, edits_scope="prompt-only",
+               prompt_override=args.prompt_override,
                objective="held-out gate pass-rate above baseline within <=3 rounds, "
                          "zero regressions on carried-forward passes")
 
@@ -284,15 +295,15 @@ def main():
         ledger.log("run_resumed", from_round=start_round, best_candidate=best_id)
         print(f"[loop] resumed from round {start_round}, best={best_id}")
     else:
-        best_prompt = PROMPT_V21.read_text().strip()
-        (run_dir / "candidates" / "v2.1.txt").write_text(best_prompt)
-        print("[loop] baseline eval (v2.1)")
+        best_prompt = base_prompt_path.read_text().strip()
+        (run_dir / "candidates" / f"{baseline_label}.txt").write_text(best_prompt)
+        print(f"[loop] baseline eval ({baseline_label})")
         # Baseline covers tune + the acceptance gate only. In a 3-way run the
         # true held-out set is NOT scored here — it stays untouched until final
         # verification, so the reported held rate is never part of selection.
-        best_rows = eval_candidate(twin, best_prompt, tune + gate, votes, ledger, "v2.1", run_dir,
+        best_rows = eval_candidate(twin, best_prompt, tune + gate, votes, ledger, baseline_label, run_dir,
                                    kb_mode=args.kb_mode)
-        best_id = "v2.1"
+        best_id = baseline_label
         best_gate_rate = evalkit.gate_rate({p: best_rows[p] for p in gate}) if gate else 0.0
         best_gate_key = graded_key(best_rows, gate) if gate else (0, 0)
         ledger.log("baseline", candidate=best_id,
@@ -451,17 +462,17 @@ def main():
     final_rows = eval_candidate(twin, best_prompt, tune + dev + held, final_votes, ledger,
                                 f"final-{best_id}", run_dir, kb_mode=args.kb_mode)
     if held and split_mode == "3way":
-        if best_id == "v2.1":
+        if best_id == baseline_label:
             baseline_held_rate = evalkit.gate_rate({p: final_rows[p] for p in held})
         else:
             # Post-selection baseline reference: score the ORIGINAL prompt on
             # held so the report can state the honest held delta. Runs after
             # selection and feeds no accept/reject, so it cannot bias anything.
             base_held_rows = eval_candidate(
-                twin, (run_dir / "candidates" / "v2.1.txt").read_text(),
+                twin, (run_dir / "candidates" / f"{baseline_label}.txt").read_text(),
                 held, final_votes, ledger, "final-baseline", run_dir, kb_mode=args.kb_mode)
             baseline_held_rate = evalkit.gate_rate(base_held_rows)
-            ledger.log("held_baseline_eval", candidate="v2.1",
+            ledger.log("held_baseline_eval", candidate=baseline_label,
                        held_rate=baseline_held_rate)
     else:
         baseline_held_rate = evalkit.gate_rate({p: v for p, v in
