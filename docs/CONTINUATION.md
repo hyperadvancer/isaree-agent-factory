@@ -1,10 +1,33 @@
 # Isaree Agent Factory — Continuation / Handoff
 
-**Last worked:** 2026-07-26. **State:** harness proven end-to-end; the loop runs,
+**Last worked:** 2026-07-28. **State:** harness proven end-to-end; the loop runs,
 learns, loops, resumes from crashes, and now **measures itself honestly** (3-way
 tune/dev/held split) at near-zero API cost. Verdict on the lifestyle agent is honestly
 `cap_hit_not_converged` (the shipped 1.7B has a real capability ceiling), not a loop
 defect.
+
+**2026-07-28 session — retrieval-twin CONTRACT locked (no code yet):**
+`docs/retrieval-twin-contract.md` is the binding design for the next phase, written
+before any implementation so the verdict rule cannot drift after the numbers arrive.
+The load-bearing decisions: native Qwen3 tool calling (not a text convention, because
+the docs make *tool-calling quality* the thing that determines KB performance); `title`
+as a free string and deliberately NOT a schema enum (an enum would suppress the
+`bad_title` signal this lever exists to measure); a harness/author ownership split that
+makes `retrieval_miss` optimiser-fixable via a spec section charged to the 10k budget;
+`retrieval_miss` kept as **telemetry, not a seventh gate dimension** in v1 (adding one
+would break comparability with the 13 runs behind `capability-ceiling.md` and change two
+variables at once); a new `generate_conversation` cache key including `kb_mode` (reusing
+the old key would serve stuffing-mode generations to retrieval-mode turns and silently
+bias an A/B toward "no difference"); and a **pre-stated decision rule that differs from
+Levers A/B**: retrieval is a *fidelity* correction, so it becomes the default on proven
+wiring **regardless of score movement**. A retrieval-mode result that scores worse is a
+publishable product finding (the shipped 1.7B cannot reliably use a KB), not a reason to
+keep an unfaithful twin. Re-baselining is mandatory: never compare a retrieval candidate
+to a stuffing baseline (the Phase F confound in new clothes). Docs re-verified against
+the isaree-docs MCP the same day; new detail found: Isaree lock Thinking off *because*
+"step-by-step reasoning makes tool calling much less reliable", so the twin's
+`enable_thinking=False` invariant is more load-bearing in retrieval mode, not less.
+Build order + open questions are in § 11 / § 12 of the contract.
 
 **2026-07-26 session — Lever A (generalisation signal to the optimiser): built,
 golden-pinned, A/B'd — NULL result, stays default OFF.** Under `FACTORY_DEV_SIGNAL=1`
@@ -242,9 +265,14 @@ harm**, default OFF behind `FACTORY_WORKED_EXAMPLE`), ~~Lever C~~ (**the ceiling
 write-up: `docs/capability-ceiling.md`**, evidence regenerable via
 `ceiling_evidence.py`). Feedback doesn't fix transfer, forcing the mechanism makes
 it worse, and the ceiling is now precisely documented as product signal.
-1. **Retrieval-mode twin (design Q2 fidelity).** Replace provisional KB stuffing with a
-   title-keyed `read_document(title)` tool so the twin matches how Isa actually feeds a
-   Hub Agent's KB. Free (local twin). `--kb-mode stuff` stays as an ablation.
+1. **Retrieval-mode twin (design Q2 fidelity) — CONTRACT LOCKED 2026-07-28, build next.**
+   Replace provisional KB stuffing with a title-keyed `read_document(title)` tool so the
+   twin matches how Isa actually feeds a Hub Agent's KB. Free (local twin). `--kb-mode
+   stuff` stays as an ablation and as the default until the contract's § 10 rule is met.
+   **Read `docs/retrieval-twin-contract.md` before writing any code**; build order is its
+   § 11 and step 1 is a gating smoke test (does the Qwen3-1.7B MLX checkpoint render a
+   tool schema and emit a parseable call under mlx-lm at all?). If that smoke test fails,
+   § 3 of the contract is rewritten before anything else proceeds.
 2. **Scale the set** to 18–24 (`--tune-per-dim 3`) for a less noisy generalisation
    signal; then attempt a genuinely convergent run.
 3. **Then the rest of the pipeline** toward run 2: spec writer front-end (the

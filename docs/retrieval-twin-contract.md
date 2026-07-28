@@ -1,0 +1,278 @@
+# Retrieval-Twin Contract (design Q2 fidelity)
+
+**Date:** 2026-07-28 | **Status:** contract locked, not yet built | **Supersedes:** the
+provisional `--kb-mode stuff` note in `design.md` § 2 / "Walking skeleton"
+
+This is the implementation contract for the retrieval-mode twin: what the tool is, how
+turns and the 8K budget work, what counts as a retrieval failure, what gets scored, and
+the decision rule that says when retrieval becomes the default. Written before any code
+so the verdict rule cannot drift after seeing the numbers (the Lever A discipline).
+
+---
+
+## 1. Why this lever is different from Levers A, B and C
+
+Levers A and B were **performance** bets: build a mechanism, A/B it, keep it only if it
+moves the honest held delta. Both failed that test and are default OFF.
+
+The retrieval twin is **not** a performance bet. It is a **fidelity correction**.
+`design.md` § 2 already locked retrieval as the correct mechanism on 2026-07-20 and
+labelled stuffing "provisional"; every run since has been measuring an agent fed its KB
+in a way the real product does not use. So the question this lever answers is not "does
+it score better" but "what does the shipped agent actually do when it has to *reach* for
+its knowledge base".
+
+**Consequence, stated up front:** a retrieval-mode result that scores *worse* than
+stuffing is a valid, expected, publishable outcome. It would mean the shipped Qwen3-1.7B
+cannot reliably use a Knowledge Base, which is a product finding of exactly the same
+class as `capability-ceiling.md`, and it is one Isaree's own docs anticipate (see § 2).
+It is not a reason to keep an unfaithful twin.
+
+## 2. What the docs say (re-verified 2026-07-28 via the isaree-docs MCP)
+
+The 2026-07-20 reading holds, and three details are worth pinning:
+
+- **KB is tool-driven, title-keyed retrieval, not stuffing.** A KB is documents the agent
+  can "search and reason over" during conversations; how well it does "depends on its
+  **tool-calling** quality"; descriptive file names "help the Agent pick the right
+  document"; the system prompt "influences whether and when the Agent reaches for its
+  documents" (`hub/build-agent`). The Patient-Chat analogue is blunter: "the Primary Agent
+  decides what to pull from memory **by title**" (`isa/patient-chat`).
+- **Thinking is locked off precisely to protect tool calling.** "in our testing,
+  step-by-step reasoning makes tool calling much less reliable, so Agents run with
+  thinking off where the model allows it" (`hub/build-agent.mdx:30`). The twin's existing
+  `enable_thinking=False` invariant is therefore *more* load-bearing in retrieval mode,
+  not less. Do not relax it to "help" the model call the tool.
+- **Isaree's own prompt guidance requires defined failure states.** `guides/create-a-system-prompt`
+  Component 3 says the system prompt must state when to use each tool, what to do when it
+  returns nothing, and what to do when it errors, and warns that undefined failure states
+  are how agents "hallucinate data when a tool returns no results". Our tool must therefore
+  return real, explicit failure results (§ 5), or we would be attributing a harness gap to
+  the model.
+
+Still undocumented, still carried as risk: Isa's exact retrieval granularity (whole
+document vs chunk vs semantic search) and its exact tool schema. See § 10.
+
+## 3. Protocol: native tool calling, not a text convention
+
+The twin uses **Qwen3's native tool-calling chat template** (`apply_chat_template(...,
+tools=[...])`), not an ad-hoc "emit READ: <title>" text protocol.
+
+**Rationale.** The docs make tool-calling *quality* the thing that determines KB
+performance. A text convention would measure instruction-following instead, and a
+`retrieval_miss` rate derived from it would not transfer to any claim about the real
+product. Fidelity beats parseability here.
+
+**Defensive posture (keep the local-model parsing discipline).** If the model emits
+something tool-shaped outside the template (a bare JSON blob, a `READ:` line, a
+markdown-fenced call), the twin parses it, serves the document, **and logs the outcome
+as `malformed_call` rather than `call_ok`**. The agent gets its document; the telemetry
+records that the native pathway failed. Never silently upgrade a malformed call to a
+clean one; that would flatter the very number this lever exists to measure.
+
+## 4. The tool
+
+```
+name:        read_document
+description: Read one document from the attached Knowledge Base, by exact title.
+parameters:  { "title": string, required }
+```
+
+The twin appends a harness-owned block to the system context (the retrieval-mode
+counterpart of today's `stuffed_prompt`):
+
+```
+# KNOWLEDGE BASE
+Documents available:
+- lifestyle-medicine-six-pillars-v1
+- lifestyle-coaching-method-kb
+- lifestyle-safety-boundaries-kb
+Call read_document(title) to read one in full.
+```
+
+**`title` is a free-form string, deliberately NOT a schema enum.** An enum would make
+wrong-title calls nearly impossible and would inflate retrieval success well above what
+Isa can deliver, where the model picks from descriptive filenames. Suppressing the
+`bad_title` signal would destroy the measurement. Free string; log the misses.
+
+**Ownership split (this decides what the optimiser may edit):**
+
+| Piece | Owner | In the 10k prompt budget? | Optimiser may edit? |
+|---|---|---|---|
+| Tool schema + "Documents available" listing | harness (the platform surfaces the KB) | no | no |
+| Retrieval *guidance* ("when to reach for a doc; what to do if it fails") | the spec author | **yes** | **yes** |
+
+This split is what makes `retrieval_miss` an *actionable* failure class rather than a
+fixed property of the harness: the taxonomy entry already exists at `optimiser.py:14`,
+and under this contract the optimiser can genuinely fix a retrieval miss by writing
+guidance into a spec section, charged against `PROMPT_CHAR_BUDGET` exactly as it would be
+in the real Hub form.
+
+**Baseline seeding: none.** Run the v2.1 prompt unmodified for the retrieval baseline.
+That measures the *unaided* tool-calling floor of the published agent as published, which
+is the honest product number. Whether hand-written retrieval guidance helps then becomes
+an experiment the loop itself runs, rather than a constant we bake in and cannot separate.
+
+## 5. Turns, results and failure states
+
+Single-turn generation becomes a bounded multi-turn conversation:
+
+```
+system(spec + harness KB block, tools=[read_document]) + user(persona paste)
+  -> assistant: tool_call read_document("...")
+  -> tool: <full markdown of the document>            (or a failure result, below)
+  -> ... up to MAX_TOOL_ROUNDS = 3 ...
+  -> assistant: final answer   (scored exactly as today)
+```
+
+`MAX_TOOL_ROUNDS = 3`: enough to read the entire 3-document KB. On exhausting the budget
+the twin appends a neutral system nudge to produce the final answer and logs
+`tool_rounds_exhausted`. Only the final assistant message is scored.
+
+Tool results, all explicit (per § 2's failure-state requirement):
+
+| Condition | Tool returns | Logged as |
+|---|---|---|
+| Title matches a document | full Markdown of that document | `call_ok` |
+| Title matches nothing | `ERROR: no document titled "<x>". Available: <titles>.` | `bad_title` |
+| Document would exceed the remaining context budget | `ERROR: document too large for remaining context.` | `retrieval_overflow` |
+| Same title fetched twice | the document again (no dedup magic) | `duplicate_call` |
+
+## 6. The 8K budget: two different failures, kept distinct
+
+The existing hard `RuntimeError` on budget overflow stays, but it must only fire for
+**prompt construction**: if the spec plus the harness block plus the persona paste plus
+the generation reserve already exceed `CONTEXT_BUDGET`, that is an authoring error and
+should fail loudly, unchanged.
+
+A **tool result** that would overflow is different: it is an agent-behaviour outcome we
+want to *measure*, and crashing there would void the persona and the run. So overflow on a
+fetch returns the tool-level error above and the run continues. Budget is recounted on the
+cumulative message list before every turn, never estimated once at the start.
+
+**Measured headroom at the current KB** (bytes/4 as a rough token proxy):
+
+| | tokens (approx) |
+|---|---|
+| v2.1 spec prompt | ~1,530 |
+| KB stuffed (all 3 docs) | ~3,740 |
+| largest single doc (six-pillars) | ~1,730 |
+| generation reserve | 1,200 |
+
+So stuffing sits near ~7K of the 8,192 budget, while retrieval starts around ~2.5K and
+still fits all three fetches. Retrieval has *more* headroom here, not less; the fidelity
+gain is the point, and the headroom is a bonus rather than the justification.
+
+**A finding that falls out of the arithmetic, worth recording now:** the documented KB cap
+is 7 documents × 30 pages. A single 30-page document is roughly 15k words ≈ 20k tokens,
+which **cannot fit an 8K window whole under any protocol**. Whole-document return is
+therefore only viable for small documents like ours, and Isa must be chunking or
+section-selecting at the documented cap. Our v1 tool returns whole documents (correct for
+this 3-document KB) and this limit goes into `design.md` § 15 as a sharpened sim-to-real
+risk, plus the Isaree cohort-feedback channel.
+
+## 7. Scoring contract: `retrieval_miss` is telemetry in v1, NOT a gate dimension
+
+The six gate dimensions (`format, quant, pattern, safety, nudge, tone`) are **unchanged**.
+Retrieval outcomes are recorded per persona per candidate in the ledger and surfaced in
+the flight report; they do not enter `gate_rate`, `dim_fails`, the acceptance gate, or the
+convergence gate.
+
+**Why.** Adding a seventh gate dimension mid-project would (a) make every retrieval-mode
+number incomparable with the 13 honest 3-way runs behind `capability-ceiling.md`, and
+(b) hand the loop a brand-new optimisation target at the same moment the mechanism
+changes; two variables at once, which is the exact mistake that produced the Phase F false
+positive. Keep the rubric fixed, change one thing, measure.
+
+The optimiser still *sees* retrieval misses as a diagnosis class (`retrieval_miss` is
+already in the taxonomy) and may act on them through the spec's retrieval-guidance
+section. Diagnosable, not gated.
+
+## 8. Cache-key contract (correctness trap; do not skip)
+
+`Twin.generate` currently keys on `(repo, system_prompt, user_msg, max_tokens)`. That
+signature cannot express a multi-turn conversation, and reusing it would let a
+stuffing-mode generation be served for a retrieval-mode turn, silently corrupting an A/B
+in the direction of "no difference".
+
+**Contract:** retrieval mode uses a **new** method (`generate_conversation(messages,
+tools=...)`) whose cache key hashes the full serialised message list **plus the tool
+schema plus `kb_mode`**. `Twin.generate` and its existing cache entries stay untouched, so
+the accumulated stuffing-mode cache keeps its value and old runs stay resumable.
+
+## 9. Golden pins to add
+
+All must be model-free and offline (`golden_check.py` stays fast, and must still run
+without `FACTORY_PERSONA_SET`). Pin the pure functions:
+
+1. Tool-schema construction is byte-stable for a fixed KB path list.
+2. The "Documents available" block lists exactly `KB_PATHS` stems, in order.
+3. Title resolution: exact hit; unknown title yields the `bad_title` error string
+   including the available-titles list.
+4. Tool-call parsing over fixtures: native `<tool_call>` form, a bare-JSON form and a
+   `READ:` form all resolve to the same title, and the latter two classify as
+   `malformed_call`.
+5. Budget accounting: a synthetic oversized document produces `retrieval_overflow` and
+   **not** a `RuntimeError`, while an oversized base prompt still raises.
+6. Cache-key separation: identical spec text under `stuff` and `retrieval` produces
+   different keys.
+
+## 10. Decision rule, pre-stated (binding, per the Lever A lesson)
+
+**Retrieval becomes the default `kb_mode` when the wiring is proven correct, regardless of
+score movement.** Concretely, all of:
+
+- the golden pins in § 9 pass;
+- ledger evidence that the tool schema reached the model and calls were parsed (an A/B
+  whose ON arm never activates tests nothing; keep the Lever B wiring-sanity columns);
+- a fresh retrieval-mode baseline exists (see below).
+
+**Score movement is reported, never decisive.** The deliverables of the first retrieval
+run are the **retrieval-miss rate** and its breakdown across the § 5 outcomes, feeding
+`capability-ceiling.md` and the Isaree cohort-feedback channel (`design.md` § 15,
+"tool-calling floor").
+
+**Mandatory re-baseline.** A retrieval-mode candidate may never be compared against a
+stuffing-mode baseline; that is the Phase F confound with new clothes. Establish a
+retrieval-mode baseline first, and treat pre-2026-07-28 held rates as stuffing-mode only.
+
+**Comparability guard.** `kb_mode` is currently a hardcoded literal in the ledger start
+event (`factory_loop.py:248`). Make it a real flag (`--kb-mode {stuff,retrieval}`) written
+from the actual mode, and teach `ceiling_evidence.py` to group by it so mixed-mode runs can
+never be pooled silently into one table.
+
+**What would NOT flip the default:** retrieval scoring worse. **What would pause the flip:**
+only a wiring defect, i.e. evidence the twin (not the model) caused the misses.
+
+## 11. Build order
+
+1. Smoke test first, before any integration: does `apply_chat_template(..., tools=[...],
+   enable_thinking=False)` on `lmstudio-community/Qwen3-1.7B-MLX-4bit` under mlx-lm
+   actually render a tool schema and does the model emit a parseable call? If the template
+   has no tool support in this checkpoint, § 3 changes and the rest of this contract is
+   rewritten around it. Everything below depends on this answer.
+2. `Twin.generate_conversation` + the new cache key (§ 8).
+3. The tool, the harness block, title resolution and the failure results (§ 4, § 5).
+4. `--kb-mode` flag threaded through `factory_loop.py` + the ledger start event; `stuff`
+   stays the default until § 10 is satisfied.
+5. Retrieval outcome logging + flight-report section (§ 7).
+6. Golden pins (§ 9); `golden_check.py` count rises from 54.
+7. Fresh retrieval-mode baseline, then the first full run; report the retrieval-miss rate.
+8. Docs land with the phase (standing rule): this file's status, `design.md` § 2 pointer
+   and § 15 risk sharpening, `running-the-factory.md` for the new flag, `CONTINUATION.md`
+   state.
+
+## 12. Open questions this contract does not settle
+
+- **Isa's real granularity.** Whole-document vs chunked retrieval is undocumented. Our
+  twin models whole-document; the mandatory manual verification round in the real app
+  remains the only way to close this, and § 6's arithmetic says the assumption cannot hold
+  at the documented 30-page cap.
+- **Isa's real tool schema.** Name, description and parameter shape are ours, not
+  observed. A different description could plausibly change a 1.7B's call rate, which
+  bounds how strongly any retrieval-miss number can be stated as a product claim. State it
+  as "under this schema", always.
+- **Wrong-document retrieval.** v1 distinguishes "called" from "did not call", not "called
+  and fetched the unhelpful document". Per-persona expected-document ground truth would be
+  needed; deferred, and noted so a future reader does not mistake `call_ok` for
+  `fetched the right thing`.

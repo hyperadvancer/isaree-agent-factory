@@ -55,6 +55,8 @@ The factory's end state is always the **packet**, never a deployment: Isaree has
 
 **Decision:** the twin's KB mechanism from factory run 1 onward is **title-keyed whole-document retrieval exposed as a tool**: the twin appends a "Documents available: <titles>" listing to the system context, the model may call `read_document(title)`, and the twin returns the full Markdown of that doc as the tool result. Stuffing survives only as an explicit `--kb-mode stuff` ablation flag (useful to separate "the KB content is wrong" from "the model never reached for the KB"). Residual sim-to-real risk (Isa's exact chunking/injection is undocumented) is covered by the mandatory manual verification round.
 
+**Implementation contract (2026-07-28): `docs/retrieval-twin-contract.md`** locks the tool schema, turn/budget mechanics, the retrieval-outcome taxonomy, the golden pins, and the pre-stated decision rule (retrieval is a *fidelity* correction, so it becomes the default on proven wiring, not on a score win). Read it before touching `factory/twin.py`.
+
 Two further fidelity invariants the twin enforces:
 
 - **8K context budget.** The Hub model picker guarantees exactly an 8K-token context window (`guides/choose-a-model`). The twin counts prompt tokens and **fails loudly above 8K** rather than silently succeeding where the real device would compact or crash.
@@ -187,7 +189,7 @@ Greedy decoding (`temp=0`) wherever possible, so one run per persona suffices. I
 
 ## 15. Risks carried forward
 
-- **Sim-to-real gap:** Isa's exact retrieval mechanics are undocumented beyond "tool-driven, title-keyed"; the manual verification round in real Isa is mandatory before any packet is declared done.
+- **Sim-to-real gap:** Isa's exact retrieval mechanics are undocumented beyond "tool-driven, title-keyed"; the manual verification round in real Isa is mandatory before any packet is declared done. **Sharpened 2026-07-28:** the documented KB cap (7 docs x 30 pages) puts a single max-size document at ~20k tokens, which cannot fit an 8K window whole under any protocol, so Isa must chunk or section-select at that cap. Our twin's whole-document return is correct only for small documents like run 1's 3-doc KB; it is a known-bounded approximation, not the general mechanism.
 - **Small-model reality:** counting discipline that holds on 26B may fail on 1.7B; expect more prompt scaffolding (compute-then-report tables) at the small end. First evidence arrives with the walking skeleton's twin benchmark.
 - **Tool-calling floor:** a 1.7B model may be too weak to reliably call `read_document` at all; if run 1 shows a high `retrieval_miss` rate, that is a *finding about the shipped product*, not a twin bug, and feeds the Isaree cohort feedback channel.
 
