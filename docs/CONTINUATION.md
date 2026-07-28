@@ -6,6 +6,66 @@ tune/dev/held split) at near-zero API cost. Verdict on the lifestyle agent is ho
 `cap_hit_not_converged` (the shipped 1.7B has a real capability ceiling), not a loop
 defect.
 
+**2026-07-28 session, night — rubric generation for an arbitrary brief
+(design.md §10): BUILT + golden-pinned.** First concrete slice of "the rest
+of the pipeline toward run 2" (spec writer / KB builder / packet builder /
+rubric generation — the queue item this session picked up from). New module
+`factory/rubric.py`: `validate_rubric()` is a pure, offline check of the
+meta-rubric (≥1 plantable objective dimension or the brief is refused;
+exactly one format dimension; a safety dimension whenever `health_related`
+is true, default on; 1-3 subjective judge dimensions each tied to a
+`ground_truth_field`, never open taste). `generate_rubric()` derives a
+candidate via `claude -p` (same calling convention as `optimiser.propose`),
+retrying up to 3x by feeding the model its own validation errors, and can
+return an honest `{"refused": true, ...}` rather than force a weak
+dimension. `REFERENCE_RUBRIC` is the existing lifestyle rubric (format,
+quant, pattern, safety, nudge, tone) re-expressed in the new schema — "the
+lifestyle rubric is checked in as the reference instance" per §10 — and
+validates clean with zero errors, giving the schema a real regression target
+independent of any live model call. `golden_check.py` 65 -> 76 (11 new
+offline pins: the reference rubric plus every named failure mode —
+missing/duplicate objective, format, safety and subjective-count
+violations, and a malformed refusal). CLI: `gen_rubric.py --brief "..."
+--out sets/<slug>-rubric.json`.
+
+**Live smoke test (3 briefs, 3 live `claude -p` calls, all first-attempt
+schema-valid, no retries needed):**
+1. *Lifestyle-coaching* (the run-1 brief) — produced format/quant/safety/
+   pattern/nudge/tone, near-identical in substance to `REFERENCE_RUBRIC`
+   (independently re-derived, not copied).
+2. *Meeting-agenda drafter* (deliberately non-health) — correctly set
+   `health_related: false` with a stated rationale, derived a sensible
+   objective dimension (`time_allocation`, planted `expected_minutes`) and
+   two subjective dimensions (`topic_coverage`, gated true;
+   `adjustment_transparency`, gated false) instead of forcing a safety
+   dimension that doesn't belong.
+3. *Companion-chat agent, deliberately untestable* ("just chats warmly,
+   no facts/tasks/claims to check") — correctly REFUSED. The refusal
+   reasoning explicitly named and rejected the tempting workaround (scoring
+   proxy surface properties like message length or sentiment-word counts)
+   as "inventing a fake dimension rather than deriving one from the
+   brief" — exactly the failure mode §10 exists to prevent.
+
+All three demonstrate the schema validator and the model's own judgement
+converging on the same call independently, which is the actual claim this
+phase needed to support: rubric generation for an arbitrary brief works.
+
+**Deliberate scope decision, recorded so it isn't mistaken for a gap
+later:** design.md §10 says "the spec writer derives the rubric in the same
+call as the spec"; this session built rubric derivation as its own
+independently-callable stage instead (`gen_rubric.py`, not fused into
+`/build-isaree-agent`). Two reasons: a rubric can be regenerated on its own
+without re-running the interview, and the schema validator is fully
+testable with zero interview context. Fusing the two calls is a follow-up
+integration, not a correctness fix. **Also explicitly not done this
+session:** wiring an arbitrary `rubric.json` into `evalkit.py` (which still
+hard-codes `DIMS = (pattern_recall, safety, nudge_quality, tone)` plus
+`check_format`/`check_quant`), `datagen.py`/`generate.py` (whose
+`DIMENSION_SPEC` is the lifestyle domain's structured-week schema, not a
+generic one), or `factory_loop.py`. That generalisation — plus the KB
+builder + citation-verification pass (design.md §13) and the packet builder
+— is the rest of the run-2 pipeline; see NEXT below.
+
 **2026-07-28 session, evening — retrieval-twin PARKED; back to scaling the
 stuffing-mode set (t11).** Generated a 24-persona 3-way set (`sets/lifestyle-
 24.json`, `--tune-per-dim 2 --dev-per-dim 1 --held-per-dim 1` = 12/6/6 — note
@@ -410,9 +470,40 @@ it worse, and the ceiling is now precisely documented as product signal.
    spot-check). `ceiling_evidence.py` now groups by `(kb_mode, persona_set)`
    so this run's different-sized set can never get silently pooled with the
    13 18-persona runs.
-3. **Then the rest of the pipeline** toward run 2: spec writer front-end (the
-   `/build-isaree-agent` skill), KB builder + citation-verification pass, packet
-   builder, and rubric generation for an arbitrary brief.
+3. **The rest of the pipeline toward run 2** (spec writer / KB builder / packet
+   builder / rubric generation, design.md §9-13):
+   - ~~Spec writer front-end~~ — **already exists** as the `/build-isaree-agent`
+     slash command (`.claude/commands/build-isaree-agent.md` in the vault repo):
+     interviews Bart, grounds every choice in the live `isaree-docs` MCP, produces
+     a paste-ready packet. Not yet emitting a `rubric.json` or feeding the factory
+     loop — it is a standalone human-facing design assistant today.
+   - ~~Rubric generation for an arbitrary brief (design.md §10)~~ — **DONE
+     2026-07-28.** `factory/rubric.py` + `gen_rubric.py`; see the session block
+     above for the full readout. **Explicitly still open:** fusing this into the
+     spec writer's single call (currently a separate stage, a deliberate scope
+     narrowing — see the block above for why), and generalising
+     `evalkit.py`/`datagen.py`/`generate.py`/`factory_loop.py` to actually
+     CONSUME an arbitrary `rubric.json` instead of the hard-coded lifestyle
+     6-dimension rubric. That consumption work is the next real slice: it needs
+     a generic persona/structured-data generator (today's `DIMENSION_SPEC` and
+     `DERIVERS` in `datagen.py`/`generate.py` are lifestyle-specific: steps,
+     workouts, sleep, drinks, glucose), a generic deterministic-check builder for
+     `dim_type=objective`/`format` dimensions, and a generic judge-prompt builder
+     for `dim_type=safety`/`subjective` dimensions with their `question` field.
+   - **KB builder + citation-verification pass (design.md §13)** — not started.
+     The LLM drafts KB docs, then a verification pass checks every load-bearing
+     claim against authoritative sources and cites it in `kb/citations.md` before
+     the doc enters the KB; a doc with an unverifiable claim is rewritten or the
+     claim dropped. No contract doc yet — needs one before code, per this
+     project's own practice (see `docs/retrieval-twin-contract.md` for the
+     pattern), because "authoritative source" and "verification" need concrete
+     definitions (which sources count, how a claim maps to a citation, what a
+     failed verification does to the doc) before an implementation can be judged
+     right or wrong.
+   - **Packet builder** — not started as a factory stage. `/build-isaree-agent`'s
+     Step 4 already assembles a paste-ready packet by hand for the interview
+     flow; a factory-driven packet builder needs to assemble the SAME shape from
+     an optimised spec + KB + rubric coming out of the loop, not an interview.
 
 ## Standing practice: document as you build (Bart's rule, 2026-07-25)
 

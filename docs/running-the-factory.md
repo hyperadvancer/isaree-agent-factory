@@ -66,6 +66,40 @@ in `ab_driver.sh` (n>=3 per arm, only the flag differing), then aggregate with
 `ab_aggregate.py`. Never conclude from a single run or a multi-variable
 comparison; this rule exists because it caught us once.
 
+## Deriving a rubric for a new brief (run 2+, 2026-07-28)
+
+Run 1 hand-authored its 6-dimension rubric (format, quant, pattern, safety,
+nudge, tone) directly into `evalkit.py`/the vault `score.py`. For an
+**arbitrary** brief, `factory/rubric.py` derives an equivalent `rubric.json`
+instead, per the meta-rubric locked in `design.md` §10:
+
+```sh
+.venv/bin/python3 gen_rubric.py --brief "A meeting-agenda drafter: given topics with \
+  requested minutes and a total meeting length, produces a numbered agenda whose item \
+  times sum to the total." --out sets/agenda-rubric.json
+```
+
+This is one live `claude -p` call (~30-90s), retried up to 3x if the schema
+validator (`validate_rubric()`, golden-pinned, no model call) rejects the
+response — each retry feeds the model its own validation errors. A brief with
+no plantable objective signal gets an honest `{"refused": true,
+"refusal_reason": "..."}` written to `--out`, not a forced weak rubric; this
+is design intent (design.md §10), not a bug to work around.
+
+`rubric.json`'s 4 dimension types (`objective` / `format` / `safety` /
+`subjective`) map onto run 1's 6 dimensions like this: `quant` → objective,
+the section/disclaimer/nudge-count check → `format`, `safety` → safety,
+`pattern`/`nudge`/`tone` → subjective. `factory.rubric.REFERENCE_RUBRIC` is
+that mapping made concrete — the schema's "checked in" reference instance,
+independent of any live model call.
+
+**Not yet wired into the loop.** This stage produces `rubric.json` only;
+`factory_loop.py`, `evalkit.py` and `datagen.py`/`generate.py` still hard-code
+the lifestyle 6-dimension rubric and its `DIMENSION_SPEC` persona templates.
+Consuming an arbitrary `rubric.json` end-to-end (generalised deterministic
+checks, a generalised persona/data generator, a generalised judge prompt) is
+the next slice of the run-2 pipeline, not yet built — see `CONTINUATION.md`.
+
 ## Reading a flight report
 
 - **Verdict.** `converged` (two consecutive clean gate rounds) or

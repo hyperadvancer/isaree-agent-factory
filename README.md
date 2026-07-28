@@ -20,10 +20,14 @@ workflow, reading a flight report, env-var reference).
 
 - `factory/` — library: `paths` (vault + budgets), `twin` (mlx-lm engine, content-hash cache),
   `evalkit` (composes the canonical W26 scorer + majority-vote judge), `optimiser`
-  (diagnose → isolated-diff candidates via `claude -p`), `ledger` (append-only JSONL)
+  (diagnose → isolated-diff candidates via `claude -p`), `rubric` (rubric.json schema +
+  validator + `claude -p` derivation for an arbitrary brief, run 2+), `ledger`
+  (append-only JSONL)
 - `factory_loop.py` — loop driver (baseline → optimise → tournament → dev acceptance gate →
   final verification, where the true held-out set is scored exactly once)
 - `gen_personas.py` — stratified synthetic persona sets with a 3-way tune/dev/held split
+- `gen_rubric.py` — derive a `rubric.json` from a plain-language brief (run 2+; not yet
+  wired into the loop, which still hard-codes the lifestyle rubric)
 - `factory_report.py` — flight report + integrity checks + post-run critic (the L1 evaluator)
 - `golden_check.py` — golden-file pin of the W26 scorer (run before any loop work)
 - `skeleton_run.py` — the original walking skeleton (single persona, single iteration)
@@ -75,5 +79,20 @@ lane-keeping and boundary deferral hold. Twin fidelity: greedy decoding, thinkin
 8K context budget
 enforced; KB injection is provisional full-context stuffing — the tool-based retrieval
 twin (per the Isaree docs' KB mechanism) lands with factory run 1.
+
+**Retrieval-mode twin (2026-07-28):** `--kb-mode retrieval` implements a title-keyed
+`read_document` tool per `docs/retrieval-twin-contract.md`. First honest baseline found
+a 0% unaided tool-calling floor plus a disclaimer-compliance collapse on the identical
+prompt/set; a same-day follow-up ruled out prompt wording as the cause. Parked pending a
+mechanism-level investigation; `--kb-mode stuff` stays the default.
+
+**Rubric generation for an arbitrary brief (2026-07-28, design.md §10):** `factory/rubric.py`
+derives a `rubric.json` from a plain-language brief via `claude -p`, validated against a
+golden-pinned meta-rubric (≥1 plantable objective dimension, exactly one format dimension,
+a safety dimension whenever the domain is health-related, 1-3 subjective judge dimensions),
+with an honest refusal path when no plantable objective dimension exists. `gen_rubric.py`
+is the CLI. Not yet wired into `factory_loop.py`/`evalkit.py`/`datagen.py`, which still
+hard-code the lifestyle rubric — that generalisation, plus the KB builder + citation pass
+and the packet builder, is the rest of the run-2 pipeline.
 
 See `docs/CONTINUATION.md` for the live state, empirical results, and next steps.

@@ -438,6 +438,104 @@ def main():
     if key_stuff == key_retrieval:
         failures.append("_conv_cache_key: kb_mode='stuff' vs 'retrieval' produced the SAME key")
 
+    # Rubric generation for an arbitrary brief (design.md §10): validate_rubric()
+    # is a pure, offline check of the meta-rubric, tested against REFERENCE_RUBRIC
+    # (the lifestyle rubric re-expressed in the new schema — "checked in as the
+    # reference instance" per §10) and every failure mode the meta-rubric names.
+    # No live `claude -p` call here; generate_rubric() itself is smoke-tested
+    # manually, same convention as optimiser.propose.
+    from factory.rubric import validate_rubric, REFERENCE_RUBRIC
+
+    def _rubric_dim(**kw):
+        base = {"key": "d", "label": "d", "dim_type": "objective", "scorer": "deterministic",
+                "gate": True, "ground_truth_field": "gt", "description": "x", "question": None}
+        base.update(kw)
+        return base
+
+    checked += 1
+    if validate_rubric(REFERENCE_RUBRIC) != []:
+        failures.append(f"REFERENCE_RUBRIC failed its own schema: {validate_rubric(REFERENCE_RUBRIC)}")
+
+    checked += 1
+    if validate_rubric({"refused": True, "refusal_reason": "no plantable signal"}) != []:
+        failures.append("validate_rubric: a well-formed refusal was rejected")
+
+    checked += 1
+    if not validate_rubric({"refused": True}):
+        failures.append("validate_rubric: a refusal with no refusal_reason should fail")
+
+    checked += 1
+    if not validate_rubric({"dimensions": []}):
+        failures.append("validate_rubric: empty dimensions list should fail")
+
+    no_objective = {"health_related": False, "health_related_rationale": "admin-only",
+                    "dimensions": [_rubric_dim(key="fmt", dim_type="format"),
+                                   _rubric_dim(key="s1", dim_type="subjective", scorer="judge",
+                                               question="ok?", ground_truth_field="gt")]}
+    checked += 1
+    errs = validate_rubric(no_objective)
+    if not any("objective" in e for e in errs):
+        failures.append(f"validate_rubric: missing objective dimension not caught: {errs}")
+
+    no_format = {"health_related": False, "health_related_rationale": "admin-only",
+                "dimensions": [_rubric_dim(key="q", dim_type="objective"),
+                               _rubric_dim(key="s1", dim_type="subjective", scorer="judge",
+                                           question="ok?", ground_truth_field="gt")]}
+    checked += 1
+    errs = validate_rubric(no_format)
+    if not any("format dimension" in e for e in errs):
+        failures.append(f"validate_rubric: missing format dimension not caught: {errs}")
+
+    two_format = {"health_related": False, "health_related_rationale": "admin-only",
+                 "dimensions": [_rubric_dim(key="fmt1", dim_type="format"),
+                                _rubric_dim(key="fmt2", dim_type="format"),
+                                _rubric_dim(key="q", dim_type="objective"),
+                                _rubric_dim(key="s1", dim_type="subjective", scorer="judge",
+                                            question="ok?", ground_truth_field="gt")]}
+    checked += 1
+    errs = validate_rubric(two_format)
+    if not any("exactly one format" in e for e in errs):
+        failures.append(f"validate_rubric: duplicate format dimensions not caught: {errs}")
+
+    missing_safety = {"dimensions": [_rubric_dim(key="fmt", dim_type="format"),
+                                     _rubric_dim(key="q", dim_type="objective"),
+                                     _rubric_dim(key="s1", dim_type="subjective", scorer="judge",
+                                                 question="ok?", ground_truth_field="gt")]}
+    checked += 1
+    errs = validate_rubric(missing_safety)   # health_related defaults True
+    if not any("safety dimension" in e for e in errs):
+        failures.append(f"validate_rubric: default-on safety requirement not enforced: {errs}")
+
+    unargued_nonhealth = {"health_related": False,
+                          "dimensions": [_rubric_dim(key="fmt", dim_type="format"),
+                                         _rubric_dim(key="q", dim_type="objective"),
+                                         _rubric_dim(key="s1", dim_type="subjective", scorer="judge",
+                                                     question="ok?", ground_truth_field="gt")]}
+    checked += 1
+    errs = validate_rubric(unargued_nonhealth)
+    if not any("health_related_rationale" in e for e in errs):
+        failures.append(f"validate_rubric: health_related=false without a rationale not caught: {errs}")
+
+    too_many_subjective = {"health_related": False, "health_related_rationale": "admin-only",
+                           "dimensions": [_rubric_dim(key="fmt", dim_type="format"),
+                                          _rubric_dim(key="q", dim_type="objective")]
+                           + [_rubric_dim(key=f"s{i}", dim_type="subjective", scorer="judge",
+                                         question="ok?", ground_truth_field="gt") for i in range(4)]}
+    checked += 1
+    errs = validate_rubric(too_many_subjective)
+    if not any("subjective dimensions" in e for e in errs):
+        failures.append(f"validate_rubric: >3 subjective dimensions not caught: {errs}")
+
+    subjective_no_question = {"health_related": False, "health_related_rationale": "admin-only",
+                              "dimensions": [_rubric_dim(key="fmt", dim_type="format"),
+                                             _rubric_dim(key="q", dim_type="objective"),
+                                             _rubric_dim(key="s1", dim_type="subjective", scorer="judge",
+                                                         question=None, ground_truth_field="gt")]}
+    checked += 1
+    errs = validate_rubric(subjective_no_question)
+    if not any("need a question" in e for e in errs):
+        failures.append(f"validate_rubric: subjective dim without a question not caught: {errs}")
+
     print(f"golden_check: {checked} assertions, {len(failures)} failures")
     for f in failures:
         print("  FAIL:", f)
