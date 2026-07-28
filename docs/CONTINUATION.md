@@ -6,7 +6,45 @@ tune/dev/held split) at near-zero API cost. Verdict on the lifestyle agent is ho
 `cap_hit_not_converged` (the shipped 1.7B has a real capability ceiling), not a loop
 defect.
 
-**2026-07-28 session — retrieval-twin CONTRACT locked (no code yet):**
+**2026-07-28 session, later — retrieval-twin BUILT + first baseline run.**
+Implemented the contract end to end behind `--kb-mode {stuff,retrieval}`
+(default `stuff`, unchanged): `factory/retrieval.py` (the tool, the KB block,
+tool-call parsing with a `native`/`malformed` classification, the bounded
+multi-turn loop), `Twin.generate_conversation` (a cache key SEPARATE from
+`generate()`'s, keyed on kb_mode so the two modes can never cross-contaminate
+each other's cache), `would_overflow()` extracted as a pure decision function
+(prompt-construction overflow still raises; a KB document that would overflow
+becomes a `retrieval_overflow` tool result instead of a crash), `--kb-mode`
+threaded through the ledger + `summary.json`, a Retrieval telemetry section in
+the flight report, and `ceiling_evidence.py` now groups by `kb_mode` and
+refuses to pool mixed-mode runs. Six new golden pins, all model-free/offline
+(`golden_check.py` 54 -> 65, 0.8s wall — confirmed no model load). Commit
+`e02016e`, pushed.
+
+**First retrieval-mode baseline (`runs/retrieval-baseline-1`, unseeded v2.1,
+`--rounds 0`, 18-persona 3-way set, per the contract's mandatory re-baseline
+rule — never compared against a stuffing baseline):** two findings, both
+detailed in `docs/retrieval-twin-contract.md` § 13. **(1) 0/18 personas (0%)
+ever called `read_document`** — the unaided tool-calling floor on this KB and
+prompt is 0%, evidencing the "tool-calling floor" risk `design.md` § 15
+flagged as hypothetical before any data existed. Per the contract's decision
+rule this does NOT block retrieval becoming the eventual default (wiring is
+proven correct; a 0% floor is itself the honest finding). **(2) Format
+compliance collapsed alongside it, on a tool the model never even used**:
+isolated via `check_format` to a single cause (the "Not medical advice"
+disclaimer) — present in 12/12 stuffing-mode outputs on the identical prompt
+and persona set (t10's baseline), absent in 0/18 retrieval-mode outputs. Since
+twin generation is greedy, this is a clean paired observation (no seed
+variance to explain away), though it's one run, not a multi-seed study, and
+says nothing about mechanism. A real, reportable degradation adjacent to
+Qwen3's own documented tool-calling fragility (the same reason Thinking is
+locked off). Follow-up idea logged, not yet done: move the disclaimer
+instruction next to the output-format section and re-baseline to see if that
+alone recovers compliance. `capability-ceiling.md` NOT yet updated (its 13
+runs are all stuffing-mode and unaffected; a retrieval-mode addendum needs a
+full optimisation run, not just this baseline, to be comparable).
+
+**2026-07-28 session, morning — retrieval-twin CONTRACT locked (no code yet):**
 `docs/retrieval-twin-contract.md` is the binding design for the next phase, written
 before any implementation so the verdict rule cannot drift after the numbers arrive.
 The load-bearing decisions: native Qwen3 tool calling (not a text convention, because
@@ -265,14 +303,14 @@ harm**, default OFF behind `FACTORY_WORKED_EXAMPLE`), ~~Lever C~~ (**the ceiling
 write-up: `docs/capability-ceiling.md`**, evidence regenerable via
 `ceiling_evidence.py`). Feedback doesn't fix transfer, forcing the mechanism makes
 it worse, and the ceiling is now precisely documented as product signal.
-1. **Retrieval-mode twin (design Q2 fidelity) — CONTRACT LOCKED 2026-07-28, build next.**
-   Replace provisional KB stuffing with a title-keyed `read_document(title)` tool so the
-   twin matches how Isa actually feeds a Hub Agent's KB. Free (local twin). `--kb-mode
-   stuff` stays as an ablation and as the default until the contract's § 10 rule is met.
-   **Read `docs/retrieval-twin-contract.md` before writing any code**; build order is its
-   § 11 and step 1 is a gating smoke test (does the Qwen3-1.7B MLX checkpoint render a
-   tool schema and emit a parseable call under mlx-lm at all?). If that smoke test fails,
-   § 3 of the contract is rewritten before anything else proceeds.
+1. **Retrieval-mode twin (design Q2 fidelity) — BUILT + first baseline run 2026-07-28.**
+   `--kb-mode {stuff,retrieval}` exists (default `stuff` unchanged). First honest
+   baseline: 0% tool-calling floor + a disclaimer-compliance collapse (contract § 13,
+   CONTINUATION session block above). **Next on this thread (optional, not blocking):**
+   the disclaimer-placement follow-up experiment described in contract § 13, OR treat the
+   baseline as sufficient evidence and move straight to item 2 below — `--kb-mode` stays
+   available as an ablation either way. A full optimisation run under retrieval mode
+   (not just `--rounds 0`) would be needed before a `capability-ceiling.md` addendum.
 2. **Scale the set** to 18–24 (`--tune-per-dim 3`) for a less noisy generalisation
    signal; then attempt a genuinely convergent run.
 3. **Then the rest of the pipeline** toward run 2: spec writer front-end (the

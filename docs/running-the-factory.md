@@ -42,6 +42,10 @@ export BARTOS_VAULT=~/Obsidian/BartOS
 
 # 3. Run the loop. ~30-50 min wall-clock on an 18-persona set, almost all of
 #    it local compute; a --smoke run checks the plumbing in a couple of minutes.
+#    --kb-mode {stuff,retrieval}, default stuff (provisional full-context KB
+#    injection). retrieval is the title-keyed read_document tool
+#    (docs/retrieval-twin-contract.md) — expect it slower per persona (up to
+#    4 sequential local generations for the tool-call rounds vs stuffing's 1).
 FACTORY_PERSONA_SET=sets/lifestyle-18.json .venv/bin/python3 factory_loop.py --run-id t11
 
 # 4. Report: run story, integrity checks, cost table, one paid critic call
@@ -80,6 +84,10 @@ comparison; this rule exists because it caught us once.
   something; read its note before trusting the run's numbers.
 - **Cost table.** Twin and judge calls are local and free; the only paid rows
   are the optimiser (and critic) calls.
+- **Retrieval section** (kb_mode=retrieval runs only). Per-run read_document
+  call counts by outcome (call_ok/bad_title/retrieval_overflow/duplicate_call)
+  and form (native/malformed), plus forced-final-nudge counts. Telemetry only
+  — it never enters gate_rate, dim_fails, or any accept/convergence gate.
 
 ## Environment variables
 
@@ -107,3 +115,7 @@ comparison; this rule exists because it caught us once.
   selection" integrity check must stay green; every candidate id touching held
   starts with `final`.
 - Do not ship a new lever as default without a flag-only A/B, n>=3 per arm.
+- Do not compare a `--kb-mode retrieval` run against a `stuff` baseline (or
+  vice versa) — establish a fresh same-mode baseline first
+  (`docs/retrieval-twin-contract.md` §10); `ceiling_evidence.py` refuses to
+  pool mixed-mode runs into one table for the same reason.

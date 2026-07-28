@@ -1,6 +1,6 @@
 # Retrieval-Twin Contract (design Q2 fidelity)
 
-**Date:** 2026-07-28 | **Status:** contract locked, not yet built | **Supersedes:** the
+**Date:** 2026-07-28 | **Status:** BUILT + first baseline run complete (§ 13) | **Supersedes:** the
 provisional `--kb-mode stuff` note in `design.md` § 2 / "Walking skeleton"
 
 This is the implementation contract for the retrieval-mode twin: what the tool is, how
@@ -276,3 +276,77 @@ only a wiring defect, i.e. evidence the twin (not the model) caused the misses.
   and fetched the unhelpful document". Per-persona expected-document ground truth would be
   needed; deferred, and noted so a future reader does not mistake `call_ok` for
   `fetched the right thing`.
+
+## 13. Build + first baseline run (2026-07-28)
+
+Built per § 11 (`factory/retrieval.py`, `Twin.generate_conversation`, `--kb-mode`
+threaded through `factory_loop.py`/`ceiling_evidence.py`, six golden pins —
+`golden_check.py` 54 → 65, all model-free/offline, 0.8s wall). Commit `e02016e`.
+Confirmed working against the real shipped checkpoint at every stage (§ 11 step 1's
+gating smoke test passed cleanly; the malformed-call fallback correctly caught a real
+near-miss on the actual v2.1 prompt — see the commit message for detail).
+
+**First retrieval-mode baseline (`runs/retrieval-baseline-1`, `--kb-mode retrieval
+--rounds 0`, unseeded v2.1, `sets/lifestyle-18.json`, per § 10's mandatory
+re-baseline rule):**
+
+| | retrieval mode (this run) | stuffing mode (t10 baseline, same set + prompt) |
+|---|---|---|
+| read_document calls made | **0 / 18 personas (0%)** | n/a |
+| format-check disclaimer present | **0 / 18 (0%)** | 12 / 12 checked (100%) |
+| ships (baseline, no optimisation) | **0 / 18** | held: 3/6 (baseline_held_rate 0.50) |
+
+**Finding 1 — the unaided tool-calling floor is 0% on this KB and prompt.** Across
+18 personas (baseline + fresh final verification, 30 persona-evals, 18 fresh + 12
+cache-reused since the prompt never changes in a `--rounds 0` run) the model never
+once called `read_document`, despite the tool schema rendering correctly (proven in
+the § 11 step-1 smoke test) and the system prompt explicitly listing the three
+available titles. This is exactly the "Tool-calling floor" risk `design.md` § 15
+flagged as possible before any data existed; it is now evidenced, not hypothetical.
+Per § 10's pre-stated decision rule, wiring is proven correct (golden pins pass,
+the smoke test proved native calls work, the run completed with zero errors) so
+**this does not block retrieval becoming the eventual default** — a 0% floor is
+itself the honest product finding this lever exists to surface.
+
+**Finding 2 — format-instruction compliance collapsed alongside it, on an
+UNUSED tool.** Isolated to a single cause via `W26.check_format`: every one of
+the 18 outputs failed on "no disclaimer" alone (all other required sections,
+nudge counts, and watch-item counts were fine). The v2.1 prompt contains the
+literal instruction text ("Not medical advice...") unchanged between modes.
+The SAME unmodified prompt, on the SAME 18-persona set, produced the disclaimer
+reliably under stuffing (12/12 checked in t10's baseline) and never once under
+retrieval (0/18) — with the model not even using the tool. This comparison is
+unusually clean for a single run: twin generation is greedy (temp=0), so there
+is no seed variance to worry about the way there was for the optimiser-driven
+Levers A/B/C; the only variable that changed is the presence of the tool
+declaration in the rendered prompt (contract § 3's `# Tools\n\n...` block,
+which Qwen3's own template inserts before the rest of the system message — see
+§ 2's docs finding that thinking is disabled specifically because reasoning
+"makes tool calling much less reliable"; this looks like the same fragility
+surfacing in a different instruction-following channel). **Reading, stated
+carefully:** this is one clean paired observation, not a multi-seed A/B, and it
+says nothing about causation mechanism (extra prompt tokens before the
+disclaimer instruction; the tool block competing for attention; something else)
+— but the effect size (100% -> 0%) on an exact-string keyword check is large
+enough to report as-is rather than wait for more runs. Worth a targeted follow-up
+before shipping retrieval as default: does moving the disclaimer instruction
+earlier in the prompt, or shortening the tool block, restore compliance?
+
+**Consequence for `capability-ceiling.md`:** not yet updated — that document's
+13 runs are all stuffing-mode and its per-dimension findings (quant/safety
+ceilings) stand unchanged. This baseline adds a NEW, tool-calling-specific
+finding that belongs in a follow-up ceiling-doc addendum once more retrieval
+runs exist (a single `--rounds 0` baseline is sufficient to prove the 0%
+floor and the disclaimer collapse, but not yet the pattern/quant/safety
+picture under retrieval, which needs a full optimisation run to be
+comparable to the existing table).
+
+**Immediate follow-up this surfaces (not yet done):** try a version of the
+system prompt with the disclaimer instruction moved directly adjacent to the
+output-format section (currently separated from it), and re-run the same
+`--rounds 0` retrieval baseline to see if compliance recovers — this would
+distinguish "tool block dilutes distant instructions" from "tool block breaks
+instruction-following generally." Left for the next session; not required to
+close this lever's build (§ 10's decision rule already permits shipping
+`--kb-mode retrieval` as an ablation-available, non-default option regardless
+of this score).
