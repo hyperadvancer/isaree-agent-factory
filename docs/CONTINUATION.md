@@ -1,10 +1,17 @@
 # Isaree Agent Factory — Continuation / Handoff
 
-**Last worked:** 2026-07-28. **State:** harness proven end-to-end; the loop runs,
-learns, loops, resumes from crashes, and now **measures itself honestly** (3-way
-tune/dev/held split) at near-zero API cost. Verdict on the lifestyle agent is honestly
-`cap_hit_not_converged` (the shipped 1.7B has a real capability ceiling), not a loop
-defect.
+**Last worked:** 2026-07-28 (night). **State:** the generalisation arc is CLOSED (3-way
+split, Levers A/B/C — the shipped 1.7B has a real capability ceiling, `cap_hit_not_converged`
+on the lifestyle agent, not a loop defect; `docs/capability-ceiling.md`). Since then: a
+retrieval-mode twin was built and PARKED (0% tool-calling floor, unresolved by a prompt fix);
+persona scaling to 24 held flat (t11); and the run-2 pipeline has its first piece —
+**rubric generation for an arbitrary brief is DONE** (`factory/rubric.py`, golden-pinned,
+live-smoke-tested clean incl. an honest refusal). `golden_check.py` is 76/76.
+
+**Read this next:** the loop (`factory_loop.py`) still only knows how to run the lifestyle
+agent — a generated `rubric.json` for a NEW brief cannot be run through it yet. That
+generalisation (not a new lever, not a new twin mode) is the next real piece of work; see
+NEXT below and the session block immediately after this one for the exact scope.
 
 **2026-07-28 session, night — rubric generation for an arbitrary brief
 (design.md §10): BUILT + golden-pinned.** First concrete slice of "the rest
