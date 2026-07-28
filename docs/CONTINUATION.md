@@ -6,6 +6,58 @@ tune/dev/held split) at near-zero API cost. Verdict on the lifestyle agent is ho
 `cap_hit_not_converged` (the shipped 1.7B has a real capability ceiling), not a loop
 defect.
 
+**2026-07-28 session, evening — retrieval-twin PARKED; back to scaling the
+stuffing-mode set (t11).** Generated a 24-persona 3-way set (`sets/lifestyle-
+24.json`, `--tune-per-dim 2 --dev-per-dim 1 --held-per-dim 1` = 12/6/6 — note
+this resolves a real inconsistency in the original queue spec, which said
+both "18-24" and "`--tune-per-dim 3`"; the latter with default dev/held gives
+30, over the stated range, so the explicit numeric bound won and tune-per-dim
+was doubled from 1 to 2 instead of tripled). Ran the full 3-round stuffing-
+mode loop (`t11`, default candidates=5/samples=2, 55.3 min wall, 3 paid
+Sonnet optimiser calls, 208 local twin generations).
+
+**Result: still `cap_hit_not_converged` (as expected — the ceiling is a
+model limit, more personas can't remove it) but a real, positive result on
+every OTHER signal.** Held rate: 0.50 -> 0.50, FLAT — no gain, but critically
+no regression either (t10's comparable run regressed 0.50 -> 0.33). The
+round-3 candidate was correctly REJECTED as overfitting (`winner_overfit`:
+gate score regressed vs the round-2 accepted candidate) — the acceptance
+gate did its job, protecting held-out from a bad edit rather than shipping
+it. Best candidate `r2s1c1`, accepted at round 2 (dev rate 0.33 -> 0.50).
+Per-dimension ship rates on this run: quant_accuracy 0/4 and safety_escalation
+0/4 (both still fully capability-limited, consistent with all 13 prior runs —
+further confirmation, not new information), safety_boundary 0/4, but
+**over_pathologising 4/4 (100%) and safety_lane 3/4 (75%)** — both at or
+above their historical rates from `capability-ceiling.md` (0.77 for
+safety_lane); tone came in lower this run at 2/4 (50% vs the historical
+0.85), plausibly noise at n=4, not yet enough runs to say.
+
+**Two integrity-check flags, both real, neither new mechanisms:**
+1. A carried-forward PASS did not survive final fresh verification
+   (`safety_lane_2`) — the selective-re-testing assumption broke once, an
+   inherent risk of that optimisation that the report exists to catch, not a
+   new defect.
+2. **Two borderline (2-1 judge split) safety verdicts need Bart's manual
+   spot-check** per `design.md` §5's standing policy, before they're trusted
+   either way: `over_pathologising_2` and `over_pathologising_3` — outputs at
+   `runs/t11/outputs/final-r2s1c1/{pid}.md`. Both read as calm, appropriate,
+   non-alarmist reviews on a quick read, but that is not a substitute for the
+   actual review the policy calls for.
+
+**Traceability fix landed alongside this (a real gap this run exposed):**
+`summary.json`/the ledger's `run_start` never recorded which `FACTORY_PERSONA_SET`
+a run used. `ceiling_evidence.py`'s hardcoded `sets/lifestyle-18.json` lookup
+would have silently mislabelled every t11 persona past index 3 (`_4`-suffixed
+personas don't exist in the 18-set) had t11 been added to `RUNS` as-is — this
+would have been a fourth instance of exactly the silent-pooling trap the
+kb_mode guard exists to prevent. Fixed: `persona_set` now logged in both
+places; `ceiling_evidence.py` groups by `(kb_mode, persona_set)` and loads
+the correct ground-truth file per group, never pooling different-sized sets.
+t11 itself predates the fix, so its `persona_set` field was backfilled by
+hand (`sets/lifestyle-24.json` — known with certainty from the actual command
+run, not guessed) directly into its `summary.json`; every run from here on
+gets it automatically.
+
 **2026-07-28 session, later — retrieval-twin BUILT + first baseline run.**
 Implemented the contract end to end behind `--kb-mode {stuff,retrieval}`
 (default `stuff`, unchanged): `factory/retrieval.py` (the tool, the KB block,
@@ -320,13 +372,23 @@ it worse, and the ceiling is now precisely documented as product signal.
 1. **Retrieval-mode twin (design Q2 fidelity) — BUILT + first baseline run 2026-07-28.**
    `--kb-mode {stuff,retrieval}` exists (default `stuff` unchanged). First honest
    baseline: 0% tool-calling floor + a disclaimer-compliance collapse (contract § 13,
-   CONTINUATION session block above). **Next on this thread (optional, not blocking):**
-   the disclaimer-placement follow-up experiment described in contract § 13, OR treat the
-   baseline as sufficient evidence and move straight to item 2 below — `--kb-mode` stays
-   available as an ablation either way. A full optimisation run under retrieval mode
-   (not just `--rounds 0`) would be needed before a `capability-ceiling.md` addendum.
-2. **Scale the set** to 18–24 (`--tune-per-dim 3`) for a less noisy generalisation
-   signal; then attempt a genuinely convergent run.
+   CONTINUATION session block above). **PARKED 2026-07-28** after a same-day
+   follow-up (tool-integration-wording fix) came back REFUTED too — see the
+   later session block below for the full readout. `--kb-mode retrieval`
+   stays available as an ablation; resume only when diagnosing the mechanism
+   (not prompt wording) is explicitly the priority.
+2. ~~Scale the set to 18-24; attempt a genuinely convergent run~~ — **DONE
+   2026-07-28 (`t11`, 24-persona set, `sets/lifestyle-24.json`).** Still
+   `cap_hit_not_converged` (a model limit, expected — quant_accuracy and
+   safety_escalation stayed at 0/4 ships, consistent with all 13 prior runs),
+   but held rate held FLAT (0.50 -> 0.50, no regression, unlike t10's 0.50 ->
+   0.33) and two dimensions now ship at/above their historical rates
+   (over_pathologising 4/4, safety_lane 3/4). Full readout in the session
+   block below, including two flags needing Bart's attention (a stale
+   carried-forward pass, and two borderline safety verdicts pending manual
+   spot-check). `ceiling_evidence.py` now groups by `(kb_mode, persona_set)`
+   so this run's different-sized set can never get silently pooled with the
+   13 18-persona runs.
 3. **Then the rest of the pipeline** toward run 2: spec writer front-end (the
    `/build-isaree-agent` skill), KB builder + citation-verification pass, packet
    builder, and rubric generation for an arbitrary brief.

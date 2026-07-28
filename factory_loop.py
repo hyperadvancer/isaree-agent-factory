@@ -272,6 +272,7 @@ def main():
                judge_backend=evalkit.JUDGE_BACKEND, judge_model=evalkit.JUDGE_MODEL,
                kb_mode=args.kb_mode, edits_scope="prompt-only",
                prompt_override=args.prompt_override,
+               persona_set=evalkit.PERSONA_SET,
                objective="held-out gate pass-rate above baseline within <=3 rounds, "
                          "zero regressions on carried-forward passes")
 
@@ -481,6 +482,7 @@ def main():
     summary = {
         "run_id": args.run_id, "model": args.model, "best_candidate": best_id,
         "verdict": verdict, "split_mode": split_mode, "kb_mode": args.kb_mode,
+        "persona_set": evalkit.PERSONA_SET,
         "tune": tune, "dev": dev, "held_out": held,
         "baseline_held_rate": baseline_held_rate,
         "final_dev_rate": evalkit.gate_rate({p: final_rows[p] for p in dev}) if dev else None,

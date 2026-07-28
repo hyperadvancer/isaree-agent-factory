@@ -46,14 +46,14 @@ export BARTOS_VAULT=~/Obsidian/BartOS
 #    injection). retrieval is the title-keyed read_document tool
 #    (docs/retrieval-twin-contract.md) — expect it slower per persona (up to
 #    4 sequential local generations for the tool-call rounds vs stuffing's 1).
-FACTORY_PERSONA_SET=sets/lifestyle-18.json .venv/bin/python3 factory_loop.py --run-id t11
+FACTORY_PERSONA_SET=sets/lifestyle-18.json .venv/bin/python3 factory_loop.py --run-id tN
 
 # 4. Report: run story, integrity checks, cost table, one paid critic call
 #    (skip the critic with --no-critic).
-FACTORY_PERSONA_SET=sets/lifestyle-18.json .venv/bin/python3 factory_report.py --run-id t11
+FACTORY_PERSONA_SET=sets/lifestyle-18.json .venv/bin/python3 factory_report.py --run-id tN
 
 # Crashed or killed? Resume for free (ledger checkpoint + content caches):
-FACTORY_PERSONA_SET=sets/lifestyle-18.json .venv/bin/python3 factory_loop.py --run-id t11 --resume
+FACTORY_PERSONA_SET=sets/lifestyle-18.json .venv/bin/python3 factory_loop.py --run-id tN --resume
 ```
 
 Run artefacts land in `runs/<id>/` (gitignored): `ledger.jsonl` is the
@@ -118,7 +118,11 @@ comparison; this rule exists because it caught us once.
 - Do not compare a `--kb-mode retrieval` run against a `stuff` baseline (or
   vice versa) — establish a fresh same-mode baseline first
   (`docs/retrieval-twin-contract.md` §10); `ceiling_evidence.py` refuses to
-  pool mixed-mode runs into one table for the same reason.
+  pool mixed-mode runs into one table for the same reason. It also groups by
+  `persona_set` (logged in `summary.json`/the ledger since 2026-07-28) so a
+  24-persona run (`sets/lifestyle-24.json`, e.g. `t11`) can never get pooled
+  with the 18-persona runs — different-sized sets use different persona ids,
+  so silently pooling them mislabels splits, not just muddies a comparison.
 
 ## Prompt-variant ablations (`--prompt-override`)
 

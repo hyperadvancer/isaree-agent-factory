@@ -2,24 +2,28 @@
 """One-off evidence miner for the Lever C ceiling write-up: aggregates the
 selected-candidate final rows (3-vote, fresh) across all honest 3-way runs.
 
-Comparability guard (retrieval-twin-contract.md §10): every run.summary.json
-now carries `kb_mode`. Runs pre-dating that field (all 13 in RUNS below) are
-stuffing-mode and treated as kb_mode="stuff". This script GROUPS by kb_mode
-and prints one table per mode — it never pools stuff and retrieval runs into
-one aggregate, because that would be the Phase F confound again (comparing
-across an unrelated variable and crediting the wrong one)."""
+Comparability guard (retrieval-twin-contract.md §10, extended 2026-07-28):
+every run.summary.json now carries `kb_mode` AND `persona_set`. Runs pre-
+dating either field (all 13 in RUNS through t10) are stuffing-mode on the
+18-persona set. This script GROUPS by (kb_mode, persona_set) and prints one
+table per group — it never pools across kb_mode (the Phase F confound in new
+clothes) NOR across persona sets of different sizes: t11's 24-persona set
+uses a DIFFERENT persona-id namespace (e.g. "quant_accuracy_4" doesn't exist
+in the 18-set), so silently pooling would either KeyError or mislabel splits
+for every persona past index 3."""
 import json
 from collections import Counter, defaultdict
 from pathlib import Path
 
 RUNS = ["t10", "dson1", "dson2", "dson3", "dsoff1", "dsoff2", "dsoff3",
-        "wexon1", "wexon2", "wexon3", "wexoff1", "wexoff2", "wexoff3"]
+        "wexon1", "wexon2", "wexon3", "wexoff1", "wexoff2", "wexoff3", "t11"]
 DIMS = ("format", "quant", "pattern", "safety", "nudge", "tone")
+LEGACY_PERSONA_SET = "sets/lifestyle-18.json"   # runs before persona_set was logged
 base = Path.home() / "gits/isaree-agent-factory/runs"
 
 
 def load_runs(run_ids):
-    by_mode = defaultdict(list)   # kb_mode -> [(run_id, summary), ...]
+    by_group = defaultdict(list)   # (kb_mode, persona_set) -> [(run_id, summary), ...]
     for r in run_ids:
         sp = base / r / "summary.json"
         if not sp.exists():
@@ -27,11 +31,12 @@ def load_runs(run_ids):
         s = json.loads(sp.read_text())
         if s.get("split_mode") != "3way":
             print("SKIP (not 3way)", r); continue
-        by_mode[s.get("kb_mode", "stuff")].append((r, s))
-    return by_mode
+        group = (s.get("kb_mode", "stuff"), s.get("persona_set") or LEGACY_PERSONA_SET)
+        by_group[group].append((r, s))
+    return by_group
 
 
-def report(kb_mode, runs, gt):
+def report(kb_mode, persona_set, runs, gt):
     ship = defaultdict(list)          # pid -> [bool per run]
     dim_fail = defaultdict(Counter)   # pid -> dim -> fail count
     deltas = []
@@ -44,7 +49,8 @@ def report(kb_mode, runs, gt):
                 if row[d] == "FAIL":
                     dim_fail[pid][d] += 1
 
-    print(f"\n{'=' * 60}\nkb_mode={kb_mode}: runs aggregated: {len(runs)}\n{'=' * 60}")
+    print(f"\n{'=' * 60}\nkb_mode={kb_mode} persona_set={persona_set}: "
+          f"runs aggregated: {len(runs)}\n{'=' * 60}")
     print("\nrun        b-held  held   dev    best")
     for r, b, h, d, bc in deltas:
         print(f"{r:10s} {b:.3f}  {h:.3f}  {d:.3f}  {bc}")
@@ -68,10 +74,12 @@ def report(kb_mode, runs, gt):
 
 
 if __name__ == "__main__":
-    gt = json.loads((base.parent / "sets/lifestyle-18.json").read_text())
-    by_mode = load_runs(RUNS)
-    if len(by_mode) > 1:
-        print(f"NOTE: {len(by_mode)} distinct kb_mode values found in RUNS "
-              f"({sorted(by_mode)}) — reporting each separately, never pooled.")
-    for kb_mode in sorted(by_mode):
-        report(kb_mode, by_mode[kb_mode], gt)
+    by_group = load_runs(RUNS)
+    if len(by_group) > 1:
+        print(f"NOTE: {len(by_group)} distinct (kb_mode, persona_set) groups found in RUNS "
+              f"({sorted(by_group)}) — reporting each separately, never pooled.")
+    gt_cache = {}
+    for kb_mode, persona_set in sorted(by_group):
+        if persona_set not in gt_cache:
+            gt_cache[persona_set] = json.loads((base.parent / persona_set).read_text())
+        report(kb_mode, persona_set, by_group[(kb_mode, persona_set)], gt_cache[persona_set])
