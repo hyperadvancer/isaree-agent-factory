@@ -23,6 +23,17 @@ CACHE = REPO / "cache"  # content-addressed twin generations and judge votes
 SHIPPED_MODEL = "lmstudio-community/Qwen3-1.7B-MLX-4bit"
 # Isa's model picker guarantees exactly an 8K-token context window (guides/choose-a-model).
 CONTEXT_BUDGET = 8192
+
+
+def would_overflow(prompt_tokens: int, max_tokens: int, budget: int = CONTEXT_BUDGET) -> bool:
+    """Pure overflow decision (retrieval-twin-contract.md §6/§9 pin 5), kept
+    separate from token counting (which needs the real tokenizer) so the
+    ROUTING decision is golden-pinnable without loading the model. Twin.generate
+    and Twin.generate_conversation raise on this for a base/system prompt
+    (an authoring error); retrieval.run_retrieval_conversation instead turns
+    it into a retrieval_overflow tool result for an oversized KB document
+    (an agent-behaviour outcome to measure, not a crash)."""
+    return prompt_tokens + max_tokens > budget
 # Hub form limit for the system prompt.
 PROMPT_CHAR_BUDGET = 10_000
 

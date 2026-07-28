@@ -158,6 +158,36 @@ def round_story(records):
     return "\n".join(lines)
 
 
+def retrieval_table(records, kb_mode):
+    """Retrieval-mode telemetry (retrieval-twin-contract.md §7): diagnostic
+    only. Returns None for kb_mode="stuff" runs (no section rendered)."""
+    if kb_mode != "retrieval":
+        return None
+    from collections import Counter
+    calls = [r for r in records if r["event"] == "retrieval_call"]
+    if not calls:
+        return "(no read_document calls were made in this run)"
+    by_resolution = Counter(r["resolution"] for r in calls)
+    by_form = Counter(r["form"] for r in calls)
+    exhausted = sum(1 for r in records if r["event"] == "tool_rounds_exhausted")
+    ignored = [r for r in records if r["event"] == "forced_final_ignored_tool_call"]
+    lines = [
+        f"- total read_document calls: {len(calls)}",
+        "- by outcome: " + ", ".join(f"{k} {v}" for k, v in by_resolution.most_common()),
+        "- by form: " + ", ".join(f"{k} {v}" for k, v in by_form.most_common()),
+        f"- forced-final nudges (tool rounds exhausted, contract §5): {exhausted}",
+    ]
+    if ignored:
+        titles = [t for r in ignored for t in r.get("attempted_titles", [])]
+        lines.append(f"- model still attempted a tool call after the forced-final nudge: "
+                     f"{len(ignored)} time(s) (titles: {titles})")
+    lines.append(
+        "\n**Reminder (contract §7):** these outcomes are telemetry only — they do NOT enter "
+        "gate_rate, dim_fails, or any accept/convergence gate. Diagnostic, not scored."
+    )
+    return "\n".join(lines)
+
+
 def critic_pass(records, summary):
     condensed = [
         {k: v for k, v in r.items() if k not in ("rows",)}
@@ -208,6 +238,8 @@ def main():
 
     checks = integrity_checks(records, summary)
     costs = cost_table(records)
+    kb_mode = start.get("kb_mode", "stuff")
+    retrieval_section = retrieval_table(records, kb_mode)
 
     parts = [
         f"# Factory flight report — run `{summary['run_id']}`",
@@ -226,6 +258,10 @@ def main():
         rows_table(summary["final_rows"], split_of),
         "\n## Cost\n",
         "\n".join(f"- {k}: {v}" for k, v in costs.items()),
+    ]
+    if retrieval_section is not None:
+        parts += [f"\n## Retrieval (kb_mode={kb_mode})\n", retrieval_section]
+    parts += [
         "\n## Integrity checks\n",
         "\n".join(f"- {'✅' if ok else '❌'} {name} — {note}" for name, ok, note in checks),
         f"\n## Config\n- tune: {', '.join(start['tune'])}"
@@ -233,8 +269,10 @@ def main():
         + f"\n- held-out ({'true test, touched once' if split_mode == '3way' else 'legacy: also the gate'}): "
         f"{', '.join(start['held_out'])}"
         f"\n- votes: {start['votes']} | rounds cap: {start['rounds_cap']}"
-        f"\n- kb-mode: {start['kb_mode']} (provisional stuffing; retrieval twin lands with factory run 1)"
-        f"\n- edits scope: {start['edits_scope']}",
+        f"\n- kb-mode: {kb_mode}"
+        + (" (provisional full-context injection)" if kb_mode == "stuff"
+           else " (title-keyed read_document tool, docs/retrieval-twin-contract.md)")
+        + f"\n- edits scope: {start['edits_scope']}",
     ]
     if not args.no_critic:
         parts += ["\n## Critic pass (one frontier call over the ledger)\n", critic_pass(records, summary)]

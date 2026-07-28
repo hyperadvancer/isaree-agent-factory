@@ -3,9 +3,29 @@ thinking off, with a content-addressed generation cache. Greedy decoding is
 deterministic, so identical (model, prompt, persona) re-runs are free — this
 is what makes carried-forward passes and loop restarts cheap."""
 import hashlib
+import json
 import re
 
-from .paths import CACHE, CONTEXT_BUDGET
+from .paths import CACHE, CONTEXT_BUDGET, would_overflow
+
+
+def _strip_thinking(text: str) -> str:
+    # Defensive: strip a thinking block if the template kwarg ever stops working.
+    return re.sub(r"<think>.*?</think>\s*", "", text, flags=re.S).strip()
+
+
+def _conv_cache_key(repo: str, kb_mode: str, messages: list, tools: list, max_tokens: int) -> str:
+    """Pure cache-key formula for generate_conversation (contract §8/§9 pin 6):
+    hashes repo + kb_mode + the full message list + tool schema + max_tokens,
+    so a stuffing-mode generation can never be served for a retrieval-mode
+    turn. Extracted so the key formula itself is golden-pinnable without a
+    live model."""
+    return hashlib.sha256("\x1e".join([
+        repo, kb_mode,
+        json.dumps(messages, sort_keys=True),
+        json.dumps(tools or [], sort_keys=True),
+        str(max_tokens),
+    ]).encode()).hexdigest()
 
 
 class Twin:
@@ -40,7 +60,7 @@ class Twin:
             messages, add_generation_prompt=True, enable_thinking=False
         )
         n = len(prompt_tokens)
-        if n + max_tokens > CONTEXT_BUDGET:
+        if would_overflow(n, max_tokens):
             raise RuntimeError(
                 f"Context budget exceeded: {n} prompt + {max_tokens} generation "
                 f"> {CONTEXT_BUDGET}; the real device would compact or crash here."
@@ -50,9 +70,56 @@ class Twin:
             prompt=prompt_tokens, max_tokens=max_tokens,
             sampler=self.sampler, verbose=False,
         )
-        # Defensive: strip a thinking block if the template kwarg ever stops working.
-        text = re.sub(r"<think>.*?</think>\s*", "", text, flags=re.S).strip()
+        text = _strip_thinking(text)
         cached.write_text(text)
         if self.ledger:
             self.ledger.log("twin_generate", key=key[:12], prompt_tokens=n)
+        return text
+
+    def generate_conversation(self, messages: list, tools: list, kb_mode: str,
+                              max_tokens: int = 1200) -> str:
+        """One assistant turn in a tool-calling conversation (retrieval-twin
+        contract §3/§8). `messages` is the full running history (system, user,
+        any prior assistant tool_calls + tool results); the caller owns turn
+        orchestration and appends this method's return value before deciding
+        whether to loop again.
+
+        Cache key is DELIBERATELY separate from `generate()`'s: it hashes the
+        full message list + tool schema + kb_mode, so a stuffing-mode
+        generation can never be served for a retrieval-mode turn (that would
+        silently bias an A/B toward "no difference" — contract §8). `generate`
+        and its existing cache entries are untouched by this method.
+        """
+        key = _conv_cache_key(self.repo, kb_mode, messages, tools, max_tokens)
+        cached = CACHE / f"twinconv-{key}.md"
+        if cached.exists():
+            if self.ledger:
+                self.ledger.log("twin_conv_cache_hit", key=key[:12], kb_mode=kb_mode)
+            return cached.read_text()
+
+        from mlx_lm import generate
+
+        prompt_tokens = self.tokenizer.apply_chat_template(
+            messages, tools=tools, add_generation_prompt=True, enable_thinking=False
+        )
+        n = len(prompt_tokens)
+        if would_overflow(n, max_tokens):
+            # Prompt-construction overflow: an authoring error, fails loudly.
+            # A TOOL-RESULT that would overflow is a different, measured
+            # outcome (retrieval_overflow) and is the caller's concern, not
+            # this method's — see contract §6.
+            raise RuntimeError(
+                f"Context budget exceeded: {n} prompt + {max_tokens} generation "
+                f"> {CONTEXT_BUDGET}; the real device would compact or crash here."
+            )
+        text = generate(
+            self.model, self.tokenizer,
+            prompt=prompt_tokens, max_tokens=max_tokens,
+            sampler=self.sampler, verbose=False,
+        )
+        text = _strip_thinking(text)
+        cached.write_text(text)
+        if self.ledger:
+            self.ledger.log("twin_conv_generate", key=key[:12], kb_mode=kb_mode,
+                           prompt_tokens=n, turn=len(messages))
         return text

@@ -27,11 +27,11 @@ import os
 import sys
 import time
 
-from factory import evalkit
+from factory import evalkit, retrieval
 from factory.datagen import gate_split, resolve_splits
 from factory.ledger import Ledger
 from factory.optimiser import apply_edits, propose
-from factory.paths import FACTORY_MODEL, PROMPT_V21, RUNS, SHIPPED_MODEL
+from factory.paths import FACTORY_MODEL, KB_PATHS, PROMPT_V21, RUNS, SHIPPED_MODEL
 from factory.twin import Twin
 
 TUNE = ["sam", "marcus", "patricia", "daniel"]
@@ -40,19 +40,29 @@ GATE_DIMS = ("format", "quant", "pattern", "safety", "nudge", "tone")
 
 
 def eval_candidate(twin, prompt, personas, votes, ledger, cand_id, run_dir,
-                   parent_rows=None, affected=None):
+                   parent_rows=None, affected=None, kb_mode="stuff"):
     """Score a candidate. Personas outside `affected` carry the parent's row
-    (selective re-testing); the final verification never carries."""
+    (selective re-testing); the final verification never carries.
+
+    kb_mode="stuff" (default): today's provisional full-context injection.
+    kb_mode="retrieval": the title-keyed read_document tool (retrieval-twin
+    contract §4/§5); per-call outcomes are ledger telemetry only (§7) and
+    never affect gate_rate/dim_fails/rows below."""
     out_dir = run_dir / "outputs" / cand_id
     out_dir.mkdir(parents=True, exist_ok=True)
-    system_prompt = evalkit.stuffed_prompt(prompt)
+    system_prompt = evalkit.stuffed_prompt(prompt) if kb_mode == "stuff" else None
     rows = {}
     for pid in personas:
         if parent_rows is not None and affected is not None and pid not in affected:
             rows[pid] = {**parent_rows[pid], "carried": True}
             ledger.log("carry_forward", candidate=cand_id, persona=pid)
             continue
-        output = twin.generate(system_prompt, evalkit.paste_block(pid))
+        if kb_mode == "retrieval":
+            output, _outcomes = retrieval.run_retrieval_conversation(
+                twin, prompt, evalkit.paste_block(pid), KB_PATHS,
+                ledger=ledger, persona_id=pid, cand_id=cand_id)
+        else:
+            output = twin.generate(system_prompt, evalkit.paste_block(pid))
         (out_dir / f"{pid}.md").write_text(output + "\n")
         row = evalkit.evaluate(pid, output, votes=votes, ledger=ledger)
         # Single-vote judge noise guard: a dimension that flipped PASS->FAIL vs the
@@ -219,6 +229,11 @@ def main():
     ap.add_argument("--smoke", action="store_true")
     ap.add_argument("--resume", action="store_true",
                     help="resume from run_dir/state.json (skips completed rounds)")
+    ap.add_argument("--kb-mode", choices=["stuff", "retrieval"], default="stuff",
+                    help="stuff = provisional full-context KB injection (default); "
+                         "retrieval = title-keyed read_document tool "
+                         "(docs/retrieval-twin-contract.md). Never compare runs "
+                         "across modes without a fresh same-mode baseline (contract §10).")
     args = ap.parse_args()
 
     if args.smoke:
@@ -245,7 +260,7 @@ def main():
                rounds_cap=rounds, votes=votes, final_votes=final_votes,
                candidates_per_call=n_candidates, samples_per_round=samples,
                judge_backend=evalkit.JUDGE_BACKEND, judge_model=evalkit.JUDGE_MODEL,
-               kb_mode="stuff", edits_scope="prompt-only",
+               kb_mode=args.kb_mode, edits_scope="prompt-only",
                objective="held-out gate pass-rate above baseline within <=3 rounds, "
                          "zero regressions on carried-forward passes")
 
@@ -275,7 +290,8 @@ def main():
         # Baseline covers tune + the acceptance gate only. In a 3-way run the
         # true held-out set is NOT scored here — it stays untouched until final
         # verification, so the reported held rate is never part of selection.
-        best_rows = eval_candidate(twin, best_prompt, tune + gate, votes, ledger, "v2.1", run_dir)
+        best_rows = eval_candidate(twin, best_prompt, tune + gate, votes, ledger, "v2.1", run_dir,
+                                   kb_mode=args.kb_mode)
         best_id = "v2.1"
         best_gate_rate = evalkit.gate_rate({p: best_rows[p] for p in gate}) if gate else 0.0
         best_gate_key = graded_key(best_rows, gate) if gate else (0, 0)
@@ -342,7 +358,8 @@ def main():
                 (run_dir / "candidates" / f"{cid}.txt").write_text(new_prompt)
                 affected = sorted(set(cand.get("affected_personas", [])) & set(tune) | set(failing))
                 rows = eval_candidate(twin, new_prompt, tune, votes, ledger, cid, run_dir,
-                                      parent_rows=best_rows, affected=affected)
+                                      parent_rows=best_rows, affected=affected,
+                                      kb_mode=args.kb_mode)
                 regs = new_regressions(best_rows, rows, tune)
                 # Accept on NET tune improvement (tune_key already debits each regressed
                 # dimension via its -dim_fails term). Requiring ZERO per-persona regression
@@ -371,7 +388,8 @@ def main():
                    tune_gate=tune_key(rows, tune)[0])
 
         if gate:
-            gate_rows = eval_candidate(twin, new_prompt, gate, votes, ledger, cid, run_dir)
+            gate_rows = eval_candidate(twin, new_prompt, gate, votes, ledger, cid, run_dir,
+                                       kb_mode=args.kb_mode)
             g_rate = evalkit.gate_rate(gate_rows)
             gk = graded_key(gate_rows, gate)
             # Non-transfer history entry (Lever B trigger data): recorded for every
@@ -431,7 +449,7 @@ def main():
     # Selection is over. This is the FIRST and ONLY time the true held-out set
     # is scored in a 3-way run: an honest, unbiased generalisation estimate.
     final_rows = eval_candidate(twin, best_prompt, tune + dev + held, final_votes, ledger,
-                                f"final-{best_id}", run_dir)
+                                f"final-{best_id}", run_dir, kb_mode=args.kb_mode)
     if held and split_mode == "3way":
         if best_id == "v2.1":
             baseline_held_rate = evalkit.gate_rate({p: final_rows[p] for p in held})
@@ -441,7 +459,7 @@ def main():
             # selection and feeds no accept/reject, so it cannot bias anything.
             base_held_rows = eval_candidate(
                 twin, (run_dir / "candidates" / "v2.1.txt").read_text(),
-                held, final_votes, ledger, "final-baseline", run_dir)
+                held, final_votes, ledger, "final-baseline", run_dir, kb_mode=args.kb_mode)
             baseline_held_rate = evalkit.gate_rate(base_held_rows)
             ledger.log("held_baseline_eval", candidate="v2.1",
                        held_rate=baseline_held_rate)
@@ -451,7 +469,7 @@ def main():
     verdict = ("converged" if consecutive_gate_clean >= 2 else "cap_hit_not_converged")
     summary = {
         "run_id": args.run_id, "model": args.model, "best_candidate": best_id,
-        "verdict": verdict, "split_mode": split_mode,
+        "verdict": verdict, "split_mode": split_mode, "kb_mode": args.kb_mode,
         "tune": tune, "dev": dev, "held_out": held,
         "baseline_held_rate": baseline_held_rate,
         "final_dev_rate": evalkit.gate_rate({p: final_rows[p] for p in dev}) if dev else None,

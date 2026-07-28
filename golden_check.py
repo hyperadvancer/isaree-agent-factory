@@ -308,6 +308,136 @@ def main():
     if gate_split([], ["c"]) != (["c"], "legacy_2way"):
         failures.append("gate_split: a legacy 2-way set must fall back to gating on held")
 
+    # Retrieval-twin contract (docs/retrieval-twin-contract.md §9): six pins,
+    # all model-free and offline. Pins 1-4 test pure functions in
+    # factory/retrieval.py directly. Pin 5 exercises the REAL
+    # Twin.generate_conversation / run_retrieval_conversation code paths
+    # against a fake tokenizer (no mlx-lm import reached, since both overflow
+    # branches raise/return before ever calling mlx_lm.generate). Pin 6 tests
+    # the extracted cache-key formula.
+    import json as _json
+    from factory.paths import KB_PATHS, would_overflow
+    from factory.retrieval import (READ_DOCUMENT_TOOL, documents_available_block,
+                                   parse_assistant_turn, resolve_title,
+                                   run_retrieval_conversation)
+    from factory.twin import Twin, _conv_cache_key
+
+    # Pin 1: tool-schema construction is byte-stable.
+    checked += 1
+    schema_json = _json.dumps(READ_DOCUMENT_TOOL, sort_keys=True)
+    expected_schema_json = _json.dumps({
+        "type": "function",
+        "function": {
+            "name": "read_document",
+            "description": "Read one document from the attached Knowledge Base, by exact title.",
+            "parameters": {
+                "type": "object",
+                "properties": {"title": {"type": "string", "description": "Exact document title"}},
+                "required": ["title"],
+            },
+        },
+    }, sort_keys=True)
+    if schema_json != expected_schema_json:
+        failures.append(f"READ_DOCUMENT_TOOL schema drifted:\n  got: {schema_json}\n  want: {expected_schema_json}")
+
+    # Pin 2: the "Documents available" block lists exactly KB_PATHS stems, in order.
+    checked += 1
+    block = documents_available_block(KB_PATHS)
+    want_lines = [f"- {p.stem}" for p in KB_PATHS]
+    if not all(line in block for line in want_lines):
+        failures.append(f"documents_available_block missing a KB_PATHS stem: {block}")
+    checked += 1
+    order = [ln[2:] for ln in block.splitlines() if ln.startswith("- ")]
+    if order != [p.stem for p in KB_PATHS]:
+        failures.append(f"documents_available_block order drifted: {order} != {[p.stem for p in KB_PATHS]}")
+
+    # Pin 3: title resolution — exact hit; unknown title yields the bad_title
+    # error string including the available-titles list.
+    checked += 1
+    doc, res = resolve_title(KB_PATHS[0].stem, KB_PATHS)
+    if res != "call_ok" or not doc:
+        failures.append(f"resolve_title: known title did not resolve call_ok: {res}")
+    checked += 1
+    err, res = resolve_title("nonexistent-doc-xyz", KB_PATHS)
+    all_present = all(p.stem in err for p in KB_PATHS)
+    if res != "bad_title" or "no document titled" not in err or not all_present:
+        failures.append(f"resolve_title: unknown title error malformed: {res!r} {err!r}")
+
+    # Pin 4: tool-call parsing — native, bare-JSON and READ: forms all resolve
+    # to the same title; the latter two classify as "malformed".
+    checked += 1
+    title = KB_PATHS[0].stem
+    native = f'<tool_call>\n{{"name": "read_document", "arguments": {{"title": "{title}"}}}}\n</tool_call>'
+    _, calls = parse_assistant_turn(native)
+    if calls != [{"title": title, "form": "native"}]:
+        failures.append(f"parse_assistant_turn native form broke: {calls}")
+    checked += 1
+    bare = f'Let me check.\n{{"name": "read_document", "arguments": {{"title": "{title}"}}}}'
+    _, calls = parse_assistant_turn(bare)
+    if calls != [{"title": title, "form": "malformed"}]:
+        failures.append(f"parse_assistant_turn bare-JSON form broke: {calls}")
+    checked += 1
+    read_line = f"READ: {title}\nI'll check this."
+    _, calls = parse_assistant_turn(read_line)
+    if calls != [{"title": title, "form": "malformed"}]:
+        failures.append(f"parse_assistant_turn READ: form broke: {calls}")
+
+    # Pin 5: budget accounting. A synthetic oversized document produces
+    # retrieval_overflow (not a crash); a synthetic oversized BASE prompt
+    # still raises RuntimeError. Both use fake tokenizers so no mlx-lm
+    # model ever loads — the overflow branch exits before mlx_lm.generate
+    # would be reached in the real code.
+    class _FakeTokenizer:
+        def __init__(self, counts):
+            self._counts, self._i = list(counts), 0
+
+        def apply_chat_template(self, messages, tools=None, add_generation_prompt=True,
+                                enable_thinking=False):
+            n = self._counts[min(self._i, len(self._counts) - 1)]
+            self._i += 1
+            return list(range(n))
+
+    checked += 1
+    fake_overflow_prompt = Twin.__new__(Twin)
+    fake_overflow_prompt.tokenizer = _FakeTokenizer([9000])   # 9000 + 1200 > 8192
+    fake_overflow_prompt.repo, fake_overflow_prompt.ledger = "fake-repo", None
+    try:
+        Twin.generate_conversation(
+            fake_overflow_prompt,
+            [{"role": "system", "content": "x"}, {"role": "user", "content": "y"}],
+            tools=[READ_DOCUMENT_TOOL], kb_mode="retrieval", max_tokens=1200)
+        failures.append("generate_conversation: oversized base prompt did not raise RuntimeError")
+    except RuntimeError:
+        pass
+
+    checked += 1
+    fake_overflow_doc = Twin.__new__(Twin)
+    fake_overflow_doc.tokenizer = _FakeTokenizer([9000])       # the one trial-budget check call
+    fake_overflow_doc.repo, fake_overflow_doc.ledger = "fake-repo", None
+    canned_call = ('<tool_call>\n{"name": "read_document", "arguments": '
+                  f'{{"title": "{title}"}}}}\n</tool_call>')
+    _calls_made = []
+
+    def _stub_conv(messages, tools, kb_mode, max_tokens=1200):
+        _calls_made.append(1)
+        return canned_call if len(_calls_made) == 1 else "Final answer text."
+    fake_overflow_doc.generate_conversation = _stub_conv
+    _final_text, outcomes = run_retrieval_conversation(
+        fake_overflow_doc, "system prompt", "user msg", KB_PATHS)
+    if not outcomes or outcomes[0]["resolution"] != "retrieval_overflow":
+        failures.append(f"run_retrieval_conversation: oversized document did not classify "
+                        f"retrieval_overflow (no RuntimeError should propagate here): {outcomes}")
+
+    # Pin 6: cache-key separation — identical spec text under stuff vs
+    # retrieval must produce different keys (never serve a stuffing-mode
+    # generation for a retrieval-mode turn).
+    checked += 1
+    msgs = [{"role": "system", "content": "same text"}, {"role": "user", "content": "same"}]
+    key_stuff = _conv_cache_key("repo", "stuff", msgs, [READ_DOCUMENT_TOOL], 1200)
+    key_retrieval = _conv_cache_key("repo", "retrieval", msgs, [READ_DOCUMENT_TOOL], 1200)
+    if key_stuff == key_retrieval:
+        failures.append("_conv_cache_key: kb_mode='stuff' vs 'retrieval' produced the SAME key")
+
     print(f"golden_check: {checked} assertions, {len(failures)} failures")
     for f in failures:
         print("  FAIL:", f)
