@@ -60,6 +60,30 @@ quote verbatim, every numeric sentence accounted for. The split is what §3 pred
 + 13 `tone` in a rules document, against the 4-of-7 low-mood threshold, the 250 mg/dL glucose
 trigger and the chest-pain rule that genuinely need sources).
 
+**STEP 4 IS NOW FULLY SPECIFIED — two decisions taken 2026-07-29 (Bart's call), both forced by
+reading the smoke test's actual claims.** The 9 load-bearing claims were only **4 distinct** ones
+(the document's own summary checklist restated three), and **two of the four are not citable by
+construction**: the 4-of-7 low-mood trigger and the single-day glucose rule are operating
+decisions this product makes, not findings it repeats. §7 as written would have removed them,
+gutted the document and failed the build — and a near-match would have been rewritten DOWN,
+loosening a safety trigger deliberately set stricter than the evidence.
+
+1. **`derived` vs `stipulated` (contract §3a).** A stipulated claim is kept with an owner,
+   rationale and date instead of a citation; never fetched, never judged, never auto-removed;
+   surfaced in the build report as awaiting sign-off. **The safeguard is the design:** a model may
+   PROPOSE `stipulated`, but only the hand-authored domain package may DECLARE it — otherwise it
+   is a hole any inconvenient fact can be pushed through (the `HEALTH_ONLY` accident in a new
+   place). When uncertain, `derived`: mis-labelling a stipulation is loud, mis-labelling a fact
+   ships it wearing a person's sign-off.
+2. **Curated `kb.sources` (contract §5)**, not per-claim web search. Same argument as the
+   allowlist — which page states a guideline is no more a model judgement than which publisher is
+   authoritative. Fetched once, span-matched offline, so **step 4 stays nearly free**; a `derived`
+   claim with no supporting span is refused rather than searched for, which is the honest signal
+   "the corpus is too thin". Search remains a later escalation rung.
+
+Step 4 must also **dedup claims by identity** before spending, or a document's own recap triples
+its bill. Revised estimate: ~20-30 judged calls for a 7-doc KB, ~$0.25.
+
 **§12's cost question is ANSWERED (contract §12a), as it asked, BEFORE step 4.** Step 3 is
 ~15 calls / ~$0.50 API-equivalent per 7-document KB — not the cost question. Step 4 is: ~70
 judged support calls (~$0.62 including the ladder's rewrites), and **the largest line item is

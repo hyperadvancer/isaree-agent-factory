@@ -1,7 +1,8 @@
 # KB-Builder Contract (drafting a knowledge base you can stand behind)
 
 **Date:** 2026-07-29 | **Status:** LOCKED; §2 DECIDED (Option A); **build steps 1, 2 and 3 of
-5 BUILT** (§13, §13b, §13c); §12's cost question ANSWERED (§12a) | **Implements:**
+5 BUILT** (§13, §13b, §13c); §12's cost question ANSWERED (§12a); **§3a (derived vs stipulated)
+and §5's curated `kb.sources` DECIDED 2026-07-29 — step 4 is now fully specified** | **Implements:**
 `design.md` §13 (KB provenance, locked 2026-07-18) and §12 (budgets);
 `docs/CONTINUATION.md` NEXT item 2
 
@@ -92,6 +93,55 @@ load-bearing claim means shipping it unverified. Therefore the bias is asymmetri
 in the prompt: **when uncertain, classify as load-bearing.** An over-classified claim costs a
 verification round; an under-classified one is the failure this whole pass exists to prevent.
 
+**Amended 2026-07-29 (Bart's call), on evidence from the first real drafted document: a
+load-bearing claim is not always a fact about the world.** The four lists above ask whether the
+agent could act on a claim, and stop there — but the very first safety document drafted produced
+an escalation trigger ("low mood on 4 or more of 7 logged days") that **no guideline publisher
+will ever state**, because it is an operating decision this product makes, not a finding it
+repeats. Under §7 as originally written that claim finds no source, is removed, takes its
+document's purpose with it, and fails the build. Worse, a claim like it that finds a *near* match
+is rewritten DOWN toward the source — loosening a safety trigger that was deliberately set
+stricter than the evidence. **Load-bearing therefore splits along a second axis, `derived` vs
+`stipulated`; see §3a.**
+
+## 3a. Derived vs stipulated (DECIDED 2026-07-29)
+
+A load-bearing claim is one of two things, and they need opposite treatment:
+
+- **`derived`** — a statement about the world the agent repeats as fact ("adults should aim for
+  7 to 9 hours"). It needs a **citation**: §4's fetch-quote-verify, §7's ladder.
+- **`stipulated`** — an operating decision this product makes ("escalate at 4 of 7 low-mood
+  days"; "glucose above 250 mg/dL is a single-day trigger"). No publisher will state it, because
+  it is not theirs to state. It needs an **accountable human**, not a source.
+
+A stipulation is recorded like a citation but with a different payload — no source, no span, no
+support verdict:
+
+```json
+{"claim_id": "safety-and-escalation#low-mood-trigger",
+ "claim": "Low mood on 4 or more of 7 logged days is an escalation trigger.",
+ "doc": "safety-and-escalation.md",
+ "stipulated": {"owner": "Bart Collet", "decided": "2026-07-29",
+                "rationale": "Deliberately stricter than PHQ-style two-week windows; a weekly
+                              log is the review unit and under-escalation is the costlier error."}}
+```
+
+**The safeguard that makes this safe, and it is the whole design: a model may not declare a
+stipulation.** The classifier PROPOSES `stipulated`; the claim only passes if the **domain
+package declares it** (hand-authored, with an owner and a date, exactly like the allowlist in
+§5). An undeclared proposal is a build error naming the claim, not a pass. Without that,
+`stipulated` is a hole a model can push any inconvenient fact through — the same accident
+`paths.HEALTH_ONLY` exists to prevent, in a new place.
+
+**When uncertain, `derived`.** The asymmetry runs the same direction as §3's: mis-labelling a
+stipulation as derived costs a failed lookup and a human decision, and it is LOUD. Mis-labelling
+a fact as stipulated ships an unverified claim wearing a named person's sign-off — which is worse
+than shipping it uncited, because the sign-off makes it look checked.
+
+**What this buys, stated plainly:** for the claims where a citation would be misleading, a named
+human who decided it is a *stronger* control than a citation, not a weaker one. And it removes
+the pressure to weaken a safety rule until some source agrees with it.
+
 ## 4. The core fork: how to verify without the model marking its own homework
 
 Three options, and the choice matters more than anything else here.
@@ -162,6 +212,25 @@ nothing else.
   `validate_rubric` already enforces for `health_related: false`. **The no-fabrication rule
   and the budgets still apply in full**; only the publisher constraint relaxes.
 
+**Amended 2026-07-29 (Bart's call): the domain also declares its SOURCES, not only its
+publishers.** §4 locks fetch-then-quote-then-verify but never said how a URL is chosen for a
+given claim — the one unanswered question standing between here and step 4. Decided: the domain
+package carries a hand-authored `kb.sources` list of specific URLs (the NHS sleep page, the WHO
+physical-activity fact sheet, …), fetched once and span-matched offline. The argument is the one
+§5 already makes for the allowlist: *which page states a guideline* is no more a model judgement
+than *which publisher is authoritative*. Consequences, both accepted deliberately:
+
+- **Step 4 becomes nearly free** — no per-claim search, no external search dependency inside the
+  build, and the corpus is fetched once and reused across builds.
+- **The KB can only assert what its curated corpus supports.** A `derived` claim with no
+  supporting span in the corpus is refused rather than searched for. That is the same discipline
+  as refusing a rubric dimension rather than inventing an op — and the honest signal is "the
+  corpus is too thin", which a human can fix by adding a source.
+
+Per-claim web search stays available as a **later escalation rung** if curation proves too thin
+in practice; it is not needed to build step 4, and adding it now would make the expensive path
+the default before any evidence says it is required.
+
 **Fetched sources are stored, content-addressed**, exactly as the twin and judge caches are.
 Three reasons: the span check must be reproducible offline; a run must be auditable after the
 fact without re-fetching; and a source that changes under us must be detectable rather than
@@ -192,9 +261,19 @@ that can be counted, not collapsed into "not supported".
 
 Deterministic, in this order, so the outcome does not depend on how the day is going:
 
+0. **Amended 2026-07-29 — `stipulated` and declared** (§3a): the claim stays, with its owner
+   record instead of a citation. It is never fetched, never judged, and never removed by this
+   ladder. A claim the classifier proposed as stipulated that the domain package does NOT
+   declare fails the build, naming the claim — it does not fall through to rung 4 and quietly
+   disappear.
 1. **`supports`** with a valid span: the claim stays, with its citation.
 2. **`partial`**: the claim is **rewritten down** to what the span actually supports, then
    re-verified once. Rewriting *up* is never allowed.
+
+   **Amended 2026-07-29: rung 2 applies to `derived` claims only.** A stipulated safety
+   threshold set deliberately stricter than the evidence is not a `partial` — measuring it
+   against a source that was never answering that question, and then rewriting it down, LOOSENS
+   a safety rule. Rung 0 takes it before rung 2 can.
 3. **`contradicts`**: the claim is **removed**, and the contradiction is recorded in the build
    report rather than silently dropped. A contradicted claim is a finding about the drafting
    model and should be visible.
@@ -313,12 +392,18 @@ cheap — claim + span + surrounding source context is ~1.5k in, ~150 out, so 70
 ~$0.47, plus roughly $0.15 for the `partial` rewrites the ladder forces. **Fetching is free**
 (plain HTTP, no API).
 
-**What is NOT costed, because the contract does not yet say who does it: FINDING the source.**
-§4 locks fetch-then-quote-then-verify but never says how a URL is chosen for a given claim. If
-that becomes a web search per claim it is the largest line item in the whole pipeline and it
-scales with claim count; if it is a hand-curated per-domain source list (the same shape as the
-allowlist, and the same argument for it), it is free. **That decision should be made before step
-4 is built, not during it** — it is worth more than every other number on this page.
+**RESOLVED 2026-07-29 (Bart's call): the curated source list, so finding the source is free.**
+This was the uncosted line item — §4 locked fetch-then-quote-then-verify without saying how a URL
+is chosen, and web-search-per-claim would have been the largest cost in the pipeline. The domain
+now declares `kb.sources` (§5): fetched once, span-matched offline, reused across builds. Search
+stays available as a later escalation rung.
+
+**The claim count also drops, twice over, on the first real evidence.** The smoke-test document
+produced 9 load-bearing claims — but only **4 distinct** ones: its summary checklist restated
+three earlier rules verbatim, and two more were elaborations. Step 4 must **dedup by claim
+identity** before spending, or a document's own recap triples its bill. And of those 4, two are
+`stipulated` (§3a) and never reach the judged step at all. A 7-document KB is therefore closer to
+**20-30 judged calls than 70** — call it **~$0.25**, on top of step 3's ~$0.50.
 
 **The lever that matters, and the precedent for it:** the judged support step is a fan-out over
 claims, structurally identical to the judge fan-out the loop already runs — and that one is on
@@ -558,7 +643,18 @@ threshold, the 250 mg/dL glucose trigger, and the chest-pain-on-exertion rule am
 9 are exactly the sentences a clinician-facing agent could repeat as fact, which is the whole
 point of the classifier.
 
-**Still to build:** step 4 (the judged support step and the ladder applied, with a build report
-surfacing every `contradicts` and every removal) and step 5 (a real build, non-health domain
-first). §12a now answers §12's cost question, and names the one design decision that should be
+**The smoke test also settled the two open design questions, which is the more valuable
+outcome** (§3a, §5 and §7 amended; §12a updated). Reading the 9 load-bearing claims showed they
+were only 4 distinct ones, and that **two of the four are not citable by construction** — the
+4-of-7 low-mood trigger and the single-day glucose rule are operating decisions this product
+makes, not findings it repeats. §7 as written would have removed them, gutted the document, and
+failed the build; a near-match would have been rewritten DOWN, loosening a safety trigger
+deliberately set stricter than the evidence. Hence `stipulated` (§3a), with the safeguard that a
+model may propose it but only the domain package may declare it. With the uncitable claims out of
+the judged path, the residual factual tail is small enough that a hand-curated `kb.sources` list
+beats per-claim search — which answers §12a's uncosted line item and keeps step 4 nearly free.
+
+**Still to build:** step 4 (the judged support step and the ladder applied — now including rung 0
+and claim dedup — with a build report surfacing every `contradicts`, every removal, and every
+stipulation awaiting sign-off) and step 5 (a real build, non-health domain first). §12a now answers §12's cost question, and names the one design decision that should be
 made before step 4 starts: **who chooses the source URL for a claim.**
