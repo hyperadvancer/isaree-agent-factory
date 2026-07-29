@@ -2317,6 +2317,23 @@ def _ladder_pins(checked, failures, dom):
 
     # ---- document and build level: rungs 5 and 6 -----------------------------------
     doc = {"filename": "activity.md", "purpose": "State the weekly activity target."}
+
+    # THE pin the first full build needed and did not have: a claim exactly as
+    # `classify_claims` emits it, with NO `doc` field. A citation record requires one (§6),
+    # so a claim that verifies against a real source is otherwise discarded at the last step
+    # and reported as `absent`. Every fixture above sets `doc` by hand, which is precisely
+    # why they all passed while the real pipeline produced zero citations.
+    checked += 1
+    as_classified = {"claim_id": "act#target", "load_bearing": True,
+                     "claim": claim["claim"], "quote": "x", "kind": "threshold", "why": "y"}
+    result = kv.verify_document(doc, [as_classified], corpus, dom,
+                                judge=_stub_judge("supports", SPAN))
+    if len(result["citations"]) != 1:
+        failures.append(f"a claim shaped exactly as the classifier emits it (no `doc` field) "
+                        f"produced no citation: {result['removed']}")
+    checked += 1
+    if result["citations"] and result["citations"][0].get("doc") != "activity.md":
+        failures.append("the citation did not carry the document it came from")
     checked += 1
     result = kv.verify_document(doc, [claim], corpus, dom, judge=_stub_judge("supports", SPAN))
     if len(result["citations"]) != 1 or result["refused"]:

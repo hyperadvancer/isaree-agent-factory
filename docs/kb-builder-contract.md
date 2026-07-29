@@ -1,9 +1,10 @@
 # KB-Builder Contract (drafting a knowledge base you can stand behind)
 
-**Date:** 2026-07-29 | **Status:** LOCKED; §2 DECIDED (Option A); **build steps 1-4 of
-5 BUILT** (§13, §13b, §13c, §13d); §12's cost question ANSWERED (§12a); §3a (derived vs
-stipulated) and §5's curated `kb.sources` DECIDED 2026-07-29. **Only step 5 (a real
-end-to-end build) remains** | **Implements:**
+**Date:** 2026-07-29 | **Status:** LOCKED; §2 DECIDED (Option A); **ALL 5 BUILD STEPS DONE**
+(§13, §13b, §13c, §13d, §13e); §12's cost question ANSWERED (§12a); §3a (derived vs
+stipulated) and §5's curated `kb.sources` DECIDED 2026-07-29. **A real KB now builds end to
+end and ships.** Two open items: the non-health build (needs a supplied-material ingest path)
+and whether `stipulated` should apply at DOCUMENT level (§13e) | **Implements:**
 `design.md` §13 (KB provenance, locked 2026-07-18) and §12 (budgets);
 `docs/CONTINUATION.md` NEXT item 2
 
@@ -712,3 +713,76 @@ have made the demo pass and the control meaningless.
 known weakness is retrieval recall on claims whose wording shares little with its source; it is
 a recall device by design, and a miss costs a loud false `absent` rather than a silent false
 `supports`.
+
+## 13e. Build step 5 log (2026-07-29) — the first real KB build
+
+**Deviation from §11's stated order, recorded rather than done quietly.** §11 step 5 says
+"non-health domain first (cheaper, lower stakes, and it exercises the relaxed path)". This ran
+on **lifestyle** instead, because the relaxed path is not built: §5 lets a non-health domain
+cite "the brief itself or material supplied with it", but `kbfetch.fetch_source` only speaks
+HTTPS and there is no ingest for supplied material. Building that is its own piece of work, and
+the non-health build still owes it.
+
+**Landed:** the lifestyle domain's `kb.stipulations` (three escalation rules signed off by Bart
+on 2026-07-29), `--only` + plan reuse on `gen_kb_draft.py`, and two live-run fixes below.
+Four documents drafted (144 claims, 46 load-bearing), 43 judged calls, then a 15-call re-run.
+`golden_check.py` 728 -> 735; step-3 mutations 20/20, step-4 23/23.
+
+**IT WORKS, and the evidence is one citation checked by hand rather than a green tick.** The NHS
+activity guideline verified end to end: the judge found the span, the deterministic check
+confirmed it appears verbatim in the stored source, the store re-hashed clean, and the
+provenance names the real URL and fetch date. `metric-reference-ranges.md` ships.
+
+**The pass caught two real factual errors — the thing §6 calls the most valuable outcome
+available, on the first real build.** Both are `contradicts`, both about the drafting model:
+
+1. The draft asserted "up to about 14 standard drinks a week for men and up to about 7 for
+   women". The NHS source says "men and women are advised not to drink more than 14 units a
+   week". **The model reproduced pre-2016 UK guidance**, and a clinician-facing KB would have
+   shipped a sex-differentiated alcohol limit the NHS explicitly abandoned.
+2. The draft said 150 minutes "spread across at least 3 separate days"; the NHS says "spread
+   exercise evenly over 4 to 5 days a week, or every day".
+
+**The fifth live-run defect, and the sharpest lesson about fixtures.** The first full build
+produced **zero** citations. Two claims genuinely verified — the judge found spans, the span
+check passed — and were then discarded by `kb.validate_citation` with `missing doc`, because
+`classify_claims` emits `claim_id`/`claim`/`quote`/`kind`/`why` and never a `doc`, while
+`verify_claim` read `claim.get("doc")`. **All 733 pins passed, because every pin fixture set
+`doc` by hand — something the real classifier never does.** A hand-built fixture that drifts
+from real output tests the fixture, not the pipeline. `verify_document` now stamps the document
+onto its claims, and the pin uses a claim shaped exactly as the classifier emits one.
+
+**Also fixed: markdown leaking into sentence boundaries** (the fourth finding, same class as
+step 3's heading-number defect). `**No fixed rotation.** The two nudges...` has no space after
+the full stop inside the closing marker, so the split never fired and the bold lead-in was glued
+onto the next sentence; and a closing quote between a full stop and the space stopped the split
+too. The sweep then demanded units no natural quote could contain, and a document failed
+classification three times and took the whole run down with it. `gen_kb_draft.py` now isolates
+each document: a failure is real and must not ship, but it must not discard work already paid for.
+
+**The open finding, and it is a contract question rather than a bug.** Three documents were
+REFUSED because no load-bearing claim survived, and two of them are refused for a reason worth
+deciding on:
+
+- `review-output-format.md` — rules about the agent's own output ("at most three watch items",
+  "exactly two nudges"). No publisher will ever state these.
+- `nudge-phrase-bank.md` — 17 vetted phrasings, classified `recommendation` (which §3 defines as
+  load-bearing). No guideline says "park further away or take the stairs".
+
+Both are **product-authored content**: *we have decided these are safe*. That is §3a's definition
+of a stipulation almost word for word — but declaring seventeen individual stipulations for a
+phrase bank would be sign-off theatre. **The likely resolution is that `stipulated` needs to
+apply at DOCUMENT level as well as claim level**, so a document whose genre is product-authored
+(a format spec, a phrase bank, a tone guide) is signed off once. That is Bart's call and is
+deliberately not decided here.
+
+`safety-and-escalation.md` was correctly not refused: its three declared stipulations survived
+rung 0, so the document keeps its escalation rules while its restatements and its one
+editorialising aside were removed.
+
+**Verified alongside:** the fetch layer is exactly idempotent — two corpus loads created no new
+store entries, returned identical shas, and the first source now records 18 confirmations with
+its originally attested date unchanged.
+
+**Still open:** the non-health build (needs the supplied-material ingest path), and the
+document-level stipulation question above.

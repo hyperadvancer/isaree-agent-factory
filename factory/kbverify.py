@@ -525,7 +525,15 @@ def verify_document(doc: dict, claims, corpus, domain: dict, judge=None, model=N
     rather than shipped gutted. That check is left to the caller's judge via
     `purpose_at_risk`, because whether a document still serves its purpose is not something
     a string comparison can answer — but the CONSEQUENCE is deterministic and lives here."""
-    load_bearing = [c for c in claims if c.get("load_bearing")]
+    # Stamp the document onto each claim. `classify_claims` does not emit a `doc` field --
+    # its schema is claim_id/claim/quote/kind/why -- but a citation record requires one
+    # (§6), so without this every verified claim is discarded at the last step with
+    # "missing doc" and reported as `absent`. It cost the first full build every one of its
+    # citations, including two that had genuinely verified against real sources, and no
+    # offline pin caught it because the pin fixtures set `doc` by hand.
+    doc_name = doc.get("filename")
+    load_bearing = [{**c, "doc": c.get("doc") or doc_name}
+                    for c in claims if c.get("load_bearing")]
     unique, duplicates = dedup_claims(load_bearing)
     dispositions = [verify_claim(c, corpus, domain, judge, model, ledger) for c in unique]
     removed = [d for d in dispositions if d["action"] == "removed"]

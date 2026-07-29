@@ -12,9 +12,52 @@ live-smoke-tested clean incl. an honest refusal). `golden_check.py` is 76/76.
 agent — a generated `rubric.json` for a NEW brief cannot be run through it yet. That
 generalisation (not a new lever, not a new twin mode) is the work in progress.
 **Contract: `docs/domain-package-contract.md` (2026-07-29) — ALL 4 SLICES BUILT, and the
-first non-lifestyle end-to-end run is GREEN (§13a).** `golden_check.py` is **722/722**.
+first non-lifestyle end-to-end run is GREEN (§13a).** `golden_check.py` is **735/735**.
 An arbitrary `rubric.json` is now RUNNABLE. NEXT item 1 is **DONE**; the queue moves to the
 KB builder (item 2) and the packet builder (item 3).
+
+**KB builder: STEP 5 DONE — a real KB builds end to end and SHIPS (2026-07-29).** Contract
+§13e. `golden_check.py` **735/735**; step-3 mutations 20/20, step-4 23/23. Four documents
+drafted (144 claims, 46 load-bearing), 43 judged calls plus a 15-call re-run.
+
+**It works, and the evidence is one citation checked BY HAND rather than a green tick:** the NHS
+activity guideline verified end to end — judge found the span, the deterministic check confirmed
+it appears verbatim in the stored source, the store re-hashed clean, provenance names the real
+URL and fetch date. `metric-reference-ranges.md` ships.
+
+**The pass caught two real factual errors on its first real build** — §6's "single most valuable
+thing this pass can find". (1) The draft asserted "14 drinks a week for men and about 7 for
+women"; NHS says 14 for both. **The model reproduced pre-2016 UK guidance**, and a
+clinician-facing KB would have shipped a sex-differentiated limit the NHS abandoned. (2) The
+draft said 150 minutes "spread across at least 3 separate days"; NHS says "4 to 5 days a week,
+or every day".
+
+**Fifth live-run defect, and the sharpest lesson yet about fixtures.** The first full build
+produced ZERO citations: two claims genuinely verified and were then discarded with
+`missing doc`, because `classify_claims` never emits a `doc` field while `verify_claim` read
+one. **All 733 pins passed because every pin fixture set `doc` by hand — something the real
+classifier never does.** A fixture that drifts from real output tests the fixture, not the
+pipeline. Fixed; the pin now uses a claim shaped exactly as the classifier emits one.
+
+**Fourth defect, same class as step 3's heading-number bug:** markdown leaking into sentence
+boundaries (`**Bold lead-in.**` with no space after the full stop; a closing quote between a
+full stop and its space). The sweep demanded units no natural quote could contain, a document
+failed classification three times and killed the run. Fixed, plus `gen_kb_draft.py` now isolates
+each document so one failure cannot discard work already paid for.
+
+**OPEN — a contract question, not a bug, and Bart's call.** Three documents were refused; two
+for a reason worth deciding on. `review-output-format.md` (rules about the agent's own output)
+and `nudge-phrase-bank.md` (17 vetted phrasings classified `recommendation`) are
+**product-authored content** — *we have decided these are safe* — which is §3a's definition of a
+stipulation almost word for word. But declaring 17 individual stipulations for a phrase bank is
+sign-off theatre. **Likely resolution: `stipulated` should apply at DOCUMENT level too**, so a
+format spec or phrase bank is signed off once. `safety-and-escalation.md` was correctly NOT
+refused — its three declared stipulations survived rung 0.
+
+**Also still open:** the non-health build, which needs the supplied-material ingest path (§5's
+relaxed branch lets a non-health domain cite material supplied with the brief, but
+`fetch_source` only speaks HTTPS). That is why step 5 ran on lifestyle rather than the
+contract's stated non-health-first order.
 
 **KB builder: build step 4 of 5 BUILT (2026-07-29) — the judged support step and §7's ladder.**
 `factory/kbverify.py` + `verify_kb.py` + the lifestyle domain's curated `kb.sources` (9 pages

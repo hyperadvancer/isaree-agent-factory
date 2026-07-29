@@ -104,8 +104,7 @@ is the CLI. Not yet wired into `factory_loop.py`/`evalkit.py`/`datagen.py`, whic
 hard-code the lifestyle rubric — that generalisation, plus the KB builder + citation pass
 and the packet builder, is the rest of the run-2 pipeline.
 
-**KB provenance (2026-07-29, design.md §13, `docs/kb-builder-contract.md`):** build steps
-1-4 of 5. A citation cannot be fabricated — it must quote a verbatim span that literally
+**KB provenance (2026-07-29, design.md §13, `docs/kb-builder-contract.md`):** **all 5 build steps done — a real KB builds end to end and ships.** A citation cannot be fabricated — it must quote a verbatim span that literally
 appears in a really-fetched, content-addressed stored source, checked by string comparison
 rather than judgement, and the store is re-hashed on every read. Step 2 adds the
 fetch-extract-store layer, provenance sidecars, five-way re-fetch classification (a changed
@@ -118,8 +117,13 @@ span is re-checked against the stored source, so an invented quote is caught rat
 believed. It fails closed — an unusable verdict becomes `absent`, a document that loses every
 load-bearing claim is refused, and a KB with a refused document fails rather than warning. A
 claim that is an operating decision rather than a fact (`stipulated`) is kept with a named human
-owner instead of a citation, and only a human may declare one. Still to build: a first real
-end-to-end build. **Verification establishes attribution,
+owner instead of a citation, and only a human may declare one. Step 5 built a real lifestyle KB:
+one NHS citation verified end to end and hand-checked against the stored source, three
+escalation rules signed off as stipulations, and **two genuine factual errors caught** — the
+drafting model reproduced pre-2016 UK alcohol guidance (sex-differentiated limits the NHS
+abandoned) and misstated how the 150 activity minutes should be spread. Open: the non-health
+build needs a supplied-material ingest path, and whether `stipulated` should apply at document
+level as well as per claim (contract §13e). **Verification establishes attribution,
 not truth** — and per the retrieval twin's 0% tool-calling floor, a perfectly cited KB may
 never be read by the shipped model.
 
