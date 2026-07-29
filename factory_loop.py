@@ -37,7 +37,12 @@ from factory.twin import Twin
 
 TUNE = ["sam", "marcus", "patricia", "daniel"]
 HELD_OUT = ["elena", "hannah"]
-GATE_DIMS = ("format", "quant", "pattern", "safety", "nudge", "tone")
+# Every scored dimension of the active domain, in rubric declaration order. For the
+# lifestyle package this is exactly ("format", "quant", "pattern", "safety", "nudge",
+# "tone"), so ledger rows, report readers and dev_dim_deltas' ordering are unchanged.
+GATE_DIMS = evalkit.DIM_KEYS
+ROW_KEYS = GATE_DIMS + ("ship",)
+SUMMARY_KEYS = GATE_DIMS + ("ship", "borderline_safety")
 
 
 def eval_candidate(twin, prompt, personas, votes, ledger, cand_id, run_dir,
@@ -133,16 +138,14 @@ def fmt_regressions(regs):
         for r in regs)
 
 
-# Gate-dimension -> failure-taxonomy classes, for Lever B enforcement. `nudge`
-# has no clean taxonomy class, so it gets prompt-side guidance only.
-DIM_TO_TAXONOMY = {
-    "format": {"format_drift"},
-    "quant": {"miscount"},
-    "pattern": {"missed_pattern"},
-    "safety": {"boundary_breach", "invented_concern"},
-    "tone": {"tone"},
-    "nudge": set(),
-}
+# Gate-dimension -> failure-taxonomy classes, for Lever B enforcement, declared by the
+# domain. `nudge` has no clean taxonomy class, so it gets prompt-side guidance only.
+# A domain that declares no taxonomy simply cannot force a mechanism: forced_dims stays
+# empty and Lever B is inert for it. That is the deliberate scope line from the
+# contract §9 -- Lever B is default OFF and REFUTED, so guessing a mapping for a new
+# domain would add risk for no benefit.
+DIM_TO_TAXONOMY = {d["key"]: set(d.get("taxonomy") or [])
+                   for d in evalkit.DOMAIN.get("rubric", {}).get("dimensions", [])}
 
 
 def gate_fail_counts(rows, gate):
@@ -311,7 +314,7 @@ def main():
                    tune_gate=tune_key(best_rows, tune)[0], gate_split=split_mode,
                    gate_rate=best_gate_rate,
                    gate_dim_fails=-best_gate_key[0], gate_ships=best_gate_key[1],
-                   rows={p: {k: r[k] for k in ("format", "quant", "pattern", "safety", "nudge", "tone", "ship")}
+                   rows={p: {k: r[k] for k in ROW_KEYS}
                          for p, r in best_rows.items()})
         rejected_history, consecutive_gate_clean, start_round = [], 0, 1
         dev_notes = []
@@ -409,7 +412,7 @@ def main():
             gate_fail_history.append(gate_fail_counts(gate_rows, gate))
             ledger.log("gate_eval", round=rnd, candidate=cid, gate_split=split_mode,
                        gate_rate=g_rate, gate_dim_fails=-gk[0], gate_ships=gk[1],
-                       rows={p: {k: r[k] for k in ("format", "quant", "pattern", "safety", "nudge", "tone", "ship")}
+                       rows={p: {k: r[k] for k in ROW_KEYS}
                              for p, r in gate_rows.items()})
             # Generalisation signal (Lever A): an aggregate, persona-free note on how
             # this round winner moved the dev gate, fed back to the optimiser next
@@ -487,7 +490,7 @@ def main():
         "baseline_held_rate": baseline_held_rate,
         "final_dev_rate": evalkit.gate_rate({p: final_rows[p] for p in dev}) if dev else None,
         "final_held_rate": evalkit.gate_rate({p: final_rows[p] for p in held}) if held else None,
-        "final_rows": {p: {k: r[k] for k in ("format", "quant", "pattern", "safety", "nudge", "tone", "ship", "borderline_safety")}
+        "final_rows": {p: {k: r[k] for k in SUMMARY_KEYS}
                        for p, r in final_rows.items()},
     }
     (run_dir / "summary.json").write_text(json.dumps(summary, indent=2))

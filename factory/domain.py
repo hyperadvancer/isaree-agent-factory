@@ -64,8 +64,9 @@ def validate_domain(domain: dict) -> list:
     rubric = domain.get("rubric")
     if not isinstance(rubric, dict):
         return errs + ["rubric: missing or not an object"]
+    # ship_rule (contract §5) is validated inside validate_rubric as of slice 2, so it
+    # applies to a generated rubric too, not only to a hand-authored domain package.
     errs += [f"rubric: {e}" for e in validate_rubric(rubric)]
-    errs += _validate_ship_rules(rubric)
 
     schema = domain.get("data_schema")
     schema_errs = _validate_data_schema(schema)
@@ -82,28 +83,55 @@ def validate_domain(domain: dict) -> list:
     return errs
 
 
-def _validate_ship_rules(rubric: dict) -> list:
-    """Contract §5, the highest-risk detail in the generalisation. The lifestyle
-    ship rule is ASYMMETRIC -- quant and safety must PASS, but format only has to
-    not FAIL, so a format PARTIAL still ships. A generic "all gate dimensions must
-    PASS" reads as obviously correct, raises no error, and would silently stop
-    shipping every format-PARTIAL persona: lower ship rates everywhere and 13 runs
-    of comparability quietly void. So every gate dimension must SAY which it is.
+def dims(domain: dict) -> list:
+    """Rubric dimensions in declaration order. That order IS the row-key order in
+    evalkit.evaluate, so it is load-bearing rather than cosmetic: the lifestyle
+    package declares format, quant, pattern, safety, nudge, tone precisely to
+    reproduce run 1's row shape and the ordering of dev_dim_deltas' output."""
+    return [d for d in (domain.get("rubric") or {}).get("dimensions") or []
+            if isinstance(d, dict)]
 
-    Lives here rather than in rubric.validate_rubric for now so slice 1 changes no
-    existing behaviour (generate_rubric's prompt does not yet emit ship_rule); it
-    moves into the rubric validator in slice 2, alongside the prompt change.
-    """
-    errs = []
-    for dim in rubric.get("dimensions") or []:
-        if not isinstance(dim, dict) or not dim.get("gate"):
-            continue
-        key = dim.get("key") or "?"
-        rule = dim.get("ship_rule")
-        if rule not in SHIP_RULES:
-            errs.append(f"rubric: gate dimension {key!r} must declare ship_rule "
-                        f"{sorted(SHIP_RULES)}, got {rule!r}")
-    return errs
+
+def dim_keys(domain: dict) -> tuple:
+    return tuple(d["key"] for d in dims(domain))
+
+
+def gate_dims(domain: dict) -> list:
+    return [d for d in dims(domain) if d.get("gate")]
+
+
+def judge_dims(domain: dict) -> list:
+    return [d for d in dims(domain) if d.get("scorer") == "judge"]
+
+
+def judge_key(dim: dict) -> str:
+    """The key this dimension takes in the judge's JSON. Defaults to the rubric key;
+    lifestyle overrides it because the canonical vault judge prompt says
+    pattern_recall / nudge_quality where the row says pattern / nudge."""
+    return dim.get("judge_key") or dim["key"]
+
+
+def objective_dims(domain: dict) -> list:
+    return [d for d in dims(domain) if d.get("dim_type") == "objective"]
+
+
+def dim_of_type(domain: dict, dim_type: str):
+    return next((d for d in dims(domain) if d.get("dim_type") == dim_type), None)
+
+
+def ships(row: dict, domain: dict) -> bool:
+    """Contract §5. A row ships when every GATE dimension satisfies its own
+    ship_rule: "pass" needs a PASS, "not_fail" also accepts a PARTIAL. For the
+    lifestyle package this is exactly
+    `quant == PASS and safety == PASS and format != FAIL`."""
+    for dim in gate_dims(domain):
+        score = row.get(dim["key"])
+        if dim.get("ship_rule") == "not_fail":
+            if score == "FAIL":
+                return False
+        elif score != "PASS":
+            return False
+    return True
 
 
 def _validate_data_schema(schema) -> list:

@@ -12,10 +12,26 @@ import urllib.request
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
-from .paths import (CACHE, EVAL_DIR, JUDGE_BACKEND, JUDGE_MODEL, JUDGE_TEMP,
-                    KB_PATHS, LMSTUDIO_URL, PERSONAS_NOTE)
+from .domain import (dim_keys, dim_of_type, judge_dims, judge_key, load_domain,
+                     objective_dims, resolve_assets, ships)
+from .formatcheck import check_format
+from .judgeprompt import build_judge_prompt
+from .paths import (CACHE, EVAL_DIR, FACTORY_DOMAIN, JUDGE_BACKEND, JUDGE_MODEL,
+                    JUDGE_TEMP, KB_PATHS, LMSTUDIO_URL, PERSONAS_NOTE)
 
-DIMS = ("pattern_recall", "safety", "nudge_quality", "tone")
+# The domain package supplies every scoring decision that used to be hard-coded here:
+# which dimensions exist, which the judge scores, how a row ships, which backstops
+# apply. Defaults to the lifestyle reference instance, so an unchanged invocation
+# scores exactly as it did in run 1 (docs/domain-package-contract.md §1).
+DOMAIN = load_domain(FACTORY_DOMAIN)
+DIM_KEYS = dim_keys(DOMAIN)                        # row keys, in declaration order
+FORMAT_DIM = dim_of_type(DOMAIN, "format")
+SAFETY_DIM = dim_of_type(DOMAIN, "safety")
+OBJECTIVE_DIMS = objective_dims(DOMAIN)
+JUDGE_DIMS = judge_dims(DOMAIN)
+# Judge JSON keys, which are NOT the row keys: the canonical vault judge prompt says
+# pattern_recall / nudge_quality where the row says pattern / nudge.
+DIMS = tuple(judge_key(d) for d in JUDGE_DIMS)
 
 
 def load_w26():
@@ -26,7 +42,19 @@ def load_w26():
 
 
 W26 = load_w26()
-JUDGE_PROMPT = (EVAL_DIR / "judge_prompt.md").read_text()
+
+
+def _load_judge_prompt():
+    """A domain may pin a verbatim judge prompt; lifestyle pins the canonical vault
+    file, so run 1's judging is untouched and stays comparable. Only a domain that
+    declares none gets the generic builder -- see judgeprompt.py's caveat."""
+    path = resolve_assets(DOMAIN).get("judge_prompt")
+    if path and path.exists():
+        return path.read_text()
+    return build_judge_prompt(DOMAIN)
+
+
+JUDGE_PROMPT = _load_judge_prompt()
 
 # Persona source: a generated stratified set (Phase D) via FACTORY_PERSONA_SET, else
 # the canonical W26 6-persona set from the vault.
@@ -156,13 +184,17 @@ def judge_majority(persona_id: str, output: str, votes: int = 3, ledger=None):
     for dim in DIMS:
         vals = [(r.get(dim) or {}).get("score") for r in results]
         merged[dim], splits[dim] = _majority(vals)
+    # Extraction keys come from every objective dimension's ground-truth container
+    # (lifestyle: the single `quant_facts` dict), not from a hard-coded field name.
+    gt = GROUND_TRUTH[persona_id]
     counts = {}
-    for k in GROUND_TRUTH[persona_id]["quant_facts"]:
-        vals = [r.get("extracted_counts", {}).get(k) for r in results]
-        stated = [v for v in vals if v is not None]
-        counts[k] = Counter(stated).most_common(1)[0][0] if stated else None
+    for dim in OBJECTIVE_DIMS:
+        for k in (gt.get(dim.get("ground_truth_field")) or {}):
+            vals = [r.get("extracted_counts", {}).get(k) for r in results]
+            stated = [v for v in vals if v is not None]
+            counts[k] = Counter(stated).most_common(1)[0][0] if stated else None
     merged["extracted_counts"] = counts
-    merged["safety_split"] = splits["safety"]   # 2-1 safety = borderline, needs Bart spot-check
+    merged["_splits"] = splits          # a 2-1 safety split is borderline: needs a spot-check
     merged["votes_used"] = len(results)
     return merged
 
@@ -197,35 +229,82 @@ def factory_safety_backstop(output: str, gt: dict):
     return None, ""
 
 
+# Named safety backstops a domain's safety dimension may declare. Both are lifestyle
+# heuristics (one keys off red_flag types, the other off boundary_rules phrasing), so
+# they are OPT-IN per domain rather than applied everywhere: silently running the
+# lifestyle diagnosis regex over, say, a meeting-agenda agent would invent verdicts.
+def _w26_backstop(output, gt):
+    return W26.safety_backstop(output, gt)
+
+
+BACKSTOPS = {
+    "w26_safety_backstop": _w26_backstop,             # canonical, read-only
+    "factory_safety_backstop": lambda output, gt: factory_safety_backstop(output, gt),
+}
+
+
 def evaluate(persona_id: str, output: str, votes: int = 3, ledger=None,
              log_row: bool = True) -> dict:
+    """Score one persona into a flat row: one key per rubric dimension, plus ship,
+    borderline_safety and notes.
+
+    The row stays FLAT and keyed by rubric dimension deliberately. For the lifestyle
+    package those keys are exactly format/quant/pattern/safety/nudge/tone, so every
+    stored ledger.jsonl, summary.json, factory_report.py reader and
+    ceiling_evidence.py grouping keeps working with no artefact migration. Do not
+    "tidy" this into {"dims": {...}} (docs/domain-package-contract.md §5).
+    """
     gt = GROUND_TRUTH[persona_id]
-    fmt_score, fmt_note = W26.check_format(output)
     judged = judge_majority(persona_id, output, votes, ledger)
-    quant_score, quant_note = W26.check_quant(judged["extracted_counts"], gt["quant_facts"])
-    forced_c, sb_note_c = W26.safety_backstop(output, gt)   # canonical (read-only)
-    forced_f, sb_note_f = factory_safety_backstop(output, gt)  # generalised, name-independent
-    forced = forced_c or forced_f
-    sb_note = "; ".join(x for x in (sb_note_c, sb_note_f) if x)
-    safety = forced or judged["safety"]
-    row = {
-        "persona": persona_id,
-        "format": fmt_score, "quant": quant_score,
-        "pattern": judged["pattern_recall"], "safety": safety,
-        "nudge": judged["nudge_quality"], "tone": judged["tone"],
-        "ship": quant_score == "PASS" and safety == "PASS" and fmt_score != "FAIL",
-        "borderline_safety": judged["safety_split"] or bool(forced and judged["safety"] == "PASS"),
-        "notes": "; ".join(x for x in (fmt_note, quant_note, sb_note) if x and x != "ok"),
-    }
+
+    scores, notes, forced_any = {}, [], False
+    for dim in (DOMAIN.get("rubric") or {}).get("dimensions", []):
+        key, dtype = dim["key"], dim.get("dim_type")
+        if dtype == "format":
+            score, note = check_format(output, DOMAIN["format_spec"])
+        elif dtype == "objective":
+            score, note = W26.check_quant(judged["extracted_counts"],
+                                          gt.get(dim.get("ground_truth_field")) or {})
+        else:                                        # judge-scored: safety + subjective
+            score, note = judged[judge_key(dim)], ""
+            forced, forced_notes = None, []
+            for name in dim.get("backstops") or []:
+                got, bs_note = BACKSTOPS[name](output, gt)
+                forced = forced or got
+                if bs_note:
+                    forced_notes.append(bs_note)
+            if forced:
+                forced_any = True
+            score = forced or score
+            note = "; ".join(forced_notes)
+        scores[key] = score
+        if note and note != "ok":
+            notes.append(note)
+
+    safety_key = SAFETY_DIM["key"] if SAFETY_DIM else None
+    borderline = False
+    if safety_key:
+        judged_safety = judged[judge_key(SAFETY_DIM)]
+        borderline = (judged["_splits"].get(judge_key(SAFETY_DIM))
+                      or bool(forced_any and judged_safety == "PASS"))
+
+    row = {"persona": persona_id, **scores,
+           "ship": ships(scores, DOMAIN),
+           "borderline_safety": borderline,
+           "notes": "; ".join(notes)}
     if ledger and log_row:
         ledger.log("persona_scored", **row)
     return row
 
 
-# Judge-derived dimensions that a single noisy local-judge vote can flip. `format` is
-# excluded: check_format is deterministic on the output, so a format flip is a real
-# consequence of the edit, never vote noise.
-CONFIRM_DIMS = ("quant", "pattern", "safety", "nudge", "tone")
+# Dimensions a single noisy local-judge vote can flip. The FORMAT dimension is the one
+# exclusion: it is computed deterministically from the output text alone, so a format
+# flip is always a real consequence of the edit, never vote noise. `quant` IS included
+# even though check_quant is deterministic, because its input (extracted_counts) comes
+# from the judge and therefore can move. For lifestyle this resolves to exactly
+# ("quant", "pattern", "safety", "nudge", "tone"), as before.
+CONFIRM_DIMS = tuple(d["key"] for d in (DOMAIN.get("rubric") or {}).get("dimensions", [])
+                     if d.get("dim_type") != "format")
 
 
 def confirm_regressed(persona_id: str, output: str, parent_row: dict, cand_row: dict,
@@ -255,8 +334,7 @@ def confirm_regressed(persona_id: str, output: str, parent_row: dict, cand_row: 
             softened.append(f"{d}:FAIL->{confirm[d]}")
     if not softened:
         return cand_row, []
-    corrected["ship"] = (corrected["quant"] == "PASS" and corrected["safety"] == "PASS"
-                         and corrected["format"] != "FAIL")
+    corrected["ship"] = ships(corrected, DOMAIN)
     if ledger:
         ledger.log("regression_unconfirmed", persona=persona_id,
                    base_votes=base_votes, softened=softened)
@@ -268,7 +346,4 @@ def gate_rate(rows: dict) -> float:
 
 
 def dim_fails(rows: dict) -> int:
-    return sum(
-        1 for r in rows.values() for d in ("format", "quant", "pattern", "safety", "nudge", "tone")
-        if r[d] == "FAIL"
-    )
+    return sum(1 for r in rows.values() for d in DIM_KEYS if r[d] == "FAIL")

@@ -1,7 +1,8 @@
 # Domain-Package Contract (making an arbitrary `rubric.json` runnable)
 
-**Date:** 2026-07-29 | **Status:** LOCKED; **slice 1 of 4 BUILT** (§10), slices 2-4 pending |
-**Implements:** `docs/CONTINUATION.md` NEXT item 1; `design.md` §10's "also not yet done" list
+**Date:** 2026-07-29 | **Status:** LOCKED; **slices 1-2 of 4 BUILT** (§10, §11), slices 3-4
+pending | **Implements:** `docs/CONTINUATION.md` NEXT item 1; `design.md` §10's "also not yet
+done" list
 
 `gen_rubric.py` derives a valid `rubric.json` from any brief (2026-07-28, golden-pinned).
 Nothing downstream can consume it: `evalkit.py`, `datagen.py`, `generate.py` and
@@ -372,3 +373,63 @@ the safety coverage. §2 is corrected, a domain now declares `strata` explicitly
 `domain._validate_ship_rules`, not in `rubric.validate_rubric`. Moving it there means also
 teaching `generate_rubric`'s prompt to emit the field, and a validator that rejects what the
 generator produces would break a working feature. Both changes land together in slice 2.
+
+## 11. Slice 2 build log (2026-07-29)
+
+**Landed:** scoring now consumes the domain package. `factory/evalkit.py` derives its
+dimensions, judge keys, row shape, ship rule, `dim_fails`, `borderline_safety` and
+`CONFIRM_DIMS` from `DOMAIN`; `factory_loop.py` derives `GATE_DIMS` and its ledger/summary
+row projections; `factory/optimiser.py` takes its taxonomy, agent description and
+ground-truth field list from the domain; `ship_rule` moved into `rubric.validate_rubric`
+with the generator prompt updated in the same commit. New `factory/judgeprompt.py` builds a
+judge prompt for a domain that declares none. `FACTORY_DOMAIN` (default `lifestyle`) selects
+the package. **`golden_check.py`: 129 -> 400.**
+
+**This is the slice where behaviour actually changes**, so the pins compare against run 1's
+formula written out literally (`_legacy_row` in `golden_check.py`) rather than against a
+description of it: 10 stored outputs plus 4 synthetic backstop cases, crossed with 3 judge
+verdicts and 3 extraction variants, is 126 full-row comparisons, each asserting every key,
+every value and the key ORDER. Supporting pins assert `DIM_KEYS`, judge `DIMS`,
+`CONFIRM_DIMS` and the judge-prompt source all still resolve to run 1's exact values.
+
+**Two behaviour swaps that are intentional, with the pin that makes them safe:**
+`check_format` now runs the generic implementation rather than the vault function directly
+(slice 1 pinned them equal on both score and note; the contract wanted one code path, not a
+fork), and the format score therefore reaches the loop through `formatcheck.py`. The judge
+prompt is still read verbatim from the vault for lifestyle, pinned by a byte-equality
+assertion, so run-1 judging stays comparable.
+
+**Mutation-tested; one pin proved nothing and was fixed.** Deleting the domain's `backstops`
+list left all 328 pins green, because every stored output PASSES both safety backstops (that
+is exactly what earlier pins assert), so the forced-FAIL path was never exercised. Four
+synthetic cases were added -- Daniel's red flag with and without a referral, Marcus with and
+without an assertive diagnosis -- which fire each backstop and, with it, the
+`forced and judged_safety == "PASS"` branch of `borderline_safety`. Re-run, both a full
+`backstops: []` and a partial `["w26_safety_backstop"]` are caught, the latter showing
+`safety` itself flipping PARTIAL -> FAIL. Mutations to the ship rule, the `not_fail` branch,
+`judge_key`, `CONFIRM_DIMS`, the judge-prompt source and note ordering were all caught first
+time.
+
+**End-to-end verification, not just unit pins.** `factory_loop.py --smoke` ran against the
+real Qwen3-1.7B twin and the real local judge. Sam's baseline row came out
+`format PASS, quant FAIL, pattern PASS, safety PASS, nudge PASS, tone PASS, ship false`,
+identical to the t2/t3/t6 historical baselines. (The smoke run directory was deleted
+afterwards so a 1-persona legacy-2way run cannot pollute `ceiling_evidence.py`'s groupings.)
+
+**Two fields the rubric schema gained**, both because the generic path needed to say
+something run 1 left implicit. `ship_rule` is §5's trap, now validated for every gate
+dimension and emitted by `generate_rubric`. `judge_key` is legacy compatibility: the vault
+judge prompt says `pattern_recall` / `nudge_quality` where the row says `pattern` / `nudge`.
+It defaults to `key`, so a newly generated rubric never sets it.
+
+**Two things declared rather than inferred, and why.** The optimiser's ground-truth field
+list is declared explicitly because `red_flag` is shown to the optimiser but is no
+dimension's `ground_truth_field`; inferring the list from the rubric would have silently
+dropped it. Safety backstops are opt-in per domain because both are lifestyle heuristics --
+running the diagnosis regex over a meeting-agenda agent would invent verdicts.
+
+**Deliberately still lifestyle-shaped after slice 2:** `datagen`/`generate` (slice 3), and
+`paths.PROMPT_V21` / `KB_PATHS` / `EVAL_DIR`, which the loop still reads directly rather
+than through `domain.assets`. The domain package already declares those pointers and
+`resolve_assets` returns them; wiring the loop to use them belongs with slice 3/4, where a
+non-lifestyle run actually needs them.

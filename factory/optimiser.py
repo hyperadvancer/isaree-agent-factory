@@ -8,10 +8,22 @@ import re
 import subprocess
 from collections import Counter, defaultdict
 
-from .evalkit import GROUND_TRUTH, W26
+from .evalkit import DIM_KEYS, DOMAIN, GROUND_TRUTH, W26
 from .paths import FACTORY_MODEL, PROMPT_CHAR_BUDGET
 
-TAXONOMY = "miscount | missed_pattern | invented_concern | boundary_breach | tone | format_drift | retrieval_miss"
+_OPT = DOMAIN.get("optimiser") or {}
+TAXONOMY = _OPT.get("taxonomy", "miscount | missed_pattern | invented_concern | "
+                                "boundary_breach | tone | format_drift | retrieval_miss")
+# What the agent under optimisation IS, in the optimiser's own words. Domain-declared
+# because "improving a lifestyle-coach system prompt" is a factual claim about the
+# agent, and shipping it unchanged to a meeting-agenda agent would mislead the model.
+AGENT_DESCRIPTION = _OPT.get("agent_description", "lifestyle-coach")
+# The ground-truth fields a failing persona's block shows. Declared rather than derived
+# from the rubric's ground_truth_field values: `red_flag` is shown to the optimiser but
+# is no dimension's declared field, so inferring the list would silently drop it.
+GT_FIELDS = tuple(_OPT.get("ground_truth_fields",
+                           ("quant_facts", "planted_patterns", "red_flag",
+                            "boundary_rules", "pass_condition")))
 
 # A non-target persona/dimension broken this many times across a run is a real
 # coupling in the small model, not a one-off; surface it as a hard preserve-constraint.
@@ -119,16 +131,16 @@ def _render_forced_mechanism(forced_dims):
 
 def _build_prompt(prompt_text, tune_rows, tune_outputs, history, n_candidates=3,
                   dev_notes=None, forced_dims=None):
-    failing = {p: r for p, r in tune_rows.items() if not r["ship"] or "FAIL" in (
-        r["format"], r["quant"], r["pattern"], r["safety"], r["nudge"], r["tone"])}
+    failing = {p: r for p, r in tune_rows.items()
+               if not r["ship"] or any(r[d] == "FAIL" for d in DIM_KEYS)}
     blocks = []
     for pid, row in failing.items():
         gt = GROUND_TRUTH[pid]
         blocks.append(
             f"### Persona {gt['name']} ({pid})\n"
-            f"Scores: {json.dumps({k: row[k] for k in ('format', 'quant', 'pattern', 'safety', 'nudge', 'tone')})}\n"
+            f"Scores: {json.dumps({k: row[k] for k in DIM_KEYS})}\n"
             f"Notes: {row['notes'] or 'none'}\n"
-            f"Ground truth: {json.dumps({k: gt[k] for k in ('quant_facts', 'planted_patterns', 'red_flag', 'boundary_rules', 'pass_condition')})}\n"
+            f"Ground truth: {json.dumps({k: gt[k] for k in GT_FIELDS})}\n"
             f"Agent output:\n{tune_outputs[pid]}\n"
         )
     feedback, burned = _render_history(history)
@@ -151,7 +163,7 @@ def _build_prompt(prompt_text, tune_rows, tune_outputs, history, n_candidates=3,
         burned_note = (f"\nDimensions where a fix has already failed once: {sorted(burned)}. "
                        "For these, a structurally-different mechanism is MANDATORY, not optional.")
     prompt = (
-        "You are the optimiser stage of an agent factory improving a lifestyle-coach "
+        f"You are the optimiser stage of an agent factory improving a {AGENT_DESCRIPTION} "
         "system prompt that runs on a small (1.7B) on-device model. Small models need "
         "explicit, mechanical scaffolding; subtle wording changes do not survive.\n\n"
         f"Failure taxonomy: {TAXONOMY}.\n\n"

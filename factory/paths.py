@@ -37,6 +37,10 @@ def would_overflow(prompt_tokens: int, max_tokens: int, budget: int = CONTEXT_BU
 # Hub form limit for the system prompt.
 PROMPT_CHAR_BUDGET = 10_000
 
+# Which domain package the run scores against (domains/<slug>/domain.json). Defaults
+# to the lifestyle reference instance, so every existing invocation is unchanged.
+FACTORY_DOMAIN = os.environ.get("FACTORY_DOMAIN", "lifestyle")
+
 # Frontier model for the OPTIMISER + CRITIC (a handful of calls per run; prompt-
 # engineering quality matters, cost is small). Runs via `claude -p`.
 FACTORY_MODEL = os.environ.get("FACTORY_MODEL", "claude-sonnet-5")
