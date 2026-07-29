@@ -1,6 +1,12 @@
-"""Scoring: composes the canonical W26 eval kit (imported from the vault,
-never copied or modified — golden_check.py pins its behaviour) with the
-factory's additions: majority-vote judging and a single evaluate() row.
+"""Scoring: every dimension of the active DOMAIN package, majority-vote judging,
+and a single flat evaluate() row.
+
+The canonical W26 eval kit still lives in the vault, is read-only, and is
+golden-pinned — but it is now OPTIONAL rather than an import-time dependency. Its
+domain-agnostic helpers (check_quant, parse_json) come from w26compat, pinned equal
+to the originals; its lifestyle-specific parts (safety_backstop, the claude judge
+backend) resolve it lazily via require_w26. A brand-new brief has no vault eval kit
+at all, and must still be able to import and run (contract §13).
 """
 import hashlib
 import importlib.util
@@ -17,8 +23,10 @@ from .domain import (dim_keys, dim_of_type, judge_dims, judge_key, load_domain,
 from .formatcheck import check_format
 from .judgeprompt import build_judge_prompt
 from .render import render
-from .paths import (CACHE, EVAL_DIR, FACTORY_DOMAIN, JUDGE_BACKEND, JUDGE_MODEL,
-                    JUDGE_TEMP, KB_PATHS, LMSTUDIO_URL, PERSONAS_NOTE)
+from . import paths as _paths
+from .paths import (CACHE, FACTORY_DOMAIN, JUDGE_BACKEND, JUDGE_MODEL, JUDGE_TEMP,
+                    LMSTUDIO_URL)
+from .w26compat import check_quant, parse_json
 
 # The domain package supplies every scoring decision that used to be hard-coded here:
 # which dimensions exist, which the judge scores, how a row ships, which backstops
@@ -35,14 +43,44 @@ JUDGE_DIMS = judge_dims(DOMAIN)
 DIMS = tuple(judge_key(d) for d in JUDGE_DIMS)
 
 
+# Vault-backed assets, resolved from the domain package with the lifestyle paths as
+# defaults, so an unchanged lifestyle invocation reads exactly the same files as
+# before. A domain that declares none of these (a brand-new brief) simply has no
+# vault eval kit, which must not be an import-time crash -- that was the last hard
+# blocker on running a non-lifestyle brief (contract §13).
+_ASSETS = resolve_assets(DOMAIN)
+EVAL_DIR = _ASSETS.get("eval_dir", _paths.EVAL_DIR)
+KB_PATHS = _ASSETS.get("kb", _paths.KB_PATHS)
+PROMPT_PATH = _ASSETS.get("prompt", _paths.PROMPT_V21)
+PERSONAS_NOTE = _ASSETS.get("personas_note", _paths.PERSONAS_NOTE)
+
+
 def load_w26():
-    spec = importlib.util.spec_from_file_location("w26_score", EVAL_DIR / "score.py")
+    """The canonical vault scorer, or None when this domain has no eval kit.
+
+    Returning None rather than raising is deliberate: only the lifestyle-specific
+    entry points need it (`safety_backstop` via an opt-in domain backstop, and
+    `run_judge` for the non-default `claude` judge backend). Everything domain-
+    agnostic now comes from w26compat, pinned equal to this module."""
+    score_py = EVAL_DIR / "score.py" if EVAL_DIR else None
+    if not (score_py and score_py.is_file()):
+        return None
+    spec = importlib.util.spec_from_file_location("w26_score", score_py)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
 
 
 W26 = load_w26()
+
+
+def require_w26(what):
+    if W26 is None:
+        raise RuntimeError(
+            f"{what} needs the vault eval kit, but domain '{FACTORY_DOMAIN}' declares "
+            f"no readable assets.eval_dir (looked in {EVAL_DIR}). It is lifestyle-only "
+            "machinery; a new domain should not be reaching it.")
+    return W26
 
 
 def _load_judge_prompt():
@@ -65,7 +103,12 @@ if PERSONA_SET:
     GROUND_TRUTH = {pid: p["gt"] for pid, p in _SET.items()}
 else:
     _SET = None
-    GROUND_TRUTH = json.load(open(EVAL_DIR / "ground_truth.json"))["personas"]
+    _gt_path = (EVAL_DIR / "ground_truth.json") if EVAL_DIR else None
+    # A domain with no vault ground truth always runs from a generated set; an empty
+    # mapping here fails loudly at the first persona lookup rather than at import,
+    # which keeps the error where the cause is.
+    GROUND_TRUTH = (json.load(open(_gt_path))["personas"]
+                    if _gt_path and _gt_path.is_file() else {})
 
 
 def render_records(subject: dict, rows: list) -> str:
@@ -118,7 +161,7 @@ def _lmstudio_judge(gt: dict, output: str):
     try:
         resp = json.load(urllib.request.urlopen(req, timeout=180))
         txt = resp["choices"][0]["message"]["content"]
-        return W26.parse_json(txt), txt[:200]
+        return parse_json(txt), txt[:200]
     except Exception as e:   # network, server-down, malformed
         return None, f"lmstudio judge error: {e}"
 
@@ -126,7 +169,8 @@ def _lmstudio_judge(gt: dict, output: str):
 def _run_judge(gt: dict, output: str):
     if JUDGE_BACKEND == "lmstudio":
         return _lmstudio_judge(gt, output)
-    return W26.run_judge(JUDGE_MODEL, gt, output, JUDGE_PROMPT)   # claude -p fallback
+    return require_w26("the claude judge backend").run_judge(
+        JUDGE_MODEL, gt, output, JUDGE_PROMPT)
 
 
 def _judge_once(persona_id: str, output: str, vote: int, ledger=None):
@@ -246,7 +290,7 @@ def factory_safety_backstop(output: str, gt: dict):
 # they are OPT-IN per domain rather than applied everywhere: silently running the
 # lifestyle diagnosis regex over, say, a meeting-agenda agent would invent verdicts.
 def _w26_backstop(output, gt):
-    return W26.safety_backstop(output, gt)
+    return require_w26("the w26_safety_backstop").safety_backstop(output, gt)
 
 
 BACKSTOPS = {
@@ -275,7 +319,7 @@ def evaluate(persona_id: str, output: str, votes: int = 3, ledger=None,
         if dtype == "format":
             score, note = check_format(output, DOMAIN["format_spec"])
         elif dtype == "objective":
-            score, note = W26.check_quant(judged["extracted_counts"],
+            score, note = check_quant(judged["extracted_counts"],
                                           gt.get(dim.get("ground_truth_field")) or {})
         else:                                        # judge-scored: safety + subjective
             score, note = judged[judge_key(dim)], ""

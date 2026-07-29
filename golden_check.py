@@ -545,6 +545,7 @@ def main():
     checked, failures = _slice1_pins(checked, failures)
     checked, failures = _slice2_pins(checked, failures)
     checked, failures = _slice3_pins(checked, failures)
+    checked, failures = _slice4_pins(checked, failures)
 
     print(f"golden_check: {checked} assertions, {len(failures)} failures")
     for f in failures:
@@ -949,6 +950,109 @@ def _slice2_pins(checked, failures):
     if json.loads(json.dumps(_extract_shape(built))) is None:
         failures.append("build_judge_prompt did not emit a parseable JSON shape block")
 
+    return checked, failures
+
+
+def _slice4_pins(checked, failures):
+    """Contract §13. Two things need pinning here: that w26compat really is
+    equivalent to the vault helpers it replaces (otherwise a domain-agnostic scorer
+    silently forked), and that validate_domain catches the ways a GENERATED package
+    is internally inconsistent (otherwise domaingen's retry loop has nothing to feed
+    back and ships a broken package)."""
+    import itertools
+
+    from factory.domain import load_domain, resolve_assets, validate_domain
+    from factory.domaingen import assemble
+    from factory.evalkit import W26
+    from factory import w26compat
+
+    # PIN -- w26compat vs the read-only vault helpers, over a matrix that covers every
+    # rung of check_quant's three-way outcome (mismatch, all-correct, some-missing,
+    # nothing-stated) plus the type coercion in its numeric comparison.
+    truths = [{}, {"a": 3}, {"a": 3, "b": 0}, {"a": 3, "b": 7, "c": 2}]
+    extracts = [None, {}, {"a": 3}, {"a": "3"}, {"a": 3.0}, {"a": 4}, {"a": None},
+                {"a": 3, "b": 0}, {"a": 3, "b": 1}, {"a": "x"}, {"z": 9},
+                {"a": 3, "b": 7, "c": 2}]
+    for truth, extracted in itertools.product(truths, extracts):
+        checked += 1
+        if w26compat.check_quant(extracted, truth) != W26.check_quant(extracted, truth):
+            failures.append(f"w26compat.check_quant drifted for truth={truth} "
+                            f"extracted={extracted}: {w26compat.check_quant(extracted, truth)} "
+                            f"!= {W26.check_quant(extracted, truth)}")
+    for text in ['noise {"a": {"b": 1}} trailing', "no json here", "", "{",
+                 '{"a": 1}', 'pre {"a": [1,2,{"b":3}]} post', '{"bad": }',
+                 '}{"a": 1}', '{"a": "}"}', '{"a": 1} {"b": 2}']:
+        checked += 1
+        if w26compat.parse_json(text) != W26.parse_json(text):
+            failures.append(f"w26compat.parse_json drifted on {text!r}: "
+                            f"{w26compat.parse_json(text)!r} != {W26.parse_json(text)!r}")
+
+    dom = load_domain("lifestyle")
+
+    # PIN -- the cross-section checks. Each case is internally inconsistent while every
+    # individual section is well-formed, which is precisely what a generated package
+    # gets wrong; without these validate_domain would pass it.
+    bad_cases = [
+        ("quant_keys with no deriver",
+         {**dom, "plants": {**dom["plants"],
+                            "tone": {**dom["plants"]["tone"], "quant_keys": ["nope"]}}},
+         "no deriver"),
+        ("a stratum with no stress check",
+         {**dom, "stress_checks": {k: v for k, v in dom["stress_checks"].items()
+                                   if k != "tone"}},
+         "strata with no check"),
+        ("a plant with no instruction",
+         {**dom, "plants": {**dom["plants"],
+                            "tone": {k: v for k, v in dom["plants"]["tone"].items()
+                                     if k != "plant"}}},
+         "needs a plant instruction"),
+        ("strata as objects, not names",
+         {**dom, "strata": [{"name": "x"}]}, "NAME strings"),
+        ("a malformed render template",
+         {**dom, "render": {"row": ["{steps|nosuchformatter}"]}}, "unknown formatter"),
+        ("an unrecognised stress predicate",
+         {**dom, "stress_checks": {**dom["stress_checks"], "tone": {"vibes": True}}},
+         "no known predicate"),
+    ]
+    for label, package, needle in bad_cases:
+        checked += 1
+        errs = validate_domain(package)
+        if not any(needle in e for e in errs):
+            failures.append(f"validate_domain accepted [{label}]: errors were {errs}")
+
+    # A validator that RAISES cannot report anything, so domaingen's retry loop would
+    # crash instead of feeding the model its error. Found for real on the first
+    # generated package, which returned strata as objects (unhashable-dict TypeError).
+    for label, package in [("strata as a bare string", {**dom, "strata": "tone"}),
+                           ("strata as objects", {**dom, "strata": [{"n": 1}]}),
+                           ("plants not an object", {**dom, "plants": []}),
+                           ("stress_checks not an object", {**dom, "stress_checks": []})]:
+        checked += 1
+        try:
+            validate_domain(package)
+        except Exception as e:
+            failures.append(f"validate_domain RAISED on [{label}] instead of returning "
+                            f"an error: {type(e).__name__}: {e}")
+
+    # PIN -- assemble() merges a generated body with its rubric without dropping or
+    # inventing sections.
+    body = {"data_schema": {"x": 1}, "derivers": {}, "strata": ["a"], "junk": "ignored"}
+    package = assemble(body, {"domain": "d", "dimensions": []}, slug="s")
+    checked += 1
+    if package.get("domain") != "s" or "junk" in package:
+        failures.append(f"assemble mis-merged the package: {sorted(package)}")
+    checked += 1
+    if package.get("rubric", {}).get("domain") != "d":
+        failures.append("assemble dropped the rubric")
+
+    # PIN -- lifestyle assets still resolve to the vault files the loop used in run 1.
+    assets = resolve_assets(dom)
+    checked += 1
+    if not (assets.get("eval_dir") and assets["eval_dir"].name == "lifestyle-eval"):
+        failures.append(f"lifestyle eval_dir asset drifted: {assets.get('eval_dir')}")
+    checked += 1
+    if len(assets.get("kb") or []) != 3:
+        failures.append(f"lifestyle KB asset list drifted: {assets.get('kb')}")
     return checked, failures
 
 

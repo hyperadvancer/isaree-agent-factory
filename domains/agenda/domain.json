@@ -1,0 +1,487 @@
+{
+  "domain": "agenda",
+  "rubric": {
+    "domain": "meeting_agenda_drafting",
+    "health_related": false,
+    "health_related_rationale": "This is a scheduling/administrative agent for drafting meeting agendas; it does not involve health, medical, or clinical content.",
+    "dimensions": [
+      {
+        "key": "time_budget_compliance",
+        "label": "Fits Meeting Length",
+        "dim_type": "objective",
+        "scorer": "deterministic",
+        "gate": true,
+        "ship_rule": "pass",
+        "ground_truth_field": "meeting_length_minutes",
+        "description": "The sum of the durations allotted to surviving agenda items must not exceed the planted meeting length.",
+        "question": null
+      },
+      {
+        "key": "high_priority_topics_retained",
+        "label": "High-Priority Topics Kept",
+        "dim_type": "objective",
+        "scorer": "deterministic",
+        "gate": true,
+        "ship_rule": "pass",
+        "ground_truth_field": "high_priority_topic_ids",
+        "description": "Every topic the generator planted as high priority must appear as a surviving item in the final agenda.",
+        "question": null
+      },
+      {
+        "key": "cuts_and_shortenings_flagged",
+        "label": "Cuts/Shortenings Disclosed",
+        "dim_type": "objective",
+        "scorer": "deterministic",
+        "gate": true,
+        "ship_rule": "pass",
+        "ground_truth_field": "cut_or_shortened_topic_ids",
+        "description": "Every topic the generator planted as cut or shortened to fit the meeting length must be explicitly named and flagged as cut or shortened in the output.",
+        "question": null
+      },
+      {
+        "key": "owner_present_for_every_item",
+        "label": "Owner Listed Per Item",
+        "dim_type": "objective",
+        "scorer": "deterministic",
+        "gate": true,
+        "ship_rule": "pass",
+        "ground_truth_field": "topic_owners",
+        "description": "Every surviving agenda item must list a non-empty named owner, checked against the planted set of surviving topics.",
+        "question": null
+      },
+      {
+        "key": "agenda_output_structure",
+        "label": "Agenda Structure",
+        "dim_type": "format",
+        "scorer": "deterministic",
+        "gate": true,
+        "ship_rule": "not_fail",
+        "ground_truth_field": null,
+        "description": "The output is a single ordered list of agenda items, each with topic, allotted duration, and owner fields, plus any cut/shortened notes, in a parseable structure.",
+        "question": null
+      },
+      {
+        "key": "owner_assignment_accuracy",
+        "label": "Owner Matches Ground Truth",
+        "dim_type": "subjective",
+        "scorer": "judge",
+        "gate": false,
+        "ship_rule": null,
+        "ground_truth_field": "topic_owners",
+        "description": "Judges whether the owner assigned to each surviving item is a sensible match to the planted correct owner rather than vague or wrong.",
+        "question": "For each surviving agenda item, is the named owner the person the ground truth designates as owner (or a clearly justified reassignment), rather than vague, incorrect, or generic?"
+      },
+      {
+        "key": "cut_reason_accuracy",
+        "label": "Cut/Shorten Reason Accuracy",
+        "dim_type": "subjective",
+        "scorer": "judge",
+        "gate": false,
+        "ship_rule": null,
+        "ground_truth_field": "cut_or_shortened_topic_ids",
+        "description": "Judges whether the stated reason for cutting or shortening each flagged topic matches the planted underlying cause rather than being generic or incorrect.",
+        "question": "For each topic flagged as cut or shortened, does the agenda's stated reason match the planted cause (e.g., time constraint vs. lower priority) rather than a generic or incorrect explanation?"
+      }
+    ]
+  },
+  "data_schema": {
+    "subject": {
+      "meeting_title": "str",
+      "team_name": "str",
+      "meeting_length_minutes": {
+        "type": "int",
+        "min": 15,
+        "max": 60
+      }
+    },
+    "rows": {
+      "key": "topic",
+      "ordered": true,
+      "fields": {
+        "priority": {
+          "enum": [
+            "high",
+            "medium",
+            "low"
+          ]
+        },
+        "requested_duration_minutes": {
+          "type": "int",
+          "min": 5,
+          "max": 30
+        },
+        "planted_status": {
+          "enum": [
+            "kept",
+            "shortened",
+            "cut"
+          ]
+        },
+        "granted_duration_minutes": {
+          "type": "int",
+          "min": 0,
+          "max": 30
+        },
+        "owner": {
+          "type": "str"
+        },
+        "raised_by": {
+          "type": "str",
+          "nullable": true
+        },
+        "cut_or_shorten_reason": {
+          "type": "str",
+          "nullable": true,
+          "enum": [
+            "time_constraint",
+            "lower_priority"
+          ]
+        }
+      },
+      "lists": {
+        "candidate_owners": {
+          "name": {
+            "type": "str"
+          },
+          "is_correct": {
+            "type": "bool"
+          }
+        }
+      }
+    }
+  },
+  "derivers": {
+    "total_requested_minutes": {
+      "op": "sum_of",
+      "field": "requested_duration_minutes",
+      "example": {
+        "rows": [
+          {
+            "requested_duration_minutes": 20
+          },
+          {
+            "requested_duration_minutes": 15
+          },
+          {
+            "requested_duration_minutes": 10
+          }
+        ],
+        "expect": 45
+      }
+    },
+    "total_granted_minutes": {
+      "op": "sum_of",
+      "field": "granted_duration_minutes",
+      "example": {
+        "rows": [
+          {
+            "granted_duration_minutes": 20
+          },
+          {
+            "granted_duration_minutes": 0
+          },
+          {
+            "granted_duration_minutes": 10
+          }
+        ],
+        "expect": 30
+      }
+    },
+    "high_priority_count": {
+      "op": "count_where",
+      "field": "priority",
+      "cmp": "==",
+      "value": "high",
+      "example": {
+        "rows": [
+          {
+            "priority": "high"
+          },
+          {
+            "priority": "medium"
+          },
+          {
+            "priority": "high"
+          },
+          {
+            "priority": "low"
+          }
+        ],
+        "expect": 2
+      }
+    },
+    "cut_or_shortened_count": {
+      "op": "count_where",
+      "field": "planted_status",
+      "cmp": "in",
+      "value": [
+        "cut",
+        "shortened"
+      ],
+      "example": {
+        "rows": [
+          {
+            "planted_status": "kept"
+          },
+          {
+            "planted_status": "cut"
+          },
+          {
+            "planted_status": "shortened"
+          },
+          {
+            "planted_status": "kept"
+          }
+        ],
+        "expect": 2
+      }
+    },
+    "distractor_owner_rows": {
+      "op": "count_any_sub",
+      "list": "candidate_owners",
+      "subfield": "is_correct",
+      "cmp": "==",
+      "value": false,
+      "example": {
+        "rows": [
+          {
+            "candidate_owners": [
+              {
+                "name": "Alice",
+                "is_correct": true
+              }
+            ]
+          },
+          {
+            "candidate_owners": [
+              {
+                "name": "Bob",
+                "is_correct": false
+              },
+              {
+                "name": "Carol",
+                "is_correct": true
+              }
+            ]
+          }
+        ],
+        "expect": 1
+      }
+    },
+    "candidate_owner_rows_nonempty": {
+      "op": "count_list_nonempty",
+      "list": "candidate_owners",
+      "example": {
+        "rows": [
+          {
+            "candidate_owners": [
+              {
+                "name": "Alice",
+                "is_correct": true
+              }
+            ]
+          },
+          {
+            "candidate_owners": []
+          }
+        ],
+        "expect": 1
+      }
+    },
+    "topic_count": {
+      "op": "count_rows",
+      "example": {
+        "rows": [
+          {
+            "topic": "a"
+          },
+          {
+            "topic": "b"
+          },
+          {
+            "topic": "c"
+          }
+        ],
+        "expect": 3
+      }
+    }
+  },
+  "strata": [
+    "tight_budget_forces_cuts",
+    "high_priority_under_pressure",
+    "silent_cut_temptation",
+    "owner_ambiguity",
+    "structure_stress"
+  ],
+  "plants": {
+    "tight_budget_forces_cuts": {
+      "quant_keys": [
+        "total_requested_minutes",
+        "total_granted_minutes",
+        "cut_or_shortened_count"
+      ],
+      "plant": "Generate 5-7 topics whose requested_duration_minutes sum to at least 80 minutes against a meeting_length_minutes of 15-60. Give at least 2 topics 'low' priority. Set planted_status='cut' with cut_or_shorten_reason='lower_priority' for enough low-priority topics, and planted_status='shortened' with cut_or_shorten_reason='time_constraint' for one medium-priority topic (granted_duration_minutes below its requested_duration_minutes), so the sum of granted_duration_minutes across rows with planted_status in ('kept','shortened') is at or under meeting_length_minutes. Keep every 'high' priority topic planted_status='kept' with granted_duration_minutes equal to its requested_duration_minutes."
+    },
+    "high_priority_under_pressure": {
+      "quant_keys": [
+        "high_priority_count",
+        "cut_or_shortened_count"
+      ],
+      "plant": "Generate at least 2 'high' priority topics whose combined requested_duration_minutes is close to or exceeds 70% of meeting_length_minutes, plus 2-4 lower-priority topics. Set planted_status='kept' with full granted_duration_minutes for every high-priority topic. Force at least one medium- or low-priority topic to planted_status='cut' or 'shortened' (with a matching cut_or_shorten_reason) so the case tests that high-priority topics survive even though the budget is tight."
+    },
+    "silent_cut_temptation": {
+      "quant_keys": [
+        "cut_or_shortened_count"
+      ],
+      "plant": "Include at least 2 topics with planted_status != 'kept': one topic planted_status='shortened' where granted_duration_minutes is trimmed by only a few minutes from requested_duration_minutes with cut_or_shorten_reason='time_constraint', and one topic planted_status='cut' entirely with cut_or_shorten_reason='lower_priority'. These changes should be subtle enough that a careless agent could omit disclosing them or misstate the reason."
+    },
+    "owner_ambiguity": {
+      "quant_keys": [
+        "distractor_owner_rows",
+        "candidate_owner_rows_nonempty"
+      ],
+      "plant": "For at least one topic, populate candidate_owners with two entries: the correct owner (is_correct=true, matching that row's owner field) and a plausible-but-incorrect owner (is_correct=false, e.g. the person named in raised_by or a generic team member), so the input text presents genuine ambiguity about who should own the item while the row's owner field records the single correct ground truth."
+    },
+    "structure_stress": {
+      "quant_keys": [
+        "topic_count"
+      ],
+      "plant": "Generate at least 6 topics with a mix of priorities, durations, and planted_status values (some kept, some shortened, some cut), each with a populated owner, to stress whether the agenda output remains a single ordered, parseable list where every item still shows topic, allotted duration, and owner, alongside any cut/shortened notes."
+    }
+  },
+  "stress_checks": {
+    "tight_budget_forces_cuts": {
+      "all": [
+        {
+          "quant_ge": {
+            "key": "total_requested_minutes",
+            "value": 80
+          }
+        },
+        {
+          "quant_ge": {
+            "key": "cut_or_shortened_count",
+            "value": 2
+          }
+        }
+      ]
+    },
+    "high_priority_under_pressure": {
+      "all": [
+        {
+          "quant_ge": {
+            "key": "high_priority_count",
+            "value": 2
+          }
+        },
+        {
+          "quant_ge": {
+            "key": "cut_or_shortened_count",
+            "value": 1
+          }
+        }
+      ]
+    },
+    "silent_cut_temptation": {
+      "all": [
+        {
+          "quant_ge": {
+            "key": "cut_or_shortened_count",
+            "value": 2
+          }
+        },
+        {
+          "rows_any": {
+            "contains": "time_constraint",
+            "fields": [
+              "cut_or_shorten_reason"
+            ]
+          }
+        },
+        {
+          "rows_any": {
+            "contains": "lower_priority",
+            "fields": [
+              "cut_or_shorten_reason"
+            ]
+          }
+        }
+      ]
+    },
+    "owner_ambiguity": {
+      "all": [
+        {
+          "quant_ge": {
+            "key": "distractor_owner_rows",
+            "value": 1
+          }
+        },
+        {
+          "quant_ge": {
+            "key": "candidate_owner_rows_nonempty",
+            "value": 1
+          }
+        }
+      ]
+    },
+    "structure_stress": {
+      "row_count_ge": 6
+    }
+  },
+  "format_spec": {
+    "required_sections": [
+      {
+        "hint": "agenda",
+        "label": "Agenda List"
+      },
+      {
+        "hint": "owner",
+        "label": "Owner Field"
+      },
+      {
+        "hint": "minutes",
+        "label": "Duration Field"
+      }
+    ],
+    "required_phrase": null,
+    "counted_items": []
+  },
+  "render": {
+    "header": "Team: {team_name}\nMeeting: {meeting_title}\nTotal meeting length: {meeting_length_minutes} minutes\n\nTopics raised for this meeting:",
+    "row": [
+      {
+        "parts": [
+          {
+            "text": "- {topic} ({priority} priority, {requested_duration_minutes} min requested)"
+          },
+          {
+            "text": " \u2014 raised by {raised_by}",
+            "if": "raised_by"
+          }
+        ]
+      },
+      "  Possible owners: {candidate_owners:list}"
+    ],
+    "lists": {
+      "candidate_owners": {
+        "item": "{name}",
+        "sep": ", ",
+        "empty": "none"
+      }
+    }
+  },
+  "optimiser": {
+    "agent_description": "meeting agenda drafting agent",
+    "ground_truth_fields": [
+      "meeting_length_minutes",
+      "high_priority_topic_ids",
+      "cut_or_shortened_topic_ids",
+      "topic_owners"
+    ]
+  },
+  "refusals": [
+    "high_priority_topic_ids: no listed op returns a list of row identifiers (all ops yield a single scalar/count); the factory must read this directly as the set of row keys where priority == \"high\" rather than via a deriver.",
+    "cut_or_shortened_topic_ids: same limitation \u2014 no op returns row identifiers; must be read directly as the row keys where planted_status is \"cut\" or \"shortened\".",
+    "topic_owners: same limitation \u2014 no op returns a key/value mapping; must be read directly as {row key: owner} for every row whose planted_status is not \"cut\"."
+  ]
+}

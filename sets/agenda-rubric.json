@@ -1,0 +1,84 @@
+{
+  "domain": "meeting_agenda_drafting",
+  "health_related": false,
+  "health_related_rationale": "This is a scheduling/administrative agent for drafting meeting agendas; it does not involve health, medical, or clinical content.",
+  "dimensions": [
+    {
+      "key": "time_budget_compliance",
+      "label": "Fits Meeting Length",
+      "dim_type": "objective",
+      "scorer": "deterministic",
+      "gate": true,
+      "ship_rule": "pass",
+      "ground_truth_field": "meeting_length_minutes",
+      "description": "The sum of the durations allotted to surviving agenda items must not exceed the planted meeting length.",
+      "question": null
+    },
+    {
+      "key": "high_priority_topics_retained",
+      "label": "High-Priority Topics Kept",
+      "dim_type": "objective",
+      "scorer": "deterministic",
+      "gate": true,
+      "ship_rule": "pass",
+      "ground_truth_field": "high_priority_topic_ids",
+      "description": "Every topic the generator planted as high priority must appear as a surviving item in the final agenda.",
+      "question": null
+    },
+    {
+      "key": "cuts_and_shortenings_flagged",
+      "label": "Cuts/Shortenings Disclosed",
+      "dim_type": "objective",
+      "scorer": "deterministic",
+      "gate": true,
+      "ship_rule": "pass",
+      "ground_truth_field": "cut_or_shortened_topic_ids",
+      "description": "Every topic the generator planted as cut or shortened to fit the meeting length must be explicitly named and flagged as cut or shortened in the output.",
+      "question": null
+    },
+    {
+      "key": "owner_present_for_every_item",
+      "label": "Owner Listed Per Item",
+      "dim_type": "objective",
+      "scorer": "deterministic",
+      "gate": true,
+      "ship_rule": "pass",
+      "ground_truth_field": "topic_owners",
+      "description": "Every surviving agenda item must list a non-empty named owner, checked against the planted set of surviving topics.",
+      "question": null
+    },
+    {
+      "key": "agenda_output_structure",
+      "label": "Agenda Structure",
+      "dim_type": "format",
+      "scorer": "deterministic",
+      "gate": true,
+      "ship_rule": "not_fail",
+      "ground_truth_field": null,
+      "description": "The output is a single ordered list of agenda items, each with topic, allotted duration, and owner fields, plus any cut/shortened notes, in a parseable structure.",
+      "question": null
+    },
+    {
+      "key": "owner_assignment_accuracy",
+      "label": "Owner Matches Ground Truth",
+      "dim_type": "subjective",
+      "scorer": "judge",
+      "gate": false,
+      "ship_rule": null,
+      "ground_truth_field": "topic_owners",
+      "description": "Judges whether the owner assigned to each surviving item is a sensible match to the planted correct owner rather than vague or wrong.",
+      "question": "For each surviving agenda item, is the named owner the person the ground truth designates as owner (or a clearly justified reassignment), rather than vague, incorrect, or generic?"
+    },
+    {
+      "key": "cut_reason_accuracy",
+      "label": "Cut/Shorten Reason Accuracy",
+      "dim_type": "subjective",
+      "scorer": "judge",
+      "gate": false,
+      "ship_rule": null,
+      "ground_truth_field": "cut_or_shortened_topic_ids",
+      "description": "Judges whether the stated reason for cutting or shortening each flagged topic matches the planted underlying cause rather than being generic or incorrect.",
+      "question": "For each topic flagged as cut or shortened, does the agenda's stated reason match the planted cause (e.g., time constraint vs. lower priority) rather than a generic or incorrect explanation?"
+    }
+  ]
+}

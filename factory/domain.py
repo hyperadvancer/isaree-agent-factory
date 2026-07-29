@@ -25,7 +25,9 @@ from pathlib import Path
 from .derive import validate_derivers
 from .formatcheck import validate_format_spec
 from .paths import REPO, VAULT
+from .render import validate_render_spec
 from .rubric import validate_rubric
+from .stress import validate_stress_checks
 
 DOMAINS = REPO / "domains"
 SHIP_RULES = {"pass", "not_fail"}
@@ -80,6 +82,54 @@ def validate_domain(domain: dict) -> list:
 
     errs += [f"format_spec: {e}" for e in validate_format_spec(domain.get("format_spec"))]
     errs += _validate_deferred_sections(domain, rubric)
+    # Slice 3's validators, wired in here as of slice 4: they existed but nothing called
+    # them, so a generated package could carry a malformed render template or an
+    # unrecognised stress predicate and still validate clean.
+    if domain.get("render") is not None:
+        errs += [f"render: {e}" for e in validate_render_spec(domain["render"])]
+    errs += validate_stress_checks(domain.get("stress_checks"), _strata_names(domain))
+    errs += _validate_cross_references(domain)
+    return errs
+
+
+def _strata_names(domain: dict):
+    """The declared strata as a list of strings, or None when malformed.
+
+    Every consumer below indexes or set-membership-tests these, so a malformed value
+    must degrade to None rather than blow up: a validator that RAISES cannot report
+    the problem, and `domaingen`'s retry loop feeds validation errors back to the
+    model, so a crash here means the model never learns what it got wrong. Found
+    2026-07-29 on the first real generated package, which returned strata as a list
+    of objects and took the validator down with an unhashable-dict TypeError."""
+    strata = domain.get("strata")
+    if not isinstance(strata, list) or not strata:
+        return None
+    if not all(isinstance(s, str) for s in strata):
+        return None
+    return strata
+
+
+def _validate_cross_references(domain: dict) -> list:
+    """The joins between sections. Each is a way a package can be internally
+    inconsistent while every section is individually well-formed -- which is exactly
+    what a generated package gets wrong."""
+    errs = []
+    derivers = domain.get("derivers") or {}
+    for stratum, plant in (domain.get("plants") or {}).items():
+        if not isinstance(plant, dict):
+            errs.append(f"plants.{stratum}: must be an object")
+            continue
+        unknown = [k for k in (plant.get("quant_keys") or []) if k not in derivers]
+        if unknown:
+            errs.append(f"plants.{stratum}: quant_keys with no deriver: {unknown}")
+        if not plant.get("plant"):
+            errs.append(f"plants.{stratum}: needs a plant instruction")
+    strata = _strata_names(domain)
+    checks = domain.get("stress_checks")
+    if strata and isinstance(checks, dict):
+        missing = sorted(set(strata) - set(checks))
+        if missing:
+            errs.append(f"stress_checks: strata with no check: {missing}")
     return errs
 
 
@@ -218,10 +268,10 @@ def _validate_deferred_sections(domain: dict, rubric: dict) -> list:
     that way would have silently collapsed three strata into one.
     """
     errs = []
-    strata = domain.get("strata")
-    if strata is not None and (not isinstance(strata, list) or not strata):
-        errs.append("strata: must be a non-empty list of stratification dimensions")
-        strata = None
+    strata = _strata_names(domain)
+    if domain.get("strata") is not None and strata is None:
+        errs.append("strata: must be a non-empty list of stratum NAME strings, e.g. "
+                    '["miscount", "missed_escalation"] -- not objects')
     plants = domain.get("plants")
     if plants is not None:
         if not isinstance(plants, dict):

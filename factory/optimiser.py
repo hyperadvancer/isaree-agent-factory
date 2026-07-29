@@ -8,7 +8,8 @@ import re
 import subprocess
 from collections import Counter, defaultdict
 
-from .evalkit import DIM_KEYS, DOMAIN, GROUND_TRUTH, W26
+from .evalkit import DIM_KEYS, DOMAIN, GROUND_TRUTH
+from .w26compat import parse_json
 from .paths import FACTORY_MODEL, PROMPT_CHAR_BUDGET
 
 _OPT = DOMAIN.get("optimiser") or {}
@@ -213,7 +214,7 @@ def propose(prompt_text, tune_rows, tune_outputs, history=None, ledger=None, n_c
     for attempt in (1, 2):
         res = subprocess.run(["claude", "-p", "--model", FACTORY_MODEL, prompt],
                              capture_output=True, text=True, timeout=600)
-        parsed = W26.parse_json(res.stdout) if res.returncode == 0 else None
+        parsed = parse_json(res.stdout) if res.returncode == 0 else None
         if parsed and parsed.get("candidates"):
             if ledger:
                 ledger.log("optimiser_proposed", attempt=attempt,

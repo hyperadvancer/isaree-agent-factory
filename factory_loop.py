@@ -32,7 +32,12 @@ from factory import evalkit, retrieval
 from factory.datagen import gate_split, resolve_splits
 from factory.ledger import Ledger
 from factory.optimiser import apply_edits, propose
-from factory.paths import FACTORY_MODEL, KB_PATHS, PROMPT_V21, RUNS, SHIPPED_MODEL
+from factory.paths import FACTORY_DOMAIN, FACTORY_MODEL, RUNS, SHIPPED_MODEL
+
+# KB + base prompt come from the DOMAIN package (evalkit resolves them, defaulting to
+# the lifestyle vault paths), so a new domain points at its own assets.
+KB_PATHS = evalkit.KB_PATHS
+PROMPT_V21 = evalkit.PROMPT_PATH
 from factory.twin import Twin
 
 TUNE = ["sam", "marcus", "patricia", "daniel"]
@@ -268,6 +273,7 @@ def main():
     run_dir.mkdir(parents=True, exist_ok=True)
     ledger = Ledger(run_dir / "ledger.jsonl")
     ledger.log("run_start", run_id=args.run_id, model=args.model,
+               domain=evalkit.DOMAIN.get("domain", FACTORY_DOMAIN),
                factory_model=FACTORY_MODEL, tune=tune, dev=dev,
                held_out=held, split_mode=split_mode,
                rounds_cap=rounds, votes=votes, final_votes=final_votes,
@@ -485,6 +491,11 @@ def main():
     summary = {
         "run_id": args.run_id, "model": args.model, "best_candidate": best_id,
         "verdict": verdict, "split_mode": split_mode, "kb_mode": args.kb_mode,
+        # `domain` joins kb_mode and persona_set as a comparability key: pooling runs
+        # from different domains would be meaningless (different dimensions, different
+        # personas entirely), and silence would look like agreement. Same reasoning
+        # that added persona_set on 2026-07-28.
+        "domain": evalkit.DOMAIN.get("domain", FACTORY_DOMAIN),
         "persona_set": evalkit.PERSONA_SET,
         "tune": tune, "dev": dev, "held_out": held,
         "baseline_held_rate": baseline_held_rate,

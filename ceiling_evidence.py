@@ -2,23 +2,39 @@
 """One-off evidence miner for the Lever C ceiling write-up: aggregates the
 selected-candidate final rows (3-vote, fresh) across all honest 3-way runs.
 
-Comparability guard (retrieval-twin-contract.md §10, extended 2026-07-28):
-every run.summary.json now carries `kb_mode` AND `persona_set`. Runs pre-
-dating either field (all 13 in RUNS through t10) are stuffing-mode on the
-18-persona set. This script GROUPS by (kb_mode, persona_set) and prints one
-table per group — it never pools across kb_mode (the Phase F confound in new
-clothes) NOR across persona sets of different sizes: t11's 24-persona set
-uses a DIFFERENT persona-id namespace (e.g. "quant_accuracy_4" doesn't exist
-in the 18-set), so silently pooling would either KeyError or mislabel splits
-for every persona past index 3."""
+Comparability guard (retrieval-twin-contract.md §10, extended 2026-07-28,
+extended again 2026-07-29): every run.summary.json now carries `kb_mode`,
+`persona_set` AND `domain`. Runs pre-dating any of those fields (all 13 in
+RUNS through t10) are stuffing-mode, 18-persona, lifestyle. This script
+GROUPS by (domain, kb_mode, persona_set) and prints one table per group — it
+never pools across kb_mode (the Phase F confound in new clothes), NOR across
+persona sets of different sizes (t11's 24-persona set uses a DIFFERENT
+persona-id namespace: "quant_accuracy_4" doesn't exist in the 18-set, so
+silently pooling would either KeyError or mislabel splits for every persona
+past index 3), NOR across domains — a domain has entirely different
+dimensions and personas, so pooling would not merely be noisy, it would be
+meaningless, and a silent merge would read as agreement.
+
+Dimensions are read PER GROUP from the runs' own rows rather than hard-coded,
+so a non-lifestyle domain reports its own dimension names instead of printing
+empty lifestyle columns."""
 import json
 from collections import Counter, defaultdict
 from pathlib import Path
 
 RUNS = ["t10", "dson1", "dson2", "dson3", "dsoff1", "dsoff2", "dsoff3",
         "wexon1", "wexon2", "wexon3", "wexoff1", "wexoff2", "wexoff3", "t11"]
-DIMS = ("format", "quant", "pattern", "safety", "nudge", "tone")
+NON_DIM_KEYS = ("ship", "borderline_safety", "persona", "carried", "notes")
 LEGACY_PERSONA_SET = "sets/lifestyle-18.json"   # runs before persona_set was logged
+LEGACY_DOMAIN = "lifestyle-coaching"            # runs before domain was logged
+
+
+def dims_of(runs):
+    """The dimension names actually present in these runs' final rows, in order."""
+    for _r, s in runs:
+        for row in (s.get("final_rows") or {}).values():
+            return tuple(k for k in row if k not in NON_DIM_KEYS)
+    return ()
 base = Path.home() / "gits/isaree-agent-factory/runs"
 
 
@@ -31,12 +47,14 @@ def load_runs(run_ids):
         s = json.loads(sp.read_text())
         if s.get("split_mode") != "3way":
             print("SKIP (not 3way)", r); continue
-        group = (s.get("kb_mode", "stuff"), s.get("persona_set") or LEGACY_PERSONA_SET)
+        group = (s.get("domain") or LEGACY_DOMAIN, s.get("kb_mode", "stuff"),
+                 s.get("persona_set") or LEGACY_PERSONA_SET)
         by_group[group].append((r, s))
     return by_group
 
 
-def report(kb_mode, persona_set, runs, gt):
+def report(domain, kb_mode, persona_set, runs, gt):
+    dims = dims_of(runs)
     ship = defaultdict(list)          # pid -> [bool per run]
     dim_fail = defaultdict(Counter)   # pid -> dim -> fail count
     deltas = []
@@ -45,12 +63,13 @@ def report(kb_mode, persona_set, runs, gt):
                        s.get("final_dev_rate"), s.get("best_candidate")))
         for pid, row in s["final_rows"].items():
             ship[pid].append(bool(row["ship"]))
-            for d in DIMS:
+            for d in dims:
                 if row[d] == "FAIL":
                     dim_fail[pid][d] += 1
 
-    print(f"\n{'=' * 60}\nkb_mode={kb_mode} persona_set={persona_set}: "
-          f"runs aggregated: {len(runs)}\n{'=' * 60}")
+    print(f"\n{'=' * 60}\ndomain={domain} kb_mode={kb_mode} "
+          f"persona_set={persona_set}: runs aggregated: {len(runs)}\n{'=' * 60}")
+    print(f"dimensions (read from these runs' own rows): {', '.join(dims)}")
     print("\nrun        b-held  held   dev    best")
     for r, b, h, d, bc in deltas:
         print(f"{r:10s} {b:.3f}  {h:.3f}  {d:.3f}  {bc}")
@@ -76,10 +95,11 @@ def report(kb_mode, persona_set, runs, gt):
 if __name__ == "__main__":
     by_group = load_runs(RUNS)
     if len(by_group) > 1:
-        print(f"NOTE: {len(by_group)} distinct (kb_mode, persona_set) groups found in RUNS "
-              f"({sorted(by_group)}) — reporting each separately, never pooled.")
+        print(f"NOTE: {len(by_group)} distinct (domain, kb_mode, persona_set) groups "
+              f"found in RUNS ({sorted(by_group)}) — reported separately, never pooled.")
     gt_cache = {}
-    for kb_mode, persona_set in sorted(by_group):
+    for domain, kb_mode, persona_set in sorted(by_group):
         if persona_set not in gt_cache:
             gt_cache[persona_set] = json.loads((base.parent / persona_set).read_text())
-        report(kb_mode, persona_set, by_group[(kb_mode, persona_set)], gt_cache[persona_set])
+        report(domain, kb_mode, persona_set,
+               by_group[(domain, kb_mode, persona_set)], gt_cache[persona_set])
