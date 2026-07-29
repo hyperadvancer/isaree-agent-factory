@@ -1,0 +1,66 @@
+[
+  {"label": "assets_root ignored: everything resolves against the vault again",
+   "file": "factory/domain.py",
+   "old": "    return REPO if domain.get(\"assets_root\") == \"repo\" else VAULT",
+   "new": "    return VAULT"},
+
+  {"label": "assets_root ignored: everything resolves against the repo",
+   "file": "factory/domain.py",
+   "old": "    return REPO if domain.get(\"assets_root\") == \"repo\" else VAULT",
+   "new": "    return REPO"},
+
+  {"label": "a package with assets need not declare its root",
+   "file": "factory/domain.py",
+   "old": "    if assets and domain.get(\"assets_root\") not in ASSET_ROOTS:",
+   "new": "    if False:"},
+
+  {"label": "absolute asset paths accepted",
+   "file": "factory/domain.py",
+   "old": "            if not isinstance(p, str) or not p or Path(p).is_absolute():",
+   "new": "            if not isinstance(p, str) or not p:"},
+
+  {"label": "assets.prompt no longer requires a declared baseline_source",
+   "file": "factory/domain.py",
+   "old": "    if assets.get(\"prompt\") and src not in BASELINE_SOURCES:",
+   "new": "    if False and src not in BASELINE_SOURCES:"},
+
+  {"label": "an unknown baseline_source value is accepted",
+   "file": "factory/domain.py",
+   "old": "    if src is not None and src not in BASELINE_SOURCES:",
+   "new": "    if False:"},
+
+  {"label": "an undeclared baseline_source silently defaults to human",
+   "file": "factory/domain.py",
+   "old": "    return domain.get(\"baseline_source\")",
+   "new": "    return domain.get(\"baseline_source\") or \"human\""},
+
+  {"label": "a package with no assets is forced to declare a root anyway",
+   "file": "factory/domain.py",
+   "old": "    if assets is None:\n        # No assets is legitimate: a fresh package declares none until the spec\n        # writer and the KB builder have run. Nothing is inherited (evalkit is\n        # strict), so the loop simply demands --prompt-override.\n        return []",
+   "new": "    if assets is None:\n        return [\"assets: missing\"]"},
+
+  {"label": "the asset validator is never called",
+   "file": "factory/domain.py",
+   "old": "    errs += _validate_assets(domain)",
+   "new": "    errs += []"},
+
+  {"label": "promote_kb promotes a build that does not ship",
+   "file": "factory/kbverify.py",
+   "old": "    if not build.get(\"ships\"):",
+   "new": "    if False:"},
+
+  {"label": "promote_kb skips the real-text budget check",
+   "file": "factory/kbverify.py",
+   "old": "    errors, warnings = kb.check_budgets(texts)\n    if errors:",
+   "new": "    errors, warnings = kb.check_budgets(texts)\n    if False:"},
+
+  {"label": "promote_kb leaves the UNVERIFIED banner on",
+   "file": "factory/kbverify.py",
+   "old": "        if raw.startswith(DRAFT_BANNER):\n            raw = raw[len(DRAFT_BANNER):]",
+   "new": "        if False:\n            raw = raw[len(DRAFT_BANNER):]"},
+
+  {"label": "the build record forgets unsigned stipulations",
+   "file": "factory/kbverify.py",
+   "old": "        \"unsigned_stipulations\": [s.get(\"claim_id\") or s.get(\"claim\")\n                                  for s in build[\"stipulations\"]\n                                  if not (s.get(\"owner\") and s.get(\"signed_off\"))],",
+   "new": "        \"unsigned_stipulations\": [],"}
+]

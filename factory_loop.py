@@ -30,6 +30,7 @@ from pathlib import Path
 
 from factory import evalkit, retrieval
 from factory.datagen import gate_split, resolve_splits
+from factory.domain import baseline_source as domain_baseline_source
 from factory.ledger import Ledger
 from factory.optimiser import apply_edits, propose
 from factory.paths import FACTORY_DOMAIN, FACTORY_MODEL, RUNS, SHIPPED_MODEL
@@ -249,6 +250,13 @@ def main():
                          "TOOL INTEGRATION follow-up). Default: the canonical vault "
                          "v2.1 prompt. Never pool a run using this against canonical-"
                          "prompt runs without saying so explicitly.")
+    ap.add_argument("--baseline-source", choices=["human", "generated"], default=None,
+                    help="who wrote the base prompt. Defaults to the domain package's "
+                         "own declaration; set it when --prompt-override points "
+                         "somewhere the package cannot know about. Recorded as a "
+                         "comparability key (docs/pipeline-ends-contract.md §6): "
+                         "'the loop improved on baseline' means much less when the "
+                         "baseline is a first draft by the same model family.")
     args = ap.parse_args()
 
     if args.smoke:
@@ -267,7 +275,22 @@ def main():
     samples = 1 if args.smoke else args.samples
 
     base_prompt_path = Path(args.prompt_override) if args.prompt_override else PROMPT_V21
+    if base_prompt_path is None:
+        # PROMPT_V21 is evalkit.PROMPT_PATH, i.e. the DOMAIN's assets.prompt. A brand-new
+        # domain has none until the spec writer has run, and nothing is inherited from
+        # another domain by design. Fail here, naming both fixes, rather than a few lines
+        # later inside Path(None).
+        print(f"[loop] domain {evalkit.DOMAIN.get('domain', FACTORY_DOMAIN)!r} declares no "
+              "assets.prompt, and no --prompt-override was given. The base system prompt "
+              "is the artefact this loop optimises, so it needs one: run gen_spec.py to "
+              "derive it from a brief and wire it in with gen_domain.py --spec, or pass "
+              "--prompt-override explicitly.", file=sys.stderr)
+        return 2
     baseline_label = "v2.1" if not args.prompt_override else f"v2.1-override-{base_prompt_path.stem}"
+    # Declared, never inferred from the path. A run whose baseline came from neither the
+    # package nor the flag records None -- honestly unknown, a third bucket that
+    # ceiling_evidence keeps separate rather than quietly counting as human.
+    baseline_source = args.baseline_source or domain_baseline_source(evalkit.DOMAIN)
 
     run_dir = RUNS / args.run_id
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -281,7 +304,8 @@ def main():
                judge_backend=evalkit.JUDGE_BACKEND, judge_model=evalkit.JUDGE_MODEL,
                kb_mode=args.kb_mode, edits_scope="prompt-only",
                prompt_override=args.prompt_override,
-               persona_set=evalkit.PERSONA_SET,
+               persona_set=evalkit.PERSONA_SET, baseline_source=baseline_source,
+               base_prompt=str(base_prompt_path),
                objective="held-out gate pass-rate above baseline within <=3 rounds, "
                          "zero regressions on carried-forward passes")
 
@@ -497,6 +521,10 @@ def main():
         # that added persona_set on 2026-07-28.
         "domain": evalkit.DOMAIN.get("domain", FACTORY_DOMAIN),
         "persona_set": evalkit.PERSONA_SET,
+        # The fourth comparability key (docs/pipeline-ends-contract.md §6). None means
+        # honestly unknown and is kept as its own bucket, never folded into "human".
+        "baseline_source": baseline_source,
+        "baseline_label": baseline_label,
         "tune": tune, "dev": dev, "held_out": held,
         "baseline_held_rate": baseline_held_rate,
         "final_dev_rate": evalkit.gate_rate({p: final_rows[p] for p in dev}) if dev else None,

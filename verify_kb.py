@@ -19,6 +19,7 @@ contract §12a.
 import argparse
 import json
 import sys
+from datetime import date
 from pathlib import Path
 
 from factory.domain import load_domain
@@ -34,6 +35,11 @@ def main():
     ap.add_argument("--doc", action="append",
                     help="verify only this document (repeatable; default: all)")
     ap.add_argument("--model", default=None, help="override the judge model")
+    ap.add_argument("--no-promote", action="store_true",
+                    help="verify only; leave the drafts in kb_drafts/ with their "
+                         "UNVERIFIED banner and create no KB")
+    ap.add_argument("--built-at", default=None,
+                    help="ISO date recorded in the build record (default: today)")
     args = ap.parse_args()
 
     domain = load_domain(args.domain or FACTORY_DOMAIN)
@@ -82,7 +88,31 @@ def main():
     if not build["ships"]:
         print("\nBUILD FAILED — nothing may enter the KB.")
         return 1
-    print("\nBuild passed. Stipulations still need Bart's sign-off before this ships.")
+
+    if args.no_promote:
+        print("\nBuild passed; not promoted (--no-promote). The drafts keep their "
+              "UNVERIFIED banner and no KB exists yet.")
+        return 0
+
+    # Promotion is the only way a document loses its UNVERIFIED banner, and it is
+    # reachable only from a build that ships. It is also the first point at which
+    # design.md §12's PER-DOCUMENT budgets can be enforced: build_kb holds claims,
+    # not text, so its budget check can only ever see the document count.
+    record = kv.promote_kb(args.slug, build, out_dir,
+                           built_at=args.built_at or date.today().isoformat())
+    kb_dir = kv.KB_DIR / args.slug
+    print(f"\nPROMOTED -> {kb_dir}")
+    print(f"  {len(record['documents'])} documents, {record['citations']} citations, "
+          f"{record['stipulations']} stipulations, {record['absorbed']} absorbed")
+    for w in record["budget_warnings"]:
+        print(f"  WARNING: {w}")
+    if record["unsigned_stipulations"]:
+        print(f"  {len(record['unsigned_stipulations'])} stipulation(s) still need a "
+              "named human's sign-off; the packet builder will refuse until they have one:")
+        for s in record["unsigned_stipulations"]:
+            print(f"    - {s}")
+    print(f"\nNext: wire_domain.py --domain <slug> --kb kb/{args.slug} to point the "
+          "loop at it, then build_packet.py once a run has finished.")
     return 0
 
 

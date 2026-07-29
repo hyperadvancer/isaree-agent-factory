@@ -30,6 +30,21 @@ def recorded_format_cells(results_md):
 
 def main():
     failures, checked = [], 0
+    # A missing eval kit is a REPORTED failure, not a traceback. A suite that dies
+    # prints no failure count, and mutate_check cannot tell that apart from a suite
+    # whose pins all passed -- the exact confusion its third defect was about.
+    #
+    # Checked on GROUND_TRUTH rather than on paths.EVAL_DIR, because those are two
+    # different things and only one of them moves: paths.EVAL_DIR is always
+    # vault-rooted, while evalkit resolves the eval kit through the DOMAIN's
+    # assets. A first attempt guarded the wrong one and the suite still died on a
+    # bare KeyError three lines later.
+    if not (EVAL_DIR / "runs").is_dir() or not GROUND_TRUTH:
+        print("golden_check: 1 assertions, 1 failures\n  FAIL: no usable eval kit "
+              f"(runs at {EVAL_DIR / 'runs'}, {len(GROUND_TRUTH)} ground-truth "
+              "personas). Is BARTOS_VAULT set, and is the lifestyle domain's "
+              "assets.eval_dir resolving against the root it declares?")
+        return 1
     for run_dir in sorted((EVAL_DIR / "runs").iterdir()):
         results = run_dir / "results.md"
         if not results.is_file():
@@ -3100,6 +3115,221 @@ def _spec_pins(checked, failures):
         failures.append("spec: to_markdown must render a refusal as a refusal")
 
     checked, failures = _gen_spec_pins(checked, failures, REF)
+    checked, failures = _wiring_pins(checked, failures)
+    return checked, failures
+
+
+# --- Pipeline ends, slice 3: wiring a generated spec into the loop ---------
+# docs/pipeline-ends-contract.md §6. Two properties: a domain's asset paths hang
+# off a root it DECLARES (never one inherited by default), and a run records
+# whether its baseline prompt was written by a human or generated.
+def _wiring_pins(checked, failures):
+    from factory.domain import (ASSET_ROOTS, BASELINE_SOURCES, assets_root,
+                                baseline_source, load_domain, resolve_assets,
+                                validate_domain)
+    from factory.paths import REPO, VAULT
+
+    life = load_domain("lifestyle")
+
+    # The reference instance is vault-rooted and human-baselined, and says both out
+    # loud. Behaviour must be identical to before the field existed.
+    checked += 1
+    if assets_root(life) != VAULT:
+        failures.append("wiring: the lifestyle package must stay vault-rooted -- run 1's "
+                        "prompt, personas, eval kit and KB are canonical vault artefacts")
+    checked += 1
+    if baseline_source(life) != "human":
+        failures.append("wiring: lifestyle's baseline is v2.1, a real prompt a human "
+                        f"wrote and shipped, got {baseline_source(life)!r}")
+    checked += 1
+    resolved = resolve_assets(life)
+    if not str(resolved["prompt"]).startswith(str(VAULT)):
+        failures.append(f"wiring: lifestyle assets resolved outside the vault: "
+                        f"{resolved['prompt']}")
+    checked += 1
+    if len(resolved["kb"]) != 3:
+        failures.append("wiring: lifestyle's 3-document KB list did not survive resolution")
+
+    # A repo-rooted package resolves against the repo, and the two roots must actually
+    # differ -- a mutation collapsing them would otherwise look green.
+    repo_dom = {**life, "assets_root": "repo", "assets": {"prompt": "spec/x/system_prompt.txt"},
+                "baseline_source": "generated"}
+    checked += 1
+    if resolve_assets(repo_dom)["prompt"] != REPO / "spec/x/system_prompt.txt":
+        failures.append("wiring: a repo-rooted package must resolve against the repo, "
+                        f"got {resolve_assets(repo_dom)['prompt']}")
+    checked += 1
+    if VAULT == REPO:
+        failures.append("wiring: the vault and repo roots are the same path here, so the "
+                        "root pins cannot distinguish them")
+
+    def expect_err(dom, needle, what):
+        nonlocal checked
+        checked += 1
+        errs = validate_domain(dom)
+        if not any(needle in e for e in errs):
+            failures.append(f"wiring: {what} should be rejected with {needle!r}, got "
+                            f"{[e for e in errs if 'assets' in e or 'baseline' in e]}")
+
+    # A package that declares assets must declare which tree they hang off. This is
+    # the guard against the 2026-07-29 defect, where resolution FELL BACK to the
+    # lifestyle paths for a domain that declared nothing and silently handed the
+    # agenda agent the lifestyle eval kit and knowledge base.
+    expect_err({**life, "assets_root": None}, "assets_root",
+               "a package with assets but no declared root")
+    expect_err({**life, "assets_root": "elsewhere"}, "assets_root",
+               "an unknown assets root")
+    expect_err({**life, "assets": {"prompt": "/etc/passwd"}}, "RELATIVE",
+               "an absolute asset path")
+    expect_err({**life, "baseline_source": None}, "baseline_source",
+               "assets.prompt with no declared baseline_source")
+    # Note the fixture: assets.prompt is REMOVED. With it present the first rule
+    # ("declare a source when you declare a prompt") fires anyway, so the pin stayed
+    # green with the value check deleted -- it was testing the other rule.
+    expect_err({**life, "assets": {}, "assets_root": "vault", "baseline_source": "robot"},
+               "baseline_source", "an unknown baseline_source with no assets.prompt")
+    # No assets at all is legitimate and must NOT be forced to declare a root: that is
+    # every freshly generated package, before the spec writer and KB builder have run.
+    fresh = {k: v for k, v in life.items() if k not in ("assets", "assets_root",
+                                                        "baseline_source")}
+    checked += 1
+    if validate_domain(fresh):
+        failures.append(f"wiring: a package with no assets must validate, got "
+                        f"{validate_domain(fresh)}")
+    checked += 1
+    if baseline_source(fresh) is not None:
+        failures.append("wiring: an undeclared baseline_source must stay None (honestly "
+                        "unknown), never default to 'human'")
+    checked += 1
+    if resolve_assets(fresh) != {}:
+        failures.append("wiring: a package with no assets must resolve to nothing -- "
+                        "inheriting another domain's files is the 2026-07-29 defect")
+    checked += 1
+    if ASSET_ROOTS != {"vault", "repo"} or BASELINE_SOURCES != {"human", "generated"}:
+        failures.append("wiring: the declared vocabularies changed; ceiling_evidence "
+                        "groups on them, so a new value must be a deliberate edit")
+
+    checked, failures = _promote_pins(checked, failures)
+    return checked, failures
+
+
+def _fake_build(ships=True, refused=(), stipulations=(), docs=("a.md",)):
+    """A build_kb result, hand-shaped. promote_kb only reads the result, so the whole
+    promotion path is pinnable with no judge, no corpus and no network."""
+    return {
+        "documents": [{"doc": d, "citations": [], "stipulations": [], "absorbed": [],
+                       "contradictions": [], "removed": [], "errors": []} for d in docs],
+        "citations": [{"claim_id": "a#1", "claim": "Adults need 7 to 9 hours of sleep.",
+                       "doc": docs[0], "span": "7 to 9 hours",
+                       "source": {"publisher": "NHS", "title": "Sleep", "fetched": "2026-07-29",
+                                  "url": "https://www.nhs.uk/x", "sha256": "abc123" * 6},
+                       "support": {"verdict": "supports", "why": "states it"}}],
+        "stipulations": list(stipulations), "absorbed": [], "contradictions": [],
+        "removed": [], "refused_documents": list(refused),
+        "budget_errors": [], "budget_warnings": [], "judge_backend": "claude",
+        "ships": ships,
+    }
+
+
+def _promote_pins(checked, failures):
+    """Promotion (contract §7): the only way a document loses its UNVERIFIED banner,
+    and the first point at which design.md §12's PER-DOCUMENT budgets can bite --
+    build_kb holds claims rather than text, so its own budget call sees empty strings
+    and can only ever catch the document count."""
+    import tempfile
+
+    from factory.kbdraft import DRAFT_BANNER
+    from factory.kbverify import BUILD_RECORD, promote_kb
+
+    def make_drafts(tmp, docs, body="# Doc\n\nSome prose.\n"):
+        d = Path(tmp) / "drafts"
+        d.mkdir(parents=True, exist_ok=True)
+        for name in docs:
+            (d / name).write_text(DRAFT_BANNER + (body if isinstance(body, str)
+                                                  else body[name]))
+        return d
+
+    with tempfile.TemporaryDirectory() as tmp:
+        drafts = make_drafts(tmp, ("a.md", "b.md"))
+        out = Path(tmp) / "kb"
+        record = promote_kb("x", _fake_build(docs=("a.md", "b.md")), drafts,
+                            built_at="2026-07-29", out_dir=out)
+
+        # The banner is what says "do not ship this". It must be gone, and gone
+        # because promotion removed it rather than because nobody looked.
+        for name in ("a.md", "b.md"):
+            checked += 1
+            text = (out / name).read_text()
+            if "UNVERIFIED" in text:
+                failures.append(f"promote: {name} kept its UNVERIFIED banner in a KB")
+            checked += 1
+            if not text.startswith("# Doc"):
+                failures.append(f"promote: {name} lost its opening heading")
+        checked += 1
+        if (drafts / "a.md").read_text().count(DRAFT_BANNER) != 1:
+            failures.append("promote: the DRAFT must keep its banner; promotion copies")
+
+        for f in ("citations.md", "citations.json", "stipulations.json", BUILD_RECORD):
+            checked += 1
+            if not (out / f).is_file():
+                failures.append(f"promote: {f} was not written")
+        checked += 1
+        cites = (out / "citations.md").read_text()
+        if "7 to 9 hours" not in cites or "nhs.uk" not in cites:
+            failures.append("promote: citations.md must carry the verbatim span and the "
+                            "source URL, so a citation can be checked BY HAND")
+        checked += 1
+        if "ATTRIBUTION, not truth" not in cites:
+            failures.append("promote: citations.md must not let a green tick read as "
+                            "evidence of truth (kb-builder-contract.md §1)")
+        checked += 1
+        if record["documents"] != ["a.md", "b.md"] or record["citations"] != 1:
+            failures.append(f"promote: the build record miscounts: {record}")
+
+    # Rung 6: a KB with a refused document FAILS; it does not ship with a warning.
+    def refuses(fn, needle, what):
+        nonlocal checked
+        checked += 1
+        try:
+            fn()
+        except Exception as exc:                                   # noqa: BLE001
+            if needle not in str(exc):
+                failures.append(f"promote: {what} failed for the wrong reason: {exc}")
+            return
+        failures.append(f"promote: {what} was promoted anyway")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        drafts = make_drafts(tmp, ("a.md",))
+        refuses(lambda: promote_kb("x", _fake_build(ships=False, refused=["a.md"]),
+                                   drafts, built_at="2026-07-29",
+                                   out_dir=Path(tmp) / "kb"),
+                "does not ship", "a build with a refused document")
+
+        # The real-text budget check. 31 pages at the contract's 500-words-per-page
+        # convention: unreachable from build_kb, which is the point of re-checking.
+        huge = make_drafts(tmp, ("big.md",), body="# Doc\n\n" + ("word " * 15_600))
+        refuses(lambda: promote_kb("x", _fake_build(docs=("big.md",)), huge,
+                                   built_at="2026-07-29", out_dir=Path(tmp) / "kb2"),
+                "budgets", "a document over the 30-page cap")
+
+        # A stipulation with no named human is carried into the record, so the packet
+        # builder can refuse it without re-deriving the judgement (contract §9.3).
+        drafts2 = make_drafts(tmp, ("a.md",))
+        rec = promote_kb("x", _fake_build(stipulations=[
+            {"claim_id": "s#1", "claim": "Escalate at 4 of 7 low-mood days.",
+             "owner": None, "signed_off": False},
+            {"claim_id": "s#2", "claim": "Escalate above 250 mg/dL.",
+             "owner": "Bart Collet", "signed_off": True, "date": "2026-07-29",
+             "rationale": "deliberately stricter than the evidence"}]),
+            drafts2, built_at="2026-07-29", out_dir=Path(tmp) / "kb3")
+        checked += 1
+        if rec["unsigned_stipulations"] != ["s#1"]:
+            failures.append("promote: the build record must name exactly the stipulations "
+                            f"still awaiting sign-off, got {rec['unsigned_stipulations']}")
+        checked += 1
+        if rec["stipulations"] != 2:
+            failures.append("promote: signed and unsigned stipulations both count")
+
     return checked, failures
 
 
@@ -3242,7 +3472,13 @@ class _FakeSubprocess:
 
     def run(self, argv, **kw):
         self.calls.append(argv)
-        return _FakeRun(self.responses.pop(0))
+        # Repeat the last response once exhausted rather than raising. A mutation
+        # elsewhere can make a fixture that should validate stop validating, and
+        # generate_spec then retries MAX_ATTEMPTS times; popping an empty list would
+        # take the whole suite down with an IndexError, and a crashing suite reports
+        # exactly what a worthless pin reports.
+        return _FakeRun(self.responses.pop(0) if len(self.responses) > 1
+                        else self.responses[0])
 
 
 def _generate_spec_pins(checked, failures, REF):
@@ -3256,12 +3492,23 @@ def _generate_spec_pins(checked, failures, REF):
     no_format = {**valid,
                  "system_prompt": REF["system_prompt"].split("# OUTPUT FORMAT")[0]}
 
-    def drive(responses):
+    def drive(responses, expect_raise=False):
+        """Run generate_spec against canned responses. An unexpected exception is
+        REPORTED, never allowed out: these fixtures are shared with mutations that
+        can legitimately make a valid spec stop validating, and a pin that lets the
+        resulting RuntimeError escape kills the suite instead of failing."""
+        nonlocal checked
         real = spec_mod.subprocess
         fake = _FakeSubprocess(responses)
         spec_mod.subprocess = fake
         try:
             return spec_mod.generate_spec("a brief"), fake
+        except Exception as exc:                                   # noqa: BLE001
+            if not expect_raise:
+                checked += 1
+                failures.append(f"spec: generate_spec raised on a fixture that should "
+                                f"have been accepted: {exc}")
+            return {}, fake
         finally:
             spec_mod.subprocess = real
 
@@ -3285,9 +3532,9 @@ def _generate_spec_pins(checked, failures, REF):
     lying = {**valid, "facts_snapshot": {"checked": "1999-01-01", "source": "made up"}}
     got, _ = drive([json.dumps(lying)])
     checked += 1
-    if got["facts_snapshot"] != {"checked": facts.CHECKED, "source": facts.SOURCE}:
+    if got.get("facts_snapshot") != {"checked": facts.CHECKED, "source": facts.SOURCE}:
         failures.append("spec: the model's own facts_snapshot survived; it must be "
-                        f"stamped by repo code, got {got['facts_snapshot']}")
+                        f"stamped by repo code, got {got.get('facts_snapshot')}")
 
     # Retry feeds the model its own validation errors, and DRAFT-mode validation is
     # what makes the five-component rule bite on generated output.
@@ -3320,8 +3567,10 @@ def _generate_spec_pins(checked, failures, REF):
 
     # And it gives up rather than looping, naming the errors it could not fix.
     checked += 1
+    real = spec_mod.subprocess
+    spec_mod.subprocess = _FakeSubprocess([json.dumps({"name": "x"})])
     try:
-        drive([json.dumps({"name": "x"})] * spec_mod.MAX_ATTEMPTS)
+        spec_mod.generate_spec("a brief")
         failures.append("spec: generate_spec must raise after MAX_ATTEMPTS invalid drafts")
     except RuntimeError as exc:
         checked += 1
@@ -3329,6 +3578,8 @@ def _generate_spec_pins(checked, failures, REF):
             failures.append(f"spec: the give-up error should name the cause: {exc}")
     except Exception as exc:                                       # noqa: BLE001
         failures.append(f"spec: give-up raised the wrong exception type: {exc!r}")
+    finally:
+        spec_mod.subprocess = real
 
     return checked, failures
 

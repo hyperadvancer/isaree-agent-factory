@@ -38,6 +38,7 @@ import urllib.request
 from collections import Counter
 
 from . import kb, kbfetch
+from .kbdraft import DRAFT_BANNER
 from pathlib import Path
 
 from .paths import (FACTORY_MODEL, JUDGE_MODEL, JUDGE_TEMP, LMSTUDIO_URL, REPO)
@@ -724,4 +725,125 @@ def build_report(build: dict) -> str:
     errors = [e for d in build["documents"] for e in d["errors"]]
     if errors:
         lines += ["## Build errors", ""] + [f"- {e['reason']}" for e in errors] + [""]
+    return "\n".join(lines)
+
+
+# --- Promotion: a shipping build becomes an actual knowledge base ----------
+# docs/pipeline-ends-contract.md §7. Until now the pipeline stopped at kb_drafts/,
+# with every document carrying an UNVERIFIED banner, and nothing ever produced the
+# `kb/*.md` + `kb/citations.md` that design.md §1 S2 and kb-builder-contract.md §6
+# both describe. So neither the loop (which needs a KB to run against) nor the
+# packet (which ships one) had anywhere to point.
+#
+# Promotion is deliberately the ONLY way a document loses its UNVERIFIED banner,
+# and it is reachable only from a build that ships.
+KB_DIR = REPO / "kb"
+BUILD_RECORD = "build.json"
+
+
+def promote_kb(slug: str, build: dict, draft_dir, built_at: str, out_dir=None) -> dict:
+    """Promote a shipping build's documents into `kb/<slug>/`, banner stripped, with
+    `citations.md`, `citations.json`, `stipulations.json` and a `build.json` record.
+
+    Refuses a build that does not ship (§7 rung 6: a KB with a refused document fails
+    rather than shipping with a warning), and refuses again on the REAL text.
+
+    That second check is not belt-and-braces. `build_kb` calls `kb.check_budgets` with
+    `{filename: ""}` because it holds claims rather than document text, so at build
+    time only the DOCUMENT COUNT can fail -- the 30-page cap and the 10,000-word
+    warning are structurally unreachable there. Here the text exists, so this is the
+    first point at which design.md §12's per-document budgets are actually enforced.
+
+    `built_at` is passed in rather than read from the clock so the record is
+    reproducible and the whole function stays golden-pinnable."""
+    if not build.get("ships"):
+        raise ValueError(
+            f"the {slug} KB build does not ship "
+            f"({', '.join(build.get('refused_documents') or []) or 'budget errors'}); "
+            "nothing may be promoted. A refused document fails the build (§7 rung 6).")
+
+    draft_dir = Path(draft_dir)
+    out = Path(out_dir) if out_dir else KB_DIR / slug
+    names = [r["doc"] for r in build["documents"]]
+    texts = {}
+    for name in names:
+        raw = (draft_dir / name).read_text()
+        # The banner is an HTML comment prefix written by kbdraft; strip exactly it,
+        # never a general "drop the first comment", so a document that legitimately
+        # opens with a comment keeps it.
+        if raw.startswith(DRAFT_BANNER):
+            raw = raw[len(DRAFT_BANNER):]
+        texts[name] = raw.lstrip("\n")
+
+    errors, warnings = kb.check_budgets(texts)
+    if errors:
+        raise ValueError("the promoted documents break design.md §12's budgets, which "
+                         "the build-time check could not see (it holds no text): "
+                         + "; ".join(errors))
+
+    out.mkdir(parents=True, exist_ok=True)
+    for name, text in texts.items():
+        (out / name).write_text(text)
+    (out / "citations.json").write_text(json.dumps(build["citations"], indent=2) + "\n")
+    (out / "stipulations.json").write_text(json.dumps(build["stipulations"], indent=2) + "\n")
+    (out / "citations.md").write_text(citations_md(slug, build, built_at))
+
+    record = {
+        "slug": slug, "built_at": built_at, "ships": True,
+        "documents": names,
+        "citations": len(build["citations"]),
+        "stipulations": len(build["stipulations"]),
+        "absorbed": len(build["absorbed"]),
+        "contradictions": len(build["contradictions"]),
+        "removed": len(build["removed"]),
+        "judge_backend": build.get("judge_backend"),
+        # Carried so the packet can refuse a KB whose sign-offs are still outstanding
+        # without re-deriving the judgement (contract §9 hard fail 3).
+        "unsigned_stipulations": [s.get("claim_id") or s.get("claim")
+                                  for s in build["stipulations"]
+                                  if not (s.get("owner") and s.get("signed_off"))],
+        "budget_warnings": warnings,
+    }
+    (out / BUILD_RECORD).write_text(json.dumps(record, indent=2) + "\n")
+    return record
+
+
+def citations_md(slug: str, build: dict, built_at: str) -> str:
+    """kb-builder-contract.md §6's human-readable half. Every citation names the
+    source, the fetch date and the verbatim span, so a reader can check one by hand --
+    which is how the first real build was actually validated, rather than by a green
+    tick."""
+    lines = [f"# Knowledge-base citations — {slug}", "",
+             f"Built {built_at}. {len(build['citations'])} cited, "
+             f"{len(build['stipulations'])} stipulated, {len(build['absorbed'])} absorbed "
+             f"under document sign-off, {len(build['removed'])} removed.", "",
+             "Every span below was checked to appear VERBATIM in a really-fetched, "
+             "content-addressed stored source, re-hashed on read. That establishes "
+             "ATTRIBUTION, not truth (kb-builder-contract.md §1).", ""]
+    by_doc = {}
+    for c in build["citations"]:
+        by_doc.setdefault(c.get("doc", "?"), []).append(c)
+    for doc in sorted(by_doc):
+        lines += [f"## `{doc}`", ""]
+        for c in by_doc[doc]:
+            src = c.get("source") or {}
+            lines += [f"- **{c.get('claim')}**",
+                      f"  - {src.get('publisher')}, *{src.get('title')}* — {src.get('url')}",
+                      f"  - fetched {src.get('fetched')}, sha256 `{(src.get('sha256') or '')[:16]}`",
+                      f"  - span: \"{c.get('span')}\"",
+                      f"  - verdict: {(c.get('support') or {}).get('verdict')}"]
+        lines.append("")
+    if build["stipulations"]:
+        lines += ["## Stipulated (no citation; a named human's decision)", ""]
+        for s in build["stipulations"]:
+            lines.append(f"- **{s.get('claim')}** — {s.get('owner')} "
+                         f"({s.get('date')}): {s.get('rationale')}")
+        lines.append("")
+    if build["absorbed"]:
+        lines += ["## Absorbed under document sign-off (§3a.1)", "",
+                  "No source speaks to these, and their document is product-authored. "
+                  "A contradiction is never absorbed.", ""]
+        for a in build["absorbed"]:
+            lines.append(f"- `{a.get('doc')}` — {a.get('claim')}")
+        lines.append("")
     return "\n".join(lines)

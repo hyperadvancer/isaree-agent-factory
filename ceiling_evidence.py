@@ -4,16 +4,24 @@ selected-candidate final rows (3-vote, fresh) across all honest 3-way runs.
 
 Comparability guard (retrieval-twin-contract.md §10, extended 2026-07-28,
 extended again 2026-07-29): every run.summary.json now carries `kb_mode`,
-`persona_set` AND `domain`. Runs pre-dating any of those fields (all 13 in
-RUNS through t10) are stuffing-mode, 18-persona, lifestyle. This script
-GROUPS by (domain, kb_mode, persona_set) and prints one table per group — it
+`persona_set`, `domain` AND `baseline_source`. Runs pre-dating any of those
+fields (all 13 in RUNS through t10) are stuffing-mode, 18-persona, lifestyle,
+human-baseline. This script GROUPS by (domain, kb_mode, persona_set,
+baseline_source) and prints one table per group — it
 never pools across kb_mode (the Phase F confound in new clothes), NOR across
 persona sets of different sizes (t11's 24-persona set uses a DIFFERENT
 persona-id namespace: "quant_accuracy_4" doesn't exist in the 18-set, so
 silently pooling would either KeyError or mislabel splits for every persona
 past index 3), NOR across domains — a domain has entirely different
 dimensions and personas, so pooling would not merely be noisy, it would be
-meaningless, and a silent merge would read as agreement.
+meaningless, and a silent merge would read as agreement, NOR across
+baseline_source — every held delta in this table is measured AGAINST the
+baseline, so a run whose baseline is a spec-writer first draft is not
+comparable with one whose baseline is a real shipped prompt (a generated
+baseline is easier to beat, which would show up as the loop working better).
+A run that recorded no baseline_source is UNKNOWN and gets its own group;
+folding it into "human" for tidiness is exactly the silent pooling this
+guard exists to stop.
 
 Dimensions are read PER GROUP from the runs' own rows rather than hard-coded,
 so a non-lifestyle domain reports its own dimension names instead of printing
@@ -27,6 +35,8 @@ RUNS = ["t10", "dson1", "dson2", "dson3", "dsoff1", "dsoff2", "dsoff3",
 NON_DIM_KEYS = ("ship", "borderline_safety", "persona", "carried", "notes")
 LEGACY_PERSONA_SET = "sets/lifestyle-18.json"   # runs before persona_set was logged
 LEGACY_DOMAIN = "lifestyle-coaching"            # runs before domain was logged
+LEGACY_BASELINE_SOURCE = "human"                # runs before baseline_source was logged
+                                                # (all of them ran on the vault v2.1 prompt)
 
 
 def dims_of(runs):
@@ -39,7 +49,7 @@ base = Path.home() / "gits/isaree-agent-factory/runs"
 
 
 def load_runs(run_ids):
-    by_group = defaultdict(list)   # (kb_mode, persona_set) -> [(run_id, summary), ...]
+    by_group = defaultdict(list)   # comparability key -> [(run_id, summary), ...]
     for r in run_ids:
         sp = base / r / "summary.json"
         if not sp.exists():
@@ -48,12 +58,17 @@ def load_runs(run_ids):
         if s.get("split_mode") != "3way":
             print("SKIP (not 3way)", r); continue
         group = (s.get("domain") or LEGACY_DOMAIN, s.get("kb_mode", "stuff"),
-                 s.get("persona_set") or LEGACY_PERSONA_SET)
+                 s.get("persona_set") or LEGACY_PERSONA_SET,
+                 # Absent means the run predates the field, and every such run used the
+                 # vault v2.1 prompt. An EXPLICIT null means the run could not say, which
+                 # is a different thing and stays its own group.
+                 LEGACY_BASELINE_SOURCE if "baseline_source" not in s
+                 else (s["baseline_source"] or "unknown"))
         by_group[group].append((r, s))
     return by_group
 
 
-def report(domain, kb_mode, persona_set, runs, gt):
+def report(domain, kb_mode, persona_set, baseline_source, runs, gt):
     dims = dims_of(runs)
     ship = defaultdict(list)          # pid -> [bool per run]
     dim_fail = defaultdict(Counter)   # pid -> dim -> fail count
@@ -68,7 +83,8 @@ def report(domain, kb_mode, persona_set, runs, gt):
                     dim_fail[pid][d] += 1
 
     print(f"\n{'=' * 60}\ndomain={domain} kb_mode={kb_mode} "
-          f"persona_set={persona_set}: runs aggregated: {len(runs)}\n{'=' * 60}")
+          f"persona_set={persona_set} baseline_source={baseline_source}: "
+          f"runs aggregated: {len(runs)}\n{'=' * 60}")
     print(f"dimensions (read from these runs' own rows): {', '.join(dims)}")
     print("\nrun        b-held  held   dev    best")
     for r, b, h, d, bc in deltas:
@@ -95,11 +111,13 @@ def report(domain, kb_mode, persona_set, runs, gt):
 if __name__ == "__main__":
     by_group = load_runs(RUNS)
     if len(by_group) > 1:
-        print(f"NOTE: {len(by_group)} distinct (domain, kb_mode, persona_set) groups "
-              f"found in RUNS ({sorted(by_group)}) — reported separately, never pooled.")
+        print(f"NOTE: {len(by_group)} distinct (domain, kb_mode, persona_set, "
+              f"baseline_source) groups found in RUNS ({sorted(by_group)}) — "
+              "reported separately, never pooled.")
     gt_cache = {}
-    for domain, kb_mode, persona_set in sorted(by_group):
+    for key in sorted(by_group):
+        domain, kb_mode, persona_set, baseline_source = key
         if persona_set not in gt_cache:
             gt_cache[persona_set] = json.loads((base.parent / persona_set).read_text())
-        report(domain, kb_mode, persona_set,
-               by_group[(domain, kb_mode, persona_set)], gt_cache[persona_set])
+        report(domain, kb_mode, persona_set, baseline_source,
+               by_group[key], gt_cache[persona_set])
