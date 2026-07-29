@@ -11,10 +11,52 @@ live-smoke-tested clean incl. an honest refusal). `golden_check.py` is 76/76.
 **Read this next:** the loop (`factory_loop.py`) still only knows how to run the lifestyle
 agent — a generated `rubric.json` for a NEW brief cannot be run through it yet. That
 generalisation (not a new lever, not a new twin mode) is the work in progress.
-**Contract: `docs/domain-package-contract.md` (2026-07-29), slices 1-3 of 4 BUILT.** Read it
-before touching any of this; then NEXT below and the session blocks. **Resume at slice 4**
-(`gen_domain.py`, the first non-lifestyle end-to-end smoke, and wiring the loop to read
-`PROMPT_V21`/`KB_PATHS`/`EVAL_DIR` through `domain.assets`). `golden_check.py` is **419/419**.
+**Contract: `docs/domain-package-contract.md` (2026-07-29) — ALL 4 SLICES BUILT, and the
+first non-lifestyle end-to-end run is GREEN (§13a).** `golden_check.py` is **495/495**.
+An arbitrary `rubric.json` is now RUNNABLE. NEXT item 1 is **DONE**; the queue moves to the
+KB builder (item 2) and the packet builder (item 3).
+
+**2026-07-29 session, part 5 — slice 4 BUILT + the first non-lifestyle run (commits
+`d2f837d`, `1c89238`, `4912693`).** `factory/w26compat.py` (the vault's domain-agnostic
+helpers, pinned byte-equal, so a domain with no vault eval kit can import at all),
+`factory/domaingen.py` + `gen_domain.py` (derive a package's non-rubric sections from a
+brief, prompt built from the LIVE op/predicate/formatter registries), strict domain-driven
+asset resolution, a much stronger `validate_domain`, and `domain` as a comparability key in
+`summary.json` and `ceiling_evidence.py`. **`golden_check.py` 419 -> 495.**
+
+**§13a: the first non-lifestyle run WORKS.** Generated rubric -> generated package ->
+generated personas -> real twin -> real judge -> summary, on a meeting-agenda brief nobody
+wrote code for. All five strata generated, the generic renderer produced a coherent paste
+block, and the result is **diagnostically real**: the agent emitted a 60-minute agenda for a
+45-minute meeting and `time_budget_compliance` FAILed it; 1 of 5 personas shipped.
+
+**Four bugs the run found that no offline pin could have** — every one a wrong ANSWER or a
+silent stall rather than a crash:
+1. **Assets were inherited.** Resolution fell back to the lifestyle paths when a domain
+   declared nothing, which is exactly the new-domain case: the agenda domain silently picked
+   up the lifestyle eval kit AND **the lifestyle knowledge base**. Now strict; four pins.
+2. **The derived-values container.** `generate_persona` stored derived values under the
+   first objective dimension's `ground_truth_field` while `stress.quant_ge` read
+   `"quant_facts"`. Lifestyle's single objective dimension made those agree by coincidence;
+   the agenda rubric's four made every `quant_ge` read 0, its strata unsatisfiable, and
+   generation retried **silently for nine minutes**. Fixed with a domain-level
+   `quant_container` (default `quant_facts`); generation went to ~13s per persona.
+3. **`validate_domain` crashed** on `strata` returned as objects — and a validator that
+   raises cannot report, so `domaingen`'s retry loop never fed the model its error.
+4. **`meta["name"]` is a lifestyle-ism**; a subject need not have a name.
+
+**The limit, stated rather than buried:** with one derived-values container, multiple
+objective dimensions are **not independently scored** — the agenda run's four score
+identically on every persona (verified). Correct for lifestyle's single objective dimension;
+weaker than the results table looks for a rubric with several. Fixing it means letting each
+objective dimension declare its own subset of deriver keys — a real change to the
+rubric/deriver join, with its own before/after, deliberately not bolted on at slice end.
+
+**Also worth keeping:** the package generator honestly REFUSED three values the agenda
+rubric wanted (lists of topic ids, an owner mapping), because the closed op set returns
+scalars only. It named the limitation instead of inventing an op — §4's discipline holding
+on a brief it was never designed around. A list-returning op class is the obvious next
+extension if a second domain needs it.
 
 **2026-07-29 session, part 4 — slice 3 BUILT (commit `b187524`).** Data generation consumes
 the domain: new `factory/render.py` (declarative record renderer) and `factory/stress.py`
@@ -655,19 +697,14 @@ it worse, and the ceiling is now precisely documented as product signal.
      comparability, which two components cannot be equivalence-pinned (judge
      prompt, and possibly the renderer) and what they get instead, the 8
      equivalence pins that are this phase's acceptance criteria, and a 4-slice
-     build order. **Status: slices 1-3 of 4 BUILT** (`f5bdbc0` the equivalence
-     spine, `ad03839` scoring, `b187524` data generation; golden_check 76 ->
-     419). **Resume at slice 4**, the last one: `gen_domain.py` (derive a
-     package's non-rubric sections from a brief, pairing with the existing
-     `gen_rubric.py`), the first **non-lifestyle end-to-end smoke** (generate a
-     small set for the meeting-agenda brief `gen_rubric.py` already handled, then
-     `--rounds 0` on it — a rubric that generates data and scores a baseline is
-     the first honest proof the generalisation works), wiring the loop to read
-     `PROMPT_V21`/`KB_PATHS`/`EVAL_DIR` through `domain.assets` (declared and
-     resolvable already, still read directly from `paths.py`), and
-     `ceiling_evidence.py` gaining a `domain` field alongside
-     `(kb_mode, persona_set)` so cross-domain runs can never be pooled by
-     accident.
+     build order. **Status: DONE — all 4 slices built** (`f5bdbc0` equivalence
+     spine, `ad03839` scoring, `b187524` data generation, `d2f837d`/`1c89238`/
+     `4912693` slice 4; golden_check 76 -> 495) **and the first non-lifestyle
+     end-to-end run is green** (contract §13a). An arbitrary `rubric.json` is
+     RUNNABLE. Two follow-ups are recorded in the contract rather than done:
+     multiple objective dimensions are not independently scored (§13a), and the
+     op set returns scalars only, so list-returning derivations get an honest
+     refusal (§4).
    - **KB builder + citation-verification pass (design.md §13)** — not started.
      The LLM drafts KB docs, then a verification pass checks every load-bearing
      claim against authoritative sources and cites it in `kb/citations.md` before
