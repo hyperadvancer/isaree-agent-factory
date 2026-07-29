@@ -81,25 +81,39 @@ def main():
         print(f"\ndrafting {len(docs)} of the planned documents")
 
     total_claims = total_load_bearing = 0
+    failed = []
     for doc in docs:
-        print(f"\ndrafting {doc['filename']} ...")
-        text = draft_document(brief, doc, model=args.model)
-        (out_dir / doc["filename"]).write_text(DRAFT_BANNER + text)
-        for warning in draft_warnings(text, doc["filename"]):
-            print(f"  WARNING: {warning}")
+        print(f"\ndrafting {doc['filename']} ...", flush=True)
+        # Each document is isolated. A document that will not classify is a real failure and
+        # must not ship, but killing the run discards every OTHER document already paid for --
+        # which is what happened on the first three-document run. Fail this one, keep going,
+        # report at the end, exit non-zero.
+        try:
+            text = draft_document(brief, doc, model=args.model)
+            (out_dir / doc["filename"]).write_text(DRAFT_BANNER + text)
+            for warning in draft_warnings(text, doc["filename"]):
+                print(f"  WARNING: {warning}")
 
-        claims = classify_claims(text, doc, model=args.model)
+            claims = classify_claims(text, doc, model=args.model)
+        except RuntimeError as exc:
+            print(f"  FAILED: {exc}")
+            failed.append(doc["filename"])
+            continue
         stem = doc["filename"].removesuffix(".md")
         (out_dir / f"{stem}.claims.json").write_text(json.dumps(claims, indent=2) + "\n")
         load_bearing = load_bearing_claims(claims)
         total_claims += len(claims)
         total_load_bearing += len(load_bearing)
         print(f"  {len(text.split())} words, {len(claims)} claims, "
-              f"{len(load_bearing)} load-bearing -> {out_dir / doc['filename']}")
+              f"{len(load_bearing)} load-bearing -> {out_dir / doc['filename']}", flush=True)
 
+    if failed:
+        print(f"\n{len(failed)} document(s) could not be classified and have NO claims file, "
+              f"so they cannot be verified or shipped: {failed}")
     print(f"\n{total_claims} claims total, {total_load_bearing} needing a source.")
     print(f"UNVERIFIED: none of this may enter a KB until verify_kb.py has sourced "
           f"those {total_load_bearing} claims (contract §7).")
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

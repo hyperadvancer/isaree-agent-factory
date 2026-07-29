@@ -1852,6 +1852,44 @@ def _kbdraft_pins(checked, failures):
     if kd.validate_claims(rewrapped, DOC):
         failures.append("a quote rewrapped across a line break was rejected")
 
+    # --- the two sentence-splitting defects the third live drafting run exposed ------
+    # Both are markdown/typography leaking into what counts as a "sentence", and both made
+    # the sweep demand a unit no natural quote could contain -- so the classifier failed
+    # three attempts and took the whole run down with it.
+    checked += 1
+    bold_lead = "**No fixed rotation.** The two nudges are chosen fresh each week."
+    got = kd.numeric_sentences(bold_lead)
+    if any("No fixed rotation" in s for s in got):
+        failures.append(f"a bold lead-in was glued onto the sentence after it, because the "
+                        f"full stop inside the closing marker has no space after it: {got}")
+    checked += 1
+    if not any(s.startswith("The two nudges") for s in got):
+        failures.append(f"the sentence after a bold lead-in was not recovered: {got}")
+    checked += 1
+    quoted_end = 'Do not rotate to "give each one a turn." A week with two patterns works.'
+    got = kd.numeric_sentences(quoted_end)
+    if not any(s.startswith("A week with two") for s in got):
+        failures.append(f"a closing quote between the full stop and the space stopped the "
+                        f"split, running two sentences together: {got}")
+    # ...and the coverage check must be markup-insensitive on BOTH sides, or a claim that
+    # quotes the prose without its bold markers is rejected for a formatting detail.
+    checked += 1
+    # The markers must sit INSIDE the sentence for this to discriminate: with them at the
+    # front, plain substring matching succeeds either way. Models bold numbers routinely.
+    doc_md = "Aim for **two** nudges each week."
+    errs = kd.validate_claims([{"claim_id": "n#1", "claim": "Two nudges are chosen weekly.",
+                                "quote": "Aim for **two** nudges each week.",
+                                "kind": "method", "why": "structure"}], doc_md)
+    if errs:
+        failures.append(f"the coverage sweep compared a markup-stripped sentence against a "
+                        f"quote that still carried its markers: {errs}")
+    # The VERBATIM gate stays strict, though -- it is the other gate and compares raw text.
+    checked += 1
+    if not any("does not appear in the document" in e for e in kd.validate_claims(
+            [{"claim_id": "n#1", "claim": "x", "quote": "Aim for **three** nudges each week.",
+              "kind": "method", "why": "y"}], doc_md)):
+        failures.append("loosening the sweep also loosened the verbatim-quote gate")
+
     # ---- which documents get drafted ------------------------------------------------
     # This exists for a CORRECTNESS reason, not cost: claim_ids embed the document name, and
     # a signed-off stipulation is keyed to a claim_id (contract §3a), so a run that renames

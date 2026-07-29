@@ -73,7 +73,18 @@ _CITATION_SHAPES = (
     (re.compile(r"\([A-Z][A-Za-z.&\s-]{1,40},\s*(19|20)\d{2}[a-z]?\)"), "an author-year citation"),
 )
 
-_SENTENCE_SPLIT = re.compile(r"(?<=[.!?:])\s+")
+# A closing quote or bracket may sit between the full stop and the space. Without this the
+# splitter runs two sentences together, and the sweep then demands a "sentence" no natural
+# quote will ever contain: `...to "give each one a turn." A week with two strong patterns...`
+# became one unquotable unit. Found by the third live drafting run.
+_SENTENCE_SPLIT = re.compile(r"(?<=[.!?:])[\"'”’)\]]*\s+")
+
+# Inline markdown emphasis, stripped BEFORE sentences are split. `**No fixed rotation.** The
+# two nudges are...` has no whitespace after the full stop, so the split never fires and the
+# bold lead-in is glued onto the sentence after it. Stripping the markers first turns it back
+# into two ordinary sentences. Same class of defect as markdown STRUCTURE leaking into a
+# sentence (see _LEADING_STRUCTURE) -- this is the inline half of it.
+_INLINE_MARKUP = re.compile(r"[*`]+")
 # A leading markdown heading marker or list number is structure, not a claim about the
 # world: "## 3. Sleep" and "1. Keep a routine" must not be read as numeric sentences.
 # Stripped per LINE and before sentence splitting -- splitting first turns the "3." of a
@@ -114,12 +125,22 @@ def numeric_sentences(text: str) -> list:
     stated in the contract rather than implied here."""
     out = []
     for line in (text or "").splitlines():
-        line = _LEADING_STRUCTURE.sub("", line).strip()
+        line = _INLINE_MARKUP.sub("", _LEADING_STRUCTURE.sub("", line)).strip()
         for raw in _SENTENCE_SPLIT.split(line):
             sentence = raw.strip()
             if sentence and _HAS_NUMBER.search(sentence):
                 out.append(sentence)
     return out
+
+
+def sweep_norm(text: str) -> str:
+    """Whitespace- AND markup-insensitive form, used ONLY for the coverage sweep.
+
+    The verbatim-quote gate stays strict and compares against the raw document; this is the
+    other gate, which only asks "was this sentence accounted for". A claim may quote a
+    sentence with or without its surrounding bold markers and mean the same thing, so
+    demanding agreement on markup there rejects correct answers for a formatting detail."""
+    return kb._norm(_INLINE_MARKUP.sub("", text or ""))
 
 
 # --- validators: pure, offline, golden-pinnable -------------------------------------
@@ -228,10 +249,10 @@ def validate_claims(claims, doc_text: str) -> list:
             errs.append(f"{cid}: quote does not appear in the document; a claim must be "
                         "quoted from what was actually drafted, not restated")
 
-    quoted = " \x1e ".join(kb._norm(c.get("quote") or "")
+    quoted = " \x1e ".join(sweep_norm(c.get("quote") or "")
                            for c in claims if isinstance(c, dict))
     for sentence in numeric_sentences(doc_text):
-        if kb._norm(sentence) not in quoted:
+        if sweep_norm(sentence) not in quoted:
             errs.append(
                 f"the sentence {sentence[:80]!r} states a number but is not covered by "
                 "any claim. Every numeric sentence must be classified -- as method or an "
