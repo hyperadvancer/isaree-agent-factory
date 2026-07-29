@@ -267,6 +267,36 @@ def validate_stipulation(entry: dict) -> list:
     return errs
 
 
+def declared_documents(domain: dict) -> dict:
+    """Documents the domain declares product-authored (contract §3a.1), by filename."""
+    out = {}
+    for entry in kb.kb_policy(domain).get("product_authored") or []:
+        if isinstance(entry, dict) and entry.get("doc"):
+            out[entry["doc"]] = entry
+    return out
+
+
+def validate_document_stipulation(entry: dict) -> list:
+    """A document sign-off replaces seventeen claim sign-offs, so it owes at least as much:
+    who decided it, when, and why this document is product-authored rather than factual."""
+    errs = []
+    for field in ("doc", "owner", "decided", "rationale"):
+        if not (isinstance(entry.get(field), str) and entry[field].strip()):
+            errs.append(f"product_authored {entry.get('doc') or '?'}: {field} is required")
+    if entry.get("decided") and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(entry["decided"])):
+        errs.append(f"product_authored {entry.get('doc')}: decided must be an ISO date")
+    return errs
+
+
+def product_authored(doc: dict, domain: dict):
+    """Returns (entry, error) for a document declared product-authored, else (None, None)."""
+    entry = declared_documents(domain).get((doc or {}).get("filename"))
+    if not entry:
+        return None, None
+    errs = validate_document_stipulation(entry)
+    return (None, "; ".join(errs)) if errs else (entry, None)
+
+
 def stipulation_for(claim: dict, domain: dict):
     """Rung 0. Returns (record, error).
 
@@ -536,6 +566,28 @@ def verify_document(doc: dict, claims, corpus, domain: dict, judge=None, model=N
                     for c in claims if c.get("load_bearing")]
     unique, duplicates = dedup_claims(load_bearing)
     dispositions = [verify_claim(c, corpus, domain, judge, model, ledger) for c in unique]
+
+    # Contract §3a.1. A document declared product-authored absorbs claims that came back
+    # `absent` -- nothing in the corpus speaks to them, because the document is this
+    # product's own content. It does NOT absorb `contradicts`: a blanket sign-off may
+    # swallow silence, never conflict with a source. The first real build asserted a
+    # sex-differentiated weekly alcohol limit the NHS abandoned in 2016 and was caught as
+    # `contradicts`; if a document sign-off could hide that, this feature would make the
+    # system less safe than what it replaced.
+    authored, authored_err = product_authored(doc, domain)
+    absorbed = []
+    if authored_err:
+        dispositions.append({"action": "error", "claim_id": doc_name, "reason": authored_err})
+    elif authored:
+        kept = []
+        for d in dispositions:
+            if d["action"] == "removed" and d.get("verdict") == "absent":
+                absorbed.append({"claim_id": d.get("claim_id"), "claim": d.get("claim"),
+                                 "doc": doc_name, "why_absent": d.get("reason")})
+            else:
+                kept.append(d)
+        dispositions = kept
+
     removed = [d for d in dispositions if d["action"] == "removed"]
     errors = [d for d in dispositions if d["action"] == "error"]
     citations, merged = collapse_citations([d["record"] for d in dispositions
@@ -551,6 +603,8 @@ def verify_document(doc: dict, claims, corpus, domain: dict, judge=None, model=N
         "citations_merged": merged,
         "stipulations": [d["record"] for d in dispositions if d["action"] == "stipulated"],
         "removed": removed,
+        "product_authored": authored,
+        "absorbed": absorbed,
         "contradictions": [d for d in removed if d.get("verdict") == "contradicts"],
         "errors": errors,
         "refused": bool(errors),
@@ -561,8 +615,12 @@ def purpose_at_risk(result: dict) -> bool:
     """Rung 5's trigger, kept deterministic and deliberately blunt: if a document lost
     every load-bearing claim it had, it can no longer be covering a purpose that needed
     them. A softer "does it still serve its purpose" reading is a judged question and is
-    NOT decided here — this is the floor, not the ceiling."""
-    return result["load_bearing"] > 0 and not result["citations"] and not result["stipulations"]
+    NOT decided here — this is the floor, not the ceiling.
+
+    A product-authored document (§3a.1) whose claims were ABSORBED still covers its purpose:
+    its content is intact and signed off, it simply carries an owner rather than citations."""
+    return (result["load_bearing"] > 0 and not result["citations"]
+            and not result["stipulations"] and not result.get("absorbed"))
 
 
 def build_kb(documents, corpus, domain: dict, judge=None, model=None, ledger=None) -> dict:
@@ -581,6 +639,7 @@ def build_kb(documents, corpus, domain: dict, judge=None, model=None, ledger=Non
         "documents": results,
         "citations": [c for r in results for c in r["citations"]],
         "stipulations": [s for r in results for s in r["stipulations"]],
+        "absorbed": [a for r in results for a in r["absorbed"]],
         "contradictions": [c for r in results for c in r["contradictions"]],
         "removed": [x for r in results for x in r["removed"]],
         "refused_documents": [r["doc"] for r in refused],
@@ -597,6 +656,7 @@ def build_report(build: dict) -> str:
     lines = ["# KB build report", ""]
     lines.append(f"**Result:** {'SHIPS' if build['ships'] else 'FAILED'}   "
                  f"| {len(build['citations'])} cited, {len(build['stipulations'])} stipulated, "
+                 f"{len(build['absorbed'])} absorbed under document sign-off, "
                  f"{len(build['removed'])} removed   | judge: {build['judge_backend']}")
     lines.append("")
     if build["refused_documents"]:
@@ -618,6 +678,23 @@ def build_report(build: dict) -> str:
             lines.append(f"- **{s['claim_id']}** — {s['claim']}")
             lines.append(f"  - owner: {st['owner']} ({st['decided']}) — {st['rationale']}")
         lines.append("")
+    if build["absorbed"]:
+        # Itemised, never summarised: "17 claims absorbed" tells an owner nothing, and a
+        # sign-off they cannot audit is not a control (§3a.1).
+        lines += ["## Absorbed under document sign-off (§3a.1) — READ THESE", "",
+                  "No source speaks to these claims, and their document is declared "
+                  "product-authored, so they ship on their owner's sign-off rather than a "
+                  "citation. Nothing here was contradicted by a source; a contradiction is "
+                  "never absorbed.", ""]
+        for doc_result in build["documents"]:
+            if not doc_result["absorbed"]:
+                continue
+            entry = doc_result["product_authored"] or {}
+            lines.append(f"**`{doc_result['doc']}`** — {entry.get('owner')} "
+                         f"({entry.get('decided')}): {entry.get('rationale')}")
+            for a in doc_result["absorbed"]:
+                lines.append(f"  - {a['claim']}")
+            lines.append("")
     if build["removed"]:
         lines += ["## Removed claims", ""]
         for r in build["removed"]:

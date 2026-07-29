@@ -144,6 +144,46 @@ than shipping it uncited, because the sign-off makes it look checked.
 human who decided it is a *stronger* control than a citation, not a weaker one. And it removes
 the pressure to weaken a safety rule until some source agrees with it.
 
+### 3a.1 Document-level stipulation (DECIDED 2026-07-29, after the first real build)
+
+Some whole documents are product-authored. The first real build produced two: an output-format
+guide ("at most three watch items, exactly two nudges") and a vetted phrase bank ("try parking a
+little further away"). Nothing in either is a statement about the world; both are *this is how our
+agent writes*, and no publisher will ever state any of it. Per-claim sign-off does not fit them:
+declaring seventeen individual stipulations for a phrase bank is box-ticking, not review.
+
+So a domain may declare a DOCUMENT as product-authored, with the same owner / decided / rationale
+a claim stipulation carries. **The document's claims still run the full ladder.** What changes is
+only what happens at the bottom of it:
+
+| Verdict | In an ordinary document | In a product-authored document |
+|---|---|---|
+| `supports` | cited | **cited** (unchanged) |
+| `partial` | rewritten down, re-verified | **rewritten down, re-verified** (unchanged) |
+| `contradicts` | removed + reported | **removed + reported (UNCHANGED — never absorbed)** |
+| `absent` | removed | **absorbed under the document's sign-off** |
+
+**The `contradicts` row is the whole safety argument and is not negotiable.** A blanket sign-off
+may absorb *silence* — no source speaks to this — but it must never absorb *conflict*. On the
+first real build the drafting model asserted a sex-differentiated weekly alcohol limit that the
+NHS abandoned in 2016; that was caught as `contradicts`. If document-level sign-off could swallow
+it, this feature would have made the system less safe than the thing it replaced, which is the
+opposite of why it exists.
+
+**Absorption is listed, not summarised.** Every absorbed claim appears individually in the build
+report under the owner's name. A sign-off the owner cannot audit is not a control, and "17 claims
+absorbed" tells them nothing; the seventeen sentences do.
+
+**It is still a human act.** A model may not declare a document product-authored any more than it
+may declare a claim stipulated. The declaration is hand-written in the domain package.
+
+**Deliberately left for later (this is a proof of concept):** nothing yet prevents an owner from
+declaring a document product-authored that is *not* — one full of medical claims that simply
+happen to be unsourceable. The controls against that today are the `contradicts` rule above, the
+itemised report, and the fact that a human signs it. A tighter gate (per-kind limits, a cap on
+absorption) is a fine-tuning question once there is evidence about how the feature is actually
+used, and adding it now would be guessing.
+
 ## 4. The core fork: how to verify without the model marking its own homework
 
 Three options, and the choice matters more than anything else here.

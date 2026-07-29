@@ -1536,6 +1536,73 @@ def _kbfetch_store_pins(checked, failures, dom):
         failures.append("a refused fetch still wrote to the source store; the store must "
                         "only ever hold sources a citation may legally use")
 
+    # ---- supplied material (§5's relaxed non-health branch) ------------------------
+    # The one place the publisher allowlist does not apply, so its GATES are what matter:
+    # a health domain must be refused outright, and supplied material must never be
+    # recorded as though it had been fetched from a publisher.
+    supplied = kb.SOURCE_STORE / "brief.md"
+    supplied.write_text(
+        "Agendas are written for a 45-minute weekly team meeting. Every item carries an "
+        "owner and a time box in minutes, and the sum of the time boxes must not exceed "
+        "the meeting length. Leave 5 minutes at the end for actions.\n", encoding="utf-8")
+    health_dom = {"rubric": {"health_related": True}, "kb": {"allowlist": ["NHS"]}}
+    nonhealth_dom = {"rubric": {"health_related": False},
+                     "kb": {"source_rationale": "no guideline publisher exists"}}
+    checked += 1
+    src, err = kbfetch.ingest_supplied(supplied, "brief", domain=health_dom)
+    if src is not None or "non-health" not in (err or ""):
+        failures.append(f"a HEALTH domain ingested supplied material, bypassing the "
+                        f"allowlist entirely: {err}")
+    was = kb.HEALTH_ONLY
+    try:
+        kb.HEALTH_ONLY = False      # the branch only exists behind the human override
+        checked += 1
+        src, err = kbfetch.ingest_supplied(supplied, "brief", domain=nonhealth_dom,
+                                           today="2026-07-29", now="2026-07-29T18:00:00Z")
+        if err or not src:
+            failures.append(f"a non-health domain could not ingest supplied material: {err}")
+        else:
+            checked += 1
+            prov = kbfetch.read_provenance(src["sha256"])
+            if prov.get("source_kind") != "supplied" or not kbfetch.is_supplied(prov):
+                failures.append("supplied material was not recorded as supplied; an auditor "
+                                "could not tell it from a fetched publisher source")
+            checked += 1
+            if not src["url"].startswith("file://"):
+                failures.append(f"supplied material claimed a web url: {src['url']}")
+            checked += 1
+            ok, reason = kb.verify_span(
+                {"span": "the sum of the time boxes must not exceed the meeting length",
+                 "source": {"sha256": src["sha256"]}})
+            if not ok:
+                failures.append(f"a span could not be verified against supplied material, "
+                                f"so no citation could ever rest on it: {reason}")
+        (kb.SOURCE_STORE / "thing.pdf").write_bytes(b"%PDF-1.7 not really")
+        for label, name, needle in (("a file that does not exist", "nope.md", "no such file"),
+                                    ("an unsupported file type", "thing.pdf", "cannot ingest")):
+            checked += 1
+            got, err = kbfetch.ingest_supplied(kb.SOURCE_STORE / name, "brief",
+                                               domain=nonhealth_dom)
+            if got is not None or needle not in (err or ""):
+                failures.append(f"ingest_supplied accepted {label}: {err}")
+        checked += 1
+        tiny = kb.SOURCE_STORE / "tiny.md"
+        tiny.write_text("Too short.\n", encoding="utf-8")
+        got, err = kbfetch.ingest_supplied(tiny, "brief", domain=nonhealth_dom)
+        if got is not None or "readable text" not in (err or ""):
+            failures.append(f"ingest_supplied accepted a near-empty file: {err}")
+    finally:
+        kb.HEALTH_ONLY = was
+    checked += 1
+    # A DIFFERENT url on purpose: fetching NHS_URL again would add an observation and break
+    # the event-count pin further down, which is a real coupling worth not creating.
+    fetched, _e = kbfetch.fetch_source("https://www.nhs.uk/live-well/kind-marker/", "NHS",
+                                       domain=dom, fetcher=_stub_fetcher(),
+                                       today="2026-07-29", now="2026-07-29T10:00:00Z")
+    if kbfetch.read_provenance(fetched["sha256"]).get("source_kind") != "fetched":
+        failures.append("a fetched source is not marked as fetched, so 'not supplied' would "
+                        "be only an absence rather than something the record states")
+
     # ---- re-fetch detection --------------------------------------------------------
     # The pure decision first, so all five outcomes are pinned including the two that a
     # live sequence cannot easily produce.
@@ -2349,6 +2416,76 @@ def _ladder_pins(checked, failures, dom):
             doc, [{"claim_id": "m", "claim": "Open with the wins.", "load_bearing": False}],
             corpus, dom, judge=_stub_judge("absent"))):
         failures.append("a method-only document was wrongly refused for having no citations")
+
+    # ---- §3a.1: document-level sign-off, and the rule that keeps it safe -----------
+    authored_dom = {**dom, "kb": {**dom["kb"], "product_authored": [
+        {"doc": "phrases.md", "owner": "Bart Collet", "decided": "2026-07-29",
+         "rationale": "a vetted phrase bank; its content is ours, not a publisher's"}]}}
+    phrase_doc = {"filename": "phrases.md", "purpose": "Bank of vetted nudge phrasings."}
+    phrase_claim = {"claim_id": "ph#walk", "load_bearing": True, "kind": "recommendation",
+                    "claim": "Parking further away nudges daily movement up a little."}
+
+    # `absent` is absorbed, and the document still ships.
+    checked += 1
+    res = kv.verify_document(phrase_doc, [phrase_claim], corpus, authored_dom,
+                             judge=_stub_judge("absent"))
+    if len(res["absorbed"]) != 1 or res["removed"] or kv.purpose_at_risk(res):
+        failures.append(f"a product-authored document did not absorb an unsourceable claim, "
+                        f"or was refused anyway: absorbed={res['absorbed']}, "
+                        f"removed={res['removed']}")
+    # THE safety pin: `contradicts` is NEVER absorbed. A blanket sign-off may swallow
+    # silence; it must never swallow conflict with a source. The first real build caught a
+    # sex-differentiated alcohol limit the NHS abandoned in 2016 exactly this way.
+    checked += 1
+    # Uses a RETRIEVABLE claim on purpose: a claim with no candidate passage short-circuits
+    # to `absent` before the judge is asked, so a phrase-bank claim here would have tested
+    # nothing. Mutation testing would have caught that; the first draft of this pin had it.
+    res = kv.verify_document(phrase_doc, [{**phrase_claim, "claim": claim["claim"]}], corpus,
+                             authored_dom, judge=_stub_judge("contradicts", SPAN))
+    if res["absorbed"] or len(res["contradictions"]) != 1:
+        failures.append("a document sign-off absorbed a CONTRADICTED claim; that would make "
+                        "the feature less safe than what it replaced")
+    # A claim that verifies still cites normally inside a product-authored document.
+    checked += 1
+    res = kv.verify_document(phrase_doc, [{**phrase_claim, "claim": claim["claim"]}], corpus,
+                             authored_dom, judge=_stub_judge("supports", SPAN))
+    if len(res["citations"]) != 1 or res["absorbed"]:
+        failures.append("a verifiable claim inside a product-authored document was absorbed "
+                        "instead of cited")
+    # Only a HUMAN may declare it, and the declaration owes owner/date/rationale.
+    for label, entry, needle in (
+            ("no owner", {"doc": "phrases.md", "decided": "2026-07-29", "rationale": "r"}, "owner"),
+            ("no rationale", {"doc": "phrases.md", "owner": "B", "decided": "2026-07-29"},
+             "rationale"),
+            ("a non-ISO date", {"doc": "phrases.md", "owner": "B", "decided": "July",
+                                "rationale": "r"}, "ISO")):
+        checked += 1
+        if not any(needle in e for e in kv.validate_document_stipulation(entry)):
+            failures.append(f"a document sign-off with {label} was accepted")
+    checked += 1
+    bad_authored = {**dom, "kb": {**dom["kb"], "product_authored": [
+        {"doc": "phrases.md", "owner": "", "decided": "2026-07-29", "rationale": "r"}]}}
+    res = kv.verify_document(phrase_doc, [phrase_claim], corpus, bad_authored,
+                             judge=_stub_judge("absent"))
+    if res["absorbed"] or not res["errors"]:
+        failures.append("a document sign-off missing its owner still absorbed claims; the "
+                        "declaration must be validated where it is USED, not only in "
+                        "isolation")
+    checked += 1
+    if kv.product_authored({"filename": "not-declared.md"}, authored_dom) != (None, None):
+        failures.append("an undeclared document was treated as product-authored")
+    # An undeclared document is unaffected: absorption must not leak across documents.
+    checked += 1
+    res = kv.verify_document(doc, [claim], corpus, authored_dom, judge=_stub_judge("absent"))
+    if res["absorbed"] or not kv.purpose_at_risk(res):
+        failures.append("absorption leaked into a document that was never declared")
+    # The report itemises every absorbed claim rather than counting them.
+    checked += 1
+    report = kv.build_report(kv.build_kb([(phrase_doc, [phrase_claim])], corpus, authored_dom,
+                                         judge=_stub_judge("absent")))
+    if "Parking further away" not in report or "Bart Collet" not in report:
+        failures.append("the build report summarised absorbed claims instead of listing them; "
+                        "a sign-off the owner cannot audit is not a control")
 
     checked += 1
     build = kv.build_kb([(doc, [claim])], corpus, dom, judge=_stub_judge("absent"))

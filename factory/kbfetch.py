@@ -359,6 +359,9 @@ def fetch_observation(url: str, publisher: str, domain: dict = None, title: str 
     observation = {
         "sha256": sha,
         "raw_sha256": hashlib.sha256(raw).hexdigest(),
+        # Marked explicitly rather than left implicit: "supplied" and "fetched" must be
+        # distinguishable by what the record SAYS, not by which field happens to be missing.
+        "source_kind": "fetched",
         "url": url,
         "final_url": final_url,
         "publisher": publisher,
@@ -379,6 +382,82 @@ def fetch_observation(url: str, publisher: str, domain: dict = None, title: str 
     source = {"publisher": publisher, "title": prov["title"], "url": url,
               "fetched": prov["fetched"], "sha256": sha}
     return source, observation, None
+
+
+SUPPLIED_TYPES = {".md": "text/markdown", ".txt": "text/plain",
+                  ".html": "text/html", ".htm": "text/html"}
+
+
+def ingest_supplied(path, publisher: str, domain: dict = None, title: str = None,
+                    today: str = None, now: str = None):
+    """Ingest a LOCAL file as a source, for §5's relaxed non-health branch.
+
+    §5 lets a non-health domain cite "the brief itself or material supplied with it", but
+    until now nothing could: `fetch_source` only speaks HTTPS, so the relaxed branch existed
+    on paper and not in code. This is that path.
+
+    **Two gates, because this is the one place the publisher allowlist does not apply.** A
+    health-related domain is refused outright: §5 requires guideline-class publishers there,
+    and a local file has no publisher to check. And reaching the non-health branch at all
+    already needs `FACTORY_ALLOW_NON_HEALTH=1` (paths.HEALTH_ONLY). So this cannot become a
+    way around the allowlist; it is only reachable where the allowlist was already relaxed
+    by an explicit human decision.
+
+    **Supplied material is recorded as a different KIND of thing, never blurred with a
+    fetched one.** `source_kind` is `"supplied"` here and `"fetched"` in `fetch_source`, so
+    an auditor reading a citation can always tell "this came from a file Bart handed us"
+    apart from "this came from the NHS". They are not equal evidence and the record must not
+    pretend otherwise."""
+    if kb._is_health(domain):
+        return None, ("supplied material is only available on §5's relaxed non-health "
+                      "branch; a health-related domain must cite an allowlisted publisher. "
+                      "This path exists so a non-health domain can cite the brief or "
+                      "material handed to it, never as a way around the allowlist")
+    path = Path(path)
+    if not path.is_file():
+        return None, f"no such file: {path}"
+    suffix = path.suffix.lower()
+    if suffix not in SUPPLIED_TYPES:
+        return None, (f"cannot ingest {suffix or 'a file with no extension'}; supported: "
+                      f"{sorted(SUPPLIED_TYPES)}")
+    raw = path.read_bytes()
+    if len(raw) > MAX_SOURCE_BYTES:
+        return None, f"supplied file exceeds the {MAX_SOURCE_BYTES}-byte cap"
+
+    text, doc_title, err = extract_text(raw, SUPPLIED_TYPES[suffix])
+    if err:
+        return None, f"{path}: {err}"
+    if len(kb._norm(text)) < MIN_SOURCE_CHARS:
+        return None, (f"{path} yielded only {len(kb._norm(text))} characters of readable "
+                      f"text (minimum {MIN_SOURCE_CHARS})")
+
+    sha = kb.store_source(text)
+    stamp = now or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    resolved = path.resolve()
+    observation = {
+        "sha256": sha,
+        "raw_sha256": hashlib.sha256(raw).hexdigest(),
+        "source_kind": "supplied",
+        "url": resolved.as_uri(),          # file:// — honest about what it is
+        "final_url": resolved.as_uri(),
+        "publisher": publisher,
+        "title": title or doc_title or path.name,
+        "fetched": today or stamp[:10],
+        "fetched_at": stamp,
+        "http_status": None,
+        "content_type": SUPPLIED_TYPES[suffix],
+        "bytes": len(raw),
+        "extractor": EXTRACTOR_VERSION,
+        "extracted_chars": len(text),
+    }
+    store_provenance(observation)
+    prov = read_provenance(sha)
+    return {"publisher": publisher, "title": prov["title"], "url": observation["url"],
+            "fetched": prov["fetched"], "sha256": sha, "source_kind": "supplied"}, None
+
+
+def is_supplied(prov: dict) -> bool:
+    return (prov or {}).get("source_kind") == "supplied"
 
 
 def classify_refetch(prior: dict, sha256: str, raw_sha256: str) -> str:
