@@ -38,7 +38,9 @@ import urllib.request
 from collections import Counter
 
 from . import kb, kbfetch
-from .paths import (FACTORY_MODEL, JUDGE_MODEL, JUDGE_TEMP, LMSTUDIO_URL)
+from pathlib import Path
+
+from .paths import (FACTORY_MODEL, JUDGE_MODEL, JUDGE_TEMP, LMSTUDIO_URL, REPO)
 
 # Which model answers "does this span support this claim". Default is the paid frontier
 # model: this is a liability gate, and §12a's own reasoning is that step 4 is cheap once
@@ -132,9 +134,19 @@ def validate_sources(domain: dict) -> list:
         if not isinstance(src, dict):
             errs.append(f"kb.sources[{i}] must be an object")
             continue
-        for field in ("publisher", "url", "covers"):
+        # A source is EITHER fetched from a url or supplied as a local path, never both:
+        # they are different kinds of evidence (§5), and a source that claimed both would
+        # leave the record unable to say which one a citation actually rests on.
+        if bool(src.get("url")) == bool(src.get("path")):
+            errs.append(f"kb.sources[{label}]: declare exactly one of url (fetched) or "
+                        "path (supplied with the brief)")
+        for field in ("publisher", "covers"):
             if not (isinstance(src.get(field), str) and src[field].strip()):
                 errs.append(f"kb.sources[{label}]: {field} is required")
+        if src.get("path") and kb._is_health(domain):
+            errs.append(f"kb.sources[{label}]: supplied material is only available on §5's "
+                        "relaxed non-health branch; a health-related domain must cite an "
+                        "allowlisted publisher")
         if src.get("publisher") and src.get("url"):
             ok, reason = kb.verify_publisher(src["url"], src["publisher"], domain)
             if not ok:
@@ -151,8 +163,16 @@ def load_corpus(domain: dict, fetcher=None, today: str = None) -> tuple:
     for src in declared_sources(domain):
         if not isinstance(src, dict):
             continue
-        source, err = kbfetch.fetch_source(src.get("url"), src.get("publisher"),
-                                           domain=domain, fetcher=fetcher, today=today)
+        if src.get("path"):
+            # Supplied with the brief (§5's relaxed branch). Resolved relative to the repo
+            # so a domain package stays portable rather than encoding one machine's layout.
+            path = Path(src["path"])
+            source, err = kbfetch.ingest_supplied(
+                path if path.is_absolute() else REPO / path,
+                src.get("publisher"), domain=domain, today=today)
+        else:
+            source, err = kbfetch.fetch_source(src.get("url"), src.get("publisher"),
+                                               domain=domain, fetcher=fetcher, today=today)
         if err:
             errs.append(f"{src.get('url')}: {err}")
             continue

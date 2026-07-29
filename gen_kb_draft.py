@@ -24,6 +24,8 @@ import json
 import sys
 from pathlib import Path
 
+from factory.domain import load_domain
+from factory.paths import FACTORY_DOMAIN
 from factory.kbdraft import (DRAFT_BANNER, DRAFT_DIR, classify_claims, draft_document,
                              draft_warnings, load_bearing_claims, plan_kb, select_documents)
 
@@ -43,6 +45,8 @@ def main():
                     help="draft only this document (repeatable), e.g. --only sleep.md")
     ap.add_argument("--replan", action="store_true",
                     help="re-plan even if a plan.json already exists (see below)")
+    ap.add_argument("--domain", default=None,
+                    help="domain package, for material supplied with the brief")
     ap.add_argument("--model", default=None, help="override FACTORY_MODEL for these calls")
     args = ap.parse_args()
 
@@ -51,6 +55,30 @@ def main():
 
     out_dir = DRAFT_DIR / args.slug
     out_dir.mkdir(parents=True, exist_ok=True)
+
+    # Material SUPPLIED with the brief is shown to the drafter; fetched guideline sources
+    # are not. The asymmetry is deliberate (see kbdraft.supplied_block): supplied material
+    # IS the authority for its domain, whereas a guideline is what a claim gets checked
+    # AGAINST, and showing it invites paraphrase that then "verifies" because it was copied.
+    supplied = []
+    try:
+        domain = load_domain(args.domain or FACTORY_DOMAIN)
+    except Exception:
+        domain = None
+    if domain:
+        from factory import kb, kbverify as kv
+        for src in kv.declared_sources(domain):
+            if not (isinstance(src, dict) and src.get("path")):
+                continue
+            got, err = kv.load_corpus({"rubric": domain.get("rubric"),
+                                       "kb": {**kb.kb_policy(domain), "sources": [src]}})
+            if err:
+                print(f"  supplied material unavailable: {err}")
+            for source, text in got:
+                supplied.append((source["title"], text))
+        if supplied:
+            print(f"showing the drafter {len(supplied)} supplied source(s): "
+                  f"{[n for n, _t in supplied]}")
 
     # An existing plan is REUSED rather than re-derived, and the reason is correctness, not
     # cost. Planning is a model call, so a second run renames documents; claim_ids embed the
@@ -89,7 +117,7 @@ def main():
         # which is what happened on the first three-document run. Fail this one, keep going,
         # report at the end, exit non-zero.
         try:
-            text = draft_document(brief, doc, model=args.model)
+            text = draft_document(brief, doc, model=args.model, sources=supplied)
             (out_dir / doc["filename"]).write_text(DRAFT_BANNER + text)
             for warning in draft_warnings(text, doc["filename"]):
                 print(f"  WARNING: {warning}")

@@ -474,6 +474,15 @@
   "kb": {
     "source_rationale": "A meeting-agenda drafter has no guideline-class publisher: there is no WHO of scheduling, and demanding one would produce theatre (kb-builder-contract.md section 5). Such a domain may cite the brief itself and material supplied with it. The relaxation covers the PUBLISHER CONSTRAINT ONLY -- no-fabrication, the span check and the budgets all still apply in full -- and it is reachable only under FACTORY_ALLOW_NON_HEALTH=1, the same human-decision gate this fixture already needs to load at all.",
     "_reachability_note": "With the health-only gate ON (the default), validate_kb_policy treats this domain as health-related regardless of its rubric and reports a missing allowlist. That is correct and intended: health_related=false relaxes two protections at once, so it takes a human override to reach this branch.",
+    "sources": [
+      {
+        "publisher": "brief",
+        "path": "domains/agenda/supplied/house-rules.md",
+        "covers": "this team's own agenda working agreements: meeting length, time boxes, item cap, ordering"
+      }
+    ],
+    "_sources_note": "Contract section 5's relaxed branch, made real. A meeting-agenda agent has no guideline publisher, so its sources are material SUPPLIED with the brief rather than fetched from the web. Declared with `path` instead of `url`; ingest_supplied stores it content-addressed exactly like a fetched page, so a citation still has to quote a verbatim span, and the provenance records source_kind 'supplied' so it is never mistaken for a published guideline. This branch is reachable only under FACTORY_ALLOW_NON_HEALTH=1, and a health-related domain declaring a `path` source is a validation error.",
+
     "_no_publisher_domains_note": "Deliberately absent. publisher_domains binds a publisher label to the host a source was FETCHED from; material supplied with the brief is never fetched over HTTP, so declaring hosts for it would be a mapping that never gets consulted -- the theatre contract section 5 warns about. A non-health domain that does cite third-party web sources should declare both an allowlist and publisher_domains like any other."
   },
 

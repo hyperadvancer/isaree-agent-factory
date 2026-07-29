@@ -138,8 +138,20 @@ Operator notes:
 - A claim the classifier flags as an operating decision needs a human: add it to
   `kb.stipulations` with an owner, a date and a rationale. Until you do, the build fails
   naming it — a model may propose a stipulation, only you may declare one.
-- The build report lists every contradiction, every removal and every stipulation awaiting
-  sign-off. Read it before touching the drafts.
+- The build report lists every contradiction, every removal, every stipulation awaiting
+  sign-off, and every claim absorbed under a document sign-off. Read it before touching the
+  drafts.
+- **A whole document can be signed off** when its content is product-authored rather than
+  factual (a style guide, a phrase bank): add it to `kb.product_authored` with an owner, a date
+  and a rationale. Such a document still runs the full ladder — claims that verify are cited,
+  and a claim a source CONTRADICTS is still removed and reported. Only "no source speaks to
+  this" is absorbed, and every absorbed claim is listed in the report so the sign-off is
+  auditable.
+- **Non-health domains can cite material supplied with the brief.** Declare the source with
+  `path` instead of `url` (exactly one of the two). It is stored content-addressed like a
+  fetched page, so a citation still quotes a verbatim span, and the provenance records
+  `source_kind: "supplied"` so it is never mistaken for a published guideline. Health-related
+  domains are refused this path outright.
 
 Running an A/B on a new lever: put the lever behind an env flag, list the runs
 in `ab_driver.sh` (n>=3 per arm, only the flag differing), then aggregate with

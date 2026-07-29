@@ -12,9 +12,66 @@ live-smoke-tested clean incl. an honest refusal). `golden_check.py` is 76/76.
 agent — a generated `rubric.json` for a NEW brief cannot be run through it yet. That
 generalisation (not a new lever, not a new twin mode) is the work in progress.
 **Contract: `docs/domain-package-contract.md` (2026-07-29) — ALL 4 SLICES BUILT, and the
-first non-lifestyle end-to-end run is GREEN (§13a).** `golden_check.py` is **735/735**.
+first non-lifestyle end-to-end run is GREEN (§13a).** `golden_check.py` is **760/760**.
 An arbitrary `rubric.json` is now RUNNABLE. NEXT item 1 is **DONE**; the queue moves to the
 KB builder (item 2) and the packet builder (item 3).
+
+**KB builder: THE NON-HEALTH BUILD SHIPS (2026-07-29).** Contract §13g. `golden_check.py`
+**760/760**; mutations 25/25, 22/22, 32/32. The agenda domain builds end to end against material
+SUPPLIED with its brief: **8 citations, 0 contradictions**, every span hand-checked verbatim in
+its stored source and correctly marked `source_kind: supplied`. One claim also ran the
+`partial` -> rewrite-down -> re-verify rung live for the first time (it narrowed, still did not
+verify, and was removed — correct).
+
+**§11 was right to want non-health first, and the first attempt proved it by FAILING.** The
+drafter was never shown the domain's sources: `gen_kb_draft.py` passed only the brief, so given
+"it follows the team's own agenda house rules, which are supplied with this brief", the drafter
+could not see them and invented a rule set — a 30-minute meeting where the rules say 45, priority
+tiers that appear nowhere. Two contradictions caught, build failed correctly, and every such
+build would have guaranteed a second paid pass.
+
+**The fix is asymmetric and the asymmetry IS the substance.** A drafter now sees SUPPLIED
+material and still never sees FETCHED guideline sources. A guideline is what a claim is checked
+AGAINST — showing it invites paraphrase that then "verifies" because it was copied, which is
+laundering. Supplied material IS the authority for its domain. Withholding the first is the
+safeguard; withholding the second was a bug. Measured: the same document went from 627 words /
+12 load-bearing claims to 392 / 4, and now states the supplied rules exactly, including the
+"unless the brief says otherwise" qualifier it had dropped. The lifestyle path is provably
+unchanged — the draft-prompt hash pin passes byte-identically with no supplied sources, which is
+every health domain, and that is now pinned explicitly.
+
+**THIRD mutation-harness defect, and the worst kind.** A crashing suite reports no failure count,
+so the harness read it as "caught" and returned 32/32 while `golden_check` was dying on a
+NameError. The harness now refuses to run unless the baseline is green. Tally for the session:
+stale bytecode (§13b), a substring match where "0 failures" hides inside "10 failures" (§13f),
+and this. All three under-reported or fabricated coverage, and none was visible from a green run.
+
+**KB builder: document-level sign-off + supplied material BUILT (2026-07-29).** Contract
+§3a.1 and §13f. `golden_check.py` **756/756**; mutations 25/25, 20/20, 29/29 across the three
+suites. Both features answer questions the first real build raised.
+
+**Document-level sign-off.** The first build refused an output-format guide and a phrase bank
+for having no citable claims: correct by the letter of §3, wrong in substance, because both are
+product-authored ("this is how our agent writes") and no publisher will ever state any of it. A
+domain may now declare a DOCUMENT product-authored. **The safety rule is the whole design and is
+mutation-tested:** such a document still runs the FULL ladder, and only `absent` is absorbed —
+`contradicts` is still removed and reported. A blanket sign-off may absorb silence; it must never
+absorb conflict with a source, or it would make the system less safe than what it replaced.
+Absorption is itemised under the owner's name, never summarised. Both documents now ship: 22
+absorbed, 0 removed, 0 contradicted.
+
+**Supplied material.** §5 said a non-health domain may cite "the brief itself or material
+supplied with it", and nothing could — `fetch_source` only speaks HTTPS. `ingest_supplied` closes
+it behind two gates (health domains refused outright; the branch already needs
+`FACTORY_ALLOW_NON_HEALTH=1`). A source declares **exactly one** of `url` or `path`, and
+provenance carries `source_kind` on both paths so supplied and fetched are distinguishable by
+what the record states rather than by an absent field.
+
+**The mutation harness had its SECOND defect, and both under-reported coverage.** Success was
+`"0 failures" not in summary` — and `"0 failures"` is a substring of `"10 failures"`, so any
+mutation causing a multiple of ten was called an escape while the pins were catching it. The
+first defect was stale bytecode (§13b). Neither was visible from a green run. **The thing that
+checks your checks needs checking.**
 
 **KB builder: STEP 5 DONE — a real KB builds end to end and SHIPS (2026-07-29).** Contract
 §13e. `golden_check.py` **735/735**; step-3 mutations 20/20, step-4 23/23. Four documents

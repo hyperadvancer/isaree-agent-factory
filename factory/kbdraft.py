@@ -327,7 +327,34 @@ def plan_prompt(brief: str, rubric: dict = None, prior_errors=None) -> str:
     )
 
 
-def draft_prompt(brief: str, doc: dict, prior_errors=None) -> str:
+def supplied_block(sources) -> str:
+    """The SUPPLIED material a drafter is allowed to see, if any.
+
+    **Deliberately asymmetric, and the asymmetry is the point.** A drafter is never shown
+    guideline-class sources: it should state claims plainly and be checked against them, not
+    paraphrase the NHS into a document that then "verifies" because it was copied. But
+    material supplied WITH the brief is different in kind. It is not evidence the claim is
+    checked against; it IS the authority for that domain -- a team's own working agreements.
+
+    Found by the first non-health build, which is exactly the low-stakes test the contract
+    asked for first. Given only the brief, the drafter invented an entire rule set: it wrote
+    a 30-minute meeting where the supplied house rules say 45, and a 5-minute floor on items
+    where the rules allow update items of 5 minutes or less. Both were caught as
+    `contradicts` and the build failed correctly -- but the drafter had been set up to fail,
+    and every such build guarantees a second paid pass."""
+    if not sources:
+        return ""
+    blocks = "\n\n".join(f"--- {name} ---\n{text}" for name, text in sources)
+    return (
+        "\n\nMATERIAL SUPPLIED WITH THIS BRIEF. This is the authority for this domain: the "
+        "team's own agreements, not a third party's guidance. Where it speaks, follow it "
+        "exactly, including its numbers; do not restate its rules in different terms and do "
+        "not invent rules it does not contain. Where it is silent, say less rather than "
+        "inventing a specific: a claim it does not support will be removed.\n\n"
+        f"{blocks}\n")
+
+
+def draft_prompt(brief: str, doc: dict, prior_errors=None, sources=None) -> str:
     return (
         "Output the document as Markdown and nothing else. Do not explain, do not inspect "
         "any files, do not narrate, do not wrap the document in code fences.\n\n"
@@ -335,8 +362,9 @@ def draft_prompt(brief: str, doc: dict, prior_errors=None) -> str:
         "document for the knowledge base of the agent described below. It will be read by "
         "a very small on-device model, so: short sentences, concrete statements, no "
         "throat-clearing, no marketing register.\n\n"
-        f"BRIEF:\n{brief}\n\n"
-        f"DOCUMENT: {doc.get('filename')}\n"
+        f"BRIEF:\n{brief}\n"
+        + supplied_block(sources) +
+        f"\nDOCUMENT: {doc.get('filename')}\n"
         f"PURPOSE: {doc.get('purpose')}\n"
         "IT MUST COVER:\n"
         + "\n".join(f"- {c}" for c in (doc.get("covers") or []))
@@ -464,11 +492,11 @@ def plan_kb(brief: str, rubric: dict = None, ledger=None, model=None) -> dict:
                      validate_kb_plan, parse_json, ledger, model, "kb_plan")
 
 
-def draft_document(brief: str, doc: dict, ledger=None, model=None) -> str:
+def draft_document(brief: str, doc: dict, ledger=None, model=None, sources=None) -> str:
     """Draft ONE document. Returns Markdown text that passed the budget and
     no-citation checks; it is still UNVERIFIED prose until step 4 has run."""
     filename = doc.get("filename") or "draft.md"
-    return _generate(lambda errs: draft_prompt(brief, doc, errs),
+    return _generate(lambda errs: draft_prompt(brief, doc, errs, sources),
                      lambda text: validate_draft(text, filename),
                      lambda out: (out or "").strip() or None,
                      ledger, model, "kb_draft")

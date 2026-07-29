@@ -1,10 +1,10 @@
 # KB-Builder Contract (drafting a knowledge base you can stand behind)
 
 **Date:** 2026-07-29 | **Status:** LOCKED; §2 DECIDED (Option A); **ALL 5 BUILD STEPS DONE**
-(§13, §13b, §13c, §13d, §13e); §12's cost question ANSWERED (§12a); §3a (derived vs
-stipulated) and §5's curated `kb.sources` DECIDED 2026-07-29. **A real KB now builds end to
-end and ships.** Two open items: the non-health build (needs a supplied-material ingest path)
-and whether `stipulated` should apply at DOCUMENT level (§13e) | **Implements:**
+(§13, §13b-f); §12's cost question ANSWERED (§12a); §3a (derived vs stipulated), §3a.1
+(document-level sign-off) and §5's curated `kb.sources` DECIDED 2026-07-29. **A real KB
+builds end to end and ships**, and §5's relaxed non-health branch is now built rather than
+only written down | **Implements:**
 `design.md` §13 (KB provenance, locked 2026-07-18) and §12 (budgets);
 `docs/CONTINUATION.md` NEXT item 2
 
@@ -826,3 +826,79 @@ its originally attested date unchanged.
 
 **Still open:** the non-health build (needs the supplied-material ingest path), and the
 document-level stipulation question above.
+
+## 13f. After the first build (2026-07-29) — document sign-off and supplied material
+
+Two features Bart decided once the first real build had shown what was missing, plus a defect
+in the mutation harness itself. `golden_check.py` 745 -> 756; mutations 25/25, 20/20, 29/29.
+
+**Document-level sign-off (§3a.1) is built.** Both documents the first build refused now ship:
+22 claims absorbed, **0 removed, 0 contradicted**. The absorbed claims read exactly as the
+category predicts — "at most 3 watch items", "exactly 2 nudges", "short enough for a clinician
+to read in under a minute", "park further away or take stairs". Every one is listed under its
+owner's name in the build report rather than counted.
+
+**The safety rule is pinned and mutation-tested, not merely written down.** A product-authored
+document still runs the full ladder; `contradicts` is never absorbed. The mutation that makes
+absorption swallow a contradiction fails the suite. This matters because the alcohol error the
+first build caught (a sex-differentiated weekly limit the NHS abandoned in 2016) sat in a
+document that could plausibly have been declared product-authored later.
+
+**One overlap worth knowing about rather than discovering later:** the phrase bank contains
+"Persistent low mood, chest pain on exertion, and very high glucose are red flags that require
+escalation", which restates the three claim-level stipulations signed off on the same day. It is
+absorbed there and individually signed off here. Consistent either way, but the same rule now
+lives in two records.
+
+**Supplied material (§5's relaxed branch) is built, and it was genuinely missing.** The branch
+said a non-health domain may cite "the brief itself or material supplied with it", and nothing
+could: `fetch_source` only speaks HTTPS. `ingest_supplied` closes it behind two gates — a
+health-related domain is refused outright, and the non-health branch already needs
+`FACTORY_ALLOW_NON_HEALTH=1`. A source now declares **exactly one** of `url` (fetched) or `path`
+(supplied); declaring both is a validation error, because they are different kinds of evidence
+and a record that claimed both could not say which one a citation rests on. Provenance carries
+`source_kind` explicitly on both paths, so "supplied" and "fetched" are distinguishable by what
+the record STATES rather than by which field happens to be absent.
+
+**The mutation harness had a defect, the second this session, and both under-reported.** Success
+was tested with `"0 failures" not in summary` — and `"0 failures"` is a substring of
+`"10 failures"`, so any mutation causing a multiple of ten was reported ESCAPED. One was: a
+mutation that produced exactly 10 failures and was being called an escape while the pins were
+catching it perfectly. The earlier defect was stale bytecode (§13b). Both failed safe, in the
+sense of claiming less coverage than existed, but the lesson is the same one this project keeps
+relearning: **the thing that checks your checks needs checking**, and neither defect was
+visible from a green run.
+
+## 13g. The non-health build (2026-07-29) — and why §11 was right to ask for it first
+
+§11 step 5 asked for a non-health domain first: "cheaper, lower stakes, and it exercises the
+relaxed path". Lifestyle went first anyway (§13e), because the relaxed path did not exist. Once
+it did, the agenda build ran — and immediately earned the ordering §11 wanted, by exposing a
+design gap on content where being wrong costs nothing.
+
+**The gap: the drafter was never shown the domain's sources.** `gen_kb_draft.py` passed only the
+brief. The agenda brief said "it follows the team's own agenda house rules, which are supplied
+with this brief" — and the drafter could not see them. So it invented a rule set: a 30-minute
+meeting where the supplied rules say 45, priority tiers of 8/5/3 minutes that appear nowhere,
+standing items that do not exist. Verification caught it correctly, with **two contradictions**
+against the supplied material (the meeting length, and a 5-minute floor on items where the rules
+allow update items of "5 minutes or less"), and the build failed. Correct behaviour, and a
+guaranteed second paid pass every time.
+
+**The fix is asymmetric, and the asymmetry is the substance.** A drafter now sees material
+SUPPLIED with the brief, and still never sees FETCHED guideline sources:
+
+- A guideline is what a claim is CHECKED AGAINST. Showing it to the drafter invites paraphrase,
+  which then "verifies" because it was copied — laundering, not evidence. Withholding it is the
+  safeguard.
+- Supplied material IS the authority for its domain: a team's own working agreements are not
+  evidence for a claim, they are the thing the document is meant to state. Withholding it was
+  simply a bug.
+
+**Measured effect on the re-draft:** the same document went from 627 words and 12 load-bearing
+claims to 392 words and 4, and it now states the supplied rules exactly — including the "unless
+the brief says otherwise" qualifier it had previously dropped. The drafter stopped inventing once
+it could see the authority.
+
+**The lifestyle path is provably unchanged:** the existing draft-prompt hash pin still passes
+byte-identically when no supplied sources exist, which is every health domain.

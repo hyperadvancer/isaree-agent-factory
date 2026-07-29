@@ -2008,6 +2008,22 @@ def _kbdraft_pins(checked, failures):
     checked += 1
     if "DO NOT CITE ANYTHING" not in kd.draft_prompt("b", PLAN["documents"][0]):
         failures.append("the drafting prompt no longer forbids citing from memory")
+    # Supplied material is SHOWN to the drafter; fetched guideline sources never are. The
+    # asymmetry is the substance: a guideline is what a claim is checked AGAINST, so showing
+    # it invites paraphrase that then verifies because it was copied; supplied material IS
+    # the authority for its domain. Found by the first non-health build, where the drafter
+    # invented a 30-minute meeting against house rules that say 45.
+    checked += 1
+    with_src = kd.draft_prompt("b", PLAN["documents"][0],
+                               sources=[("house-rules.md", "The meeting is 45 minutes.")])
+    if "The meeting is 45 minutes." not in with_src or "follow it" not in with_src:
+        failures.append("supplied material was not put in front of the drafter, or it was "
+                        "shown without being told to follow it exactly")
+    checked += 1
+    if kd.draft_prompt("b", PLAN["documents"][0]) != kd.draft_prompt(
+            "b", PLAN["documents"][0], sources=[]):
+        failures.append("an empty source list changed the drafting prompt; every health "
+                        "domain has none, so the pinned prompt would silently drift")
     checked += 1
     if "REJECTED" not in kd.classify_prompt(DOC, prior_errors=["nope"]):
         failures.append("the retry block no longer feeds the model its own errors")
@@ -2109,7 +2125,14 @@ def _kbverify_pins(checked, failures):
     source_cases = [
         ("a source with no publisher",
          [{"url": "https://www.nhs.uk/a", "covers": "x"}], "publisher is required"),
-        ("a source with no url", [{"publisher": "NHS", "covers": "x"}], "url is required"),
+        ("a source with neither a url nor a path",
+         [{"publisher": "NHS", "covers": "x"}], "exactly one of url"),
+        ("a source claiming to be both fetched and supplied",
+         [{"publisher": "NHS", "url": "https://www.nhs.uk/a", "path": "x.md",
+           "covers": "x"}], "exactly one of url"),
+        ("supplied material declared by a HEALTH domain",
+         [{"publisher": "brief", "path": "domains/agenda/supplied/house-rules.md",
+           "covers": "x"}], "relaxed non-health branch"),
         ("a source that does not say what it covers",
          [{"publisher": "NHS", "url": "https://www.nhs.uk/a"}], "covers is required"),
         # The one that matters: a curated list must not be able to quietly widen the
@@ -2310,7 +2333,7 @@ def _kbverify_pins(checked, failures):
 
 def _ladder_pins(checked, failures, dom):
     """The ladder, with every span checked against a genuinely stored source."""
-    from factory import kb, kbverify as kv
+    from factory import kb, kbfetch, kbverify as kv
 
     sha_a, sha_b = kb.store_source(SOURCE_A), kb.store_source(SOURCE_B)
     corpus = [({"publisher": "NHS", "url": "https://www.nhs.uk/a", "title": "Activity",
@@ -2381,6 +2404,37 @@ def _ladder_pins(checked, failures, dom):
                           judge=_stub_judge("supports", SPAN))
     if got["action"] != "removed" or "add a source" not in (got.get("reason") or ""):
         failures.append(f"an unsupportable claim did not name the fix: {got}")
+
+    # ---- load_corpus routes a `path` source to the SUPPLIED ingest ------------------
+    # validate_sources pins the declaration rules; nothing pinned the ROUTING, so sending a
+    # path-declared source through fetch_source instead escaped every check. Caught by
+    # mutation, which is the only way it was going to be found.
+    was_health = kb.HEALTH_ONLY
+    try:
+        kb.HEALTH_ONLY = False
+        brief_file = kb.SOURCE_STORE / "supplied-corpus.md"
+        brief_file.write_text(
+            "The weekly meeting runs for 45 minutes. Every item carries a named owner and "
+            "a time box in minutes, and the total must not exceed the meeting length. "
+            "High-priority items are scheduled first, so that if the meeting overruns the "
+            "items cut are the ones that matter least. Never schedule more than 6 items.\n",
+            encoding="utf-8")
+        supplied_dom = {"rubric": {"health_related": False},
+                        "kb": {"source_rationale": "supplied with the brief",
+                               "sources": [{"publisher": "brief", "path": str(brief_file),
+                                            "covers": "the team's own agenda rules"}]}}
+        checked += 1
+        got, errs = kv.load_corpus(supplied_dom)
+        if errs or len(got) != 1:
+            failures.append(f"load_corpus could not load a supplied source: {errs}")
+        else:
+            checked += 1
+            prov = kbfetch.read_provenance(got[0][0]["sha256"])
+            if prov.get("source_kind") != "supplied":
+                failures.append("load_corpus sent a path-declared source through the HTTPS "
+                                "fetch path instead of the supplied ingest")
+    finally:
+        kb.HEALTH_ONLY = was_health
 
     # ---- document and build level: rungs 5 and 6 -----------------------------------
     doc = {"filename": "activity.md", "purpose": "State the weekly activity target."}
