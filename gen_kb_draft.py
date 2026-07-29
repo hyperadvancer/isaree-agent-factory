@@ -5,12 +5,13 @@
   .venv/bin/python3 gen_kb_draft.py --brief "..." --slug my-agent
   .venv/bin/python3 gen_kb_draft.py --brief-file brief.md --slug my-agent --plan-only
   .venv/bin/python3 gen_kb_draft.py --brief-file brief.md --slug my-agent --max-docs 2
+  .venv/bin/python3 gen_kb_draft.py --brief-file brief.md --slug my-agent --only sleep.md
 
 WHAT THIS DOES NOT PRODUCE: a knowledge base. Output is UNVERIFIED prose. Every
 load-bearing claim it lists still has to be checked against a really-fetched source, and
-the ones that cannot be are rewritten down or removed (contract §7) -- that is build step
-4, which does not exist yet. So drafts are written to `kb_drafts/<slug>/`, never to a
-`kb/` directory, and each carries a banner saying so. Pointing an agent at this output
+the ones that cannot be are rewritten down or removed (contract §7) -- that is
+`verify_kb.py`. So drafts are written to `kb_drafts/<slug>/`, never to a `kb/` directory,
+and each carries a banner saying so. Pointing an agent at this output
 would be exactly the "unverified LLM-written KB" design.md §13 calls a liability.
 
 COST: this is the first stage of the factory with a real per-run bill -- roughly
@@ -20,10 +21,11 @@ retry rather than cheap to trust.
 """
 import argparse
 import json
+import sys
 from pathlib import Path
 
 from factory.kbdraft import (DRAFT_BANNER, DRAFT_DIR, classify_claims, draft_document,
-                             draft_warnings, load_bearing_claims, plan_kb)
+                             draft_warnings, load_bearing_claims, plan_kb, select_documents)
 
 
 def main():
@@ -37,6 +39,10 @@ def main():
                     help="stop after planning; one model call, no drafting")
     ap.add_argument("--max-docs", type=int, default=None,
                     help="draft only the first N planned documents (cost control)")
+    ap.add_argument("--only", action="append",
+                    help="draft only this document (repeatable), e.g. --only sleep.md")
+    ap.add_argument("--replan", action="store_true",
+                    help="re-plan even if a plan.json already exists (see below)")
     ap.add_argument("--model", default=None, help="override FACTORY_MODEL for these calls")
     args = ap.parse_args()
 
@@ -46,18 +52,33 @@ def main():
     out_dir = DRAFT_DIR / args.slug
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    plan = plan_kb(brief, rubric, model=args.model)
-    (out_dir / "plan.json").write_text(json.dumps(plan, indent=2) + "\n")
+    # An existing plan is REUSED rather than re-derived, and the reason is correctness, not
+    # cost. Planning is a model call, so a second run renames documents; claim_ids embed the
+    # document name, and a signed-off stipulation is keyed to a claim_id (contract §3a). A
+    # silent re-plan therefore orphans a human's sign-off and the claim quietly goes back to
+    # being unverified. `--replan` makes that an explicit act.
+    plan_path = out_dir / "plan.json"
+    if plan_path.is_file() and not args.replan:
+        plan = json.loads(plan_path.read_text())
+        print(f"reusing the existing plan ({len(plan['documents'])} documents); "
+              f"--replan to derive a new one")
+    else:
+        plan = plan_kb(brief, rubric, model=args.model)
+        plan_path.write_text(json.dumps(plan, indent=2) + "\n")
+        print(f"planned {len(plan['documents'])} documents -> {plan_path}")
     docs = plan["documents"]
-    print(f"planned {len(docs)} documents -> {out_dir / 'plan.json'}")
     for doc in docs:
         print(f"  {doc['filename']:40} {doc['purpose'][:70]}")
     if args.plan_only:
         return
 
-    if args.max_docs:
-        docs = docs[:args.max_docs]
-        print(f"\ndrafting only the first {len(docs)} (--max-docs)")
+    docs, sel_errs = select_documents(docs, args.only, args.max_docs)
+    if sel_errs:
+        for e in sel_errs:
+            print(f"\n{e}")
+        return 2
+    if args.only or args.max_docs:
+        print(f"\ndrafting {len(docs)} of the planned documents")
 
     total_claims = total_load_bearing = 0
     for doc in docs:
@@ -77,9 +98,9 @@ def main():
               f"{len(load_bearing)} load-bearing -> {out_dir / doc['filename']}")
 
     print(f"\n{total_claims} claims total, {total_load_bearing} needing a source.")
-    print(f"UNVERIFIED: none of this may enter a KB until build step 4 has sourced "
+    print(f"UNVERIFIED: none of this may enter a KB until verify_kb.py has sourced "
           f"those {total_load_bearing} claims (contract §7).")
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main() or 0)

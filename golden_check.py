@@ -1852,6 +1852,32 @@ def _kbdraft_pins(checked, failures):
     if kd.validate_claims(rewrapped, DOC):
         failures.append("a quote rewrapped across a line break was rejected")
 
+    # ---- which documents get drafted ------------------------------------------------
+    # This exists for a CORRECTNESS reason, not cost: claim_ids embed the document name, and
+    # a signed-off stipulation is keyed to a claim_id (contract §3a), so a run that renames
+    # or silently skips documents orphans a human's sign-off.
+    plan_docs = [{"filename": "a.md"}, {"filename": "b.md"}, {"filename": "c.md"}]
+    for label, kwargs, want in (
+            ("no selection drafts everything", {}, ["a.md", "b.md", "c.md"]),
+            ("--only picks one", {"only": ["b.md"]}, ["b.md"]),
+            ("--only follows PLAN order, not argument order",
+             {"only": ["c.md", "a.md"]}, ["a.md", "c.md"]),
+            ("--max-docs keeps its first-N meaning", {"max_docs": 2}, ["a.md", "b.md"]),
+            ("--only composes with --max-docs",
+             {"only": ["b.md", "c.md"], "max_docs": 1}, ["b.md"])):
+        checked += 1
+        got, errs = kd.select_documents(plan_docs, **kwargs)
+        if errs or [d["filename"] for d in got] != want:
+            failures.append(f"select_documents [{label}]: got "
+                            f"{[d['filename'] for d in got]} / {errs}, wanted {want}")
+    # A typo must be an ERROR, not an empty selection: silently drafting nothing looks
+    # exactly like a run that had nothing to do.
+    checked += 1
+    got, errs = kd.select_documents(plan_docs, only=["bogus.md"])
+    if got or not any("no such document" in e for e in errs):
+        failures.append(f"a misspelled --only silently selected nothing instead of failing: "
+                        f"{got} / {errs}")
+
     # ---- call timeout scales with the prompt ---------------------------------------
     # The first live run timed out classifying a document that had drafted and validated
     # cleanly: classification output grows with the document (every claim carries a

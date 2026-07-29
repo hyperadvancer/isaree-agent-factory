@@ -245,6 +245,24 @@ def load_bearing_claims(claims) -> list:
             if isinstance(c, dict) and is_load_bearing(c.get("kind"))]
 
 
+def select_documents(documents, only=None, max_docs=None) -> tuple:
+    """Which planned documents to draft. Returns (selected, errors).
+
+    `only` names documents explicitly and is checked against the plan, because a typo that
+    silently drafts NOTHING looks identical to a run that had nothing to do. `max_docs`
+    keeps its first-N meaning for cost control. Order always follows the plan, never the
+    order the names were given, so two runs asking for the same set behave identically."""
+    names = [d.get("filename") for d in documents if isinstance(d, dict)]
+    if only:
+        unknown = sorted(set(only) - set(names))
+        if unknown:
+            return [], [f"no such document in the plan: {unknown}; known: {sorted(names)}"]
+        documents = [d for d in documents if d.get("filename") in set(only)]
+    if max_docs:
+        documents = documents[:max_docs]
+    return documents, []
+
+
 # --- prompts: golden-hashed, because a prompt IS the stage's behaviour --------------
 
 def _retry_block(prior_errors, validator_name):
