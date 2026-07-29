@@ -260,7 +260,15 @@ def main():
     args = ap.parse_args()
 
     if args.smoke:
-        tune, dev, held = ["sam"], [], []
+        if evalkit.PERSONA_SET:
+            # When a custom persona set is active, smoke uses its first tune persona
+            # rather than the lifestyle "sam" hardcode — which doesn't exist in other
+            # domains. `resolve_splits` is called later for the real run; this just
+            # needs the persona id, so a direct dict read is fine.
+            _all_tune, _, _ = resolve_splits(evalkit.GROUND_TRUTH)
+            tune, dev, held = _all_tune[:1], [], []
+        else:
+            tune, dev, held = ["sam"], [], []
     elif evalkit.PERSONA_SET:
         tune, dev, held = resolve_splits(evalkit.GROUND_TRUTH)
     else:

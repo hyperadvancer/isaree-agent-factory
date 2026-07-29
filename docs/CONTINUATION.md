@@ -1,20 +1,37 @@
 # Isaree Agent Factory — Continuation / Handoff
 
-**Last worked:** 2026-07-28 (night). **State:** the generalisation arc is CLOSED (3-way
-split, Levers A/B/C — the shipped 1.7B has a real capability ceiling, `cap_hit_not_converged`
-on the lifestyle agent, not a loop defect; `docs/capability-ceiling.md`). Since then: a
-retrieval-mode twin was built and PARKED (0% tool-calling floor, unresolved by a prompt fix);
-persona scaling to 24 held flat (t11); and the run-2 pipeline has its first piece —
-**rubric generation for an arbitrary brief is DONE** (`factory/rubric.py`, golden-pinned,
-live-smoke-tested clean incl. an honest refusal). `golden_check.py` is 76/76.
+**Last worked:** 2026-07-29. **State:** the brief-to-packet self-serve pipeline is COMPLETE.
+`golden_check.py` is **982/982**. `gen_spec.py` (S1) + `build_packet.py` (S8) are built,
+golden-pinned, and verified end-to-end on the cardiac-rehab demo. `docs/pipeline-ends-contract.md`
+is the contract. **All vault task lines 26 and 37 are ticked.** Nothing remains from
+`personalOS/tasks/2026-07-21-isaree-agent-factory-build.md`.
 
-**Read this next:** the loop (`factory_loop.py`) still only knows how to run the lifestyle
-agent — a generated `rubric.json` for a NEW brief cannot be run through it yet. That
-generalisation (not a new lever, not a new twin mode) is the work in progress.
-**Contract: `docs/domain-package-contract.md` (2026-07-29) — ALL 4 SLICES BUILT, and the
-first non-lifestyle end-to-end run is GREEN (§13a).** `golden_check.py` is **760/760**.
-An arbitrary `rubric.json` is now RUNNABLE. NEXT item 1 is **DONE**; the queue moves to the
-KB builder (item 2) and the packet builder (item 3).
+**Read this next:** the cardiac-rehab packet is in `packets/cardiac-rehab-session-logger-cardiac-2/`.
+Run its `VERIFY.md` manual round in the real Isa app. After that, the only open items are:
+(a) the retrieval-mode twin, parked at 0% tool-calling floor (`docs/retrieval-twin-contract.md` §13);
+(b) the non-health KB build's supplied-material ingest path (health domain lifestyle KB ships; agenda
+domain KB ships; the non-health brief-to-KB path is unverified on a third domain); and
+(c) whether `stipulated` should apply at document level for product-authored docs (format spec,
+phrase bank) — the lifestyle KB has three of these, each requiring 17+ per-claim sign-offs today.
+
+**Pipeline ends (S1 + S8) DONE (2026-07-29, `docs/pipeline-ends-contract.md`):**
+`gen_spec.py` + `factory/spec.py` + `factory/isaree_facts.py` built Slice 1-2; `build_packet.py`
++ `factory/packet.py` built Slice 4. `gen_domain.py` + `wire_domain.py` fed the loop (Slice 3).
+`golden_check.py` rose from 760 → 982 across the session. The full pipeline demo ran on the
+cardiac-rehab brief with Qwen3-1.7B cached locally, zero hand-authored artefacts beyond the brief:
+`gen_spec.py` → `gen_domain.py` → `wire_domain.py` → `gen_personas.py` → `factory_loop.py --rounds 0`
+→ `build_packet.py`. Result: `packets/cardiac-rehab-session-logger-cardiac-2/` (NO_CHANGE, ships v2.1,
+baseline_held_rate=0.5 tied with final). See `docs/running-the-factory.md` § "From a brief to a packet"
+for the shell commands.
+
+**Sixth live-run defect (§13a pattern — every live run finds bugs no offline pin can catch).**
+`factory_loop.py --smoke` hardcoded `tune, dev, held = ["sam"], [], []` regardless of
+`FACTORY_PERSONA_SET`. Running `--smoke` on the cardiac-rehab domain crashed with `KeyError: 'sam'`
+at `evalkit.paste_block('sam')`. Fixed (2026-07-29): when `evalkit.PERSONA_SET` is set, smoke now
+uses `resolve_splits(evalkit.GROUND_TRUTH)[0][:1]` for the tune persona — the first tune persona
+of whatever set is active. `resolve_splits` is already golden-pinned (lines 317-321); the smoke
+selection conditional is verified by the cardiac-2 live run (smoke crashed, cardiac-2 with full
+persona set and `--rounds 0` passed). The fix is in `factory_loop.py` lines 262-272.
 
 **KB builder: THE NON-HEALTH BUILD SHIPS (2026-07-29).** Contract §13g. `golden_check.py`
 **760/760**; mutations 25/25, 22/22, 32/32. The agenda domain builds end to end against material

@@ -21,13 +21,24 @@ workflow, reading a flight report, env-var reference).
 - `factory/` — library: `paths` (vault + budgets), `twin` (mlx-lm engine, content-hash cache),
   `evalkit` (composes the canonical W26 scorer + majority-vote judge), `optimiser`
   (diagnose → isolated-diff candidates via `claude -p`), `rubric` (rubric.json schema +
-  validator + `claude -p` derivation for an arbitrary brief, run 2+), `ledger`
+  validator + `claude -p` derivation for an arbitrary brief, run 2+), `spec` (agent_spec.json
+  schema + validator + `claude -p` derivation; S1 of the stage map), `isaree_facts` (dated
+  snapshot of the Isaree platform facts — device-class → MLX repo, Hub form fields, five-component
+  prompt framework; used by spec writer and domain deriver), `packet` (deterministic packet
+  assembler; S8 of the stage map), `domain` (domain.json schema + deriver DSL), `ledger`
   (append-only JSONL)
 - `factory_loop.py` — loop driver (baseline → optimise → tournament → dev acceptance gate →
   final verification, where the true held-out set is scored exactly once)
+- `gen_spec.py` — headless S1: `brief.md` in → `spec/<slug>/agent_spec.json`, `system_prompt.txt`,
+  `agent_spec.md`, and `rubric.json` out (rubric derived in the same command per design.md §10)
+- `build_packet.py` — headless S8: assemble a paste-ready Hub packet from a completed run;
+  hard-fails on prompt-over-10k, held-out not scored, or a run that never passed the integrity
+  checks; ships baseline when the loop's candidate did not beat it on held-out
+- `gen_domain.py` — derive a `domain.json` from a brief + rubric for a new domain
+- `wire_domain.py` — wire a spec's system prompt (or verified KB) into a domain package so
+  the loop picks it up without `--prompt-override`
 - `gen_personas.py` — stratified synthetic persona sets with a 3-way tune/dev/held split
-- `gen_rubric.py` — derive a `rubric.json` from a plain-language brief (run 2+; not yet
-  wired into the loop, which still hard-codes the lifestyle rubric)
+- `gen_rubric.py` — derive a `rubric.json` standalone (also called by `gen_spec.py`)
 - `factory_report.py` — flight report + integrity checks + post-run critic (the L1 evaluator)
 - `golden_check.py` — golden-file pin of the W26 scorer (run before any loop work)
 - `skeleton_run.py` — the original walking skeleton (single persona, single iteration)
@@ -39,8 +50,9 @@ workflow, reading a flight report, env-var reference).
   UNVERIFIED prose in `kb_drafts/` — not a knowledge base until `verify_kb.py` has sourced it
 - `verify_kb.py` — verify those claims against the domain's curated sources and decide whether
   the KB ships; exits non-zero when the build fails, so it can gate a pipeline
-- `runs/`, `cache/`, `kb_sources/` — run artefacts, content-addressed generations, and
-  fetched KB sources with their provenance sidecars, and unverified KB drafts (all gitignored)
+- `runs/`, `cache/`, `kb_sources/`, `packets/` — run artefacts, content-addressed generations,
+  fetched KB sources with their provenance sidecars, unverified KB drafts, and assembled packets
+  (all gitignored)
 
 ## Setup
 
@@ -63,7 +75,7 @@ FACTORY_PERSONA_SET=sets/lifestyle-18.json .venv/bin/python3 factory_loop.py --r
 FACTORY_PERSONA_SET=sets/lifestyle-18.json .venv/bin/python3 factory_report.py --run-id t1
 ```
 
-## Status (2026-07-26)
+## Status (2026-07-29)
 
 Harness proven end-to-end: the loop runs, learns, resumes from crashes, and measures
 itself honestly at near-zero API cost. Phase E (single-vote judge-noise guard +
@@ -126,5 +138,19 @@ build needs a supplied-material ingest path, and whether `stipulated` should app
 level as well as per claim (contract §13e). **Verification establishes attribution,
 not truth** — and per the retrieval twin's 0% tool-calling floor, a perfectly cited KB may
 never be read by the shipped model.
+
+**Full pipeline: spec writer + packet builder (2026-07-29, design.md §1 S1 + S8):**
+`golden_check.py` now runs **982 assertions, 0 failures**. `gen_spec.py` (S1) turns a
+plain-language brief into `spec/<slug>/agent_spec.json`, `system_prompt.txt`, and `rubric.json`
+in a single `claude -p` call, with an honest refusal path when the brief cannot produce a
+benchmarkable agent. `build_packet.py` (S8) assembles a paste-ready Hub packet from a
+completed run, hard-failing on any integrity violation (prompt over budget, held-out not scored,
+run never passed the gate). The brief-to-packet self-serve pipeline is now complete: the
+cardiac-rehab demo ran end-to-end — `gen_spec.py` → `gen_domain.py` → `wire_domain.py` →
+`gen_personas.py` → `factory_loop.py` → `build_packet.py` — with the Qwen3-1.7B-MLX
+checkpoint cached locally, zero hand-authored artefacts beyond the brief. One live defect
+found en route (the `--smoke` hardcode to `["sam"]` crashing on any non-lifestyle persona set);
+fixed in `factory_loop.py` and documented in `docs/CONTINUATION.md`. Nothing is done
+until `VERIFY.md`'s manual round has been run in the real Isa app.
 
 See `docs/CONTINUATION.md` for the live state, empirical results, and next steps.

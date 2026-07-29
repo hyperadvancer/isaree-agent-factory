@@ -39,7 +39,7 @@ MAX_ATTEMPTS = 3
 # 300s fits fixed-size output and not output that grows with the document; a system
 # prompt is several thousand characters of careful writing, so it gets room. The
 # call is once per brief, so a slow one costs nothing anybody notices.
-CALL_TIMEOUT = 600
+CALL_TIMEOUT = 900
 
 
 def headings(system_prompt: str) -> list:

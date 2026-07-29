@@ -158,6 +158,65 @@ in `ab_driver.sh` (n>=3 per arm, only the flag differing), then aggregate with
 `ab_aggregate.py`. Never conclude from a single run or a multi-variable
 comparison; this rule exists because it caught us once.
 
+## From a brief to a packet
+
+The full self-serve pipeline from a plain-language brief to a paste-ready Hub packet
+(`docs/pipeline-ends-contract.md`). Prerequisites are the same as the standard workflow
+above plus LM Studio running the judge model.
+
+```sh
+cd ~/gits/isaree-agent-factory && uv sync
+export BARTOS_VAULT=~/Obsidian/BartOS
+
+# 0. Pin the scorer first (always, without FACTORY_PERSONA_SET).
+.venv/bin/python3 golden_check.py
+
+# 1. Derive the agent spec and rubric from a plain-language brief.
+#    Writes spec/<slug>/: agent_spec.json, agent_spec.md,
+#    system_prompt.txt, rubric.json.
+#    A REFUSAL is written to disk and exits 0 — a brief the platform
+#    cannot run is an honest outcome, not a tool failure.
+.venv/bin/python3 gen_spec.py --brief-file brief.md --slug my-agent
+
+# 2. Build the domain package from the spec's rubric.
+#    Writes domains/<slug>/domain.json; validates clean before writing.
+.venv/bin/python3 gen_domain.py --brief "$(cat brief.md)" \
+    --rubric spec/my-agent/rubric.json \
+    --slug my-agent --out domains/my-agent/domain.json
+
+# 3. Wire the spec's base system prompt into the domain package.
+#    Sets assets.prompt so factory_loop.py does not need --prompt-override.
+.venv/bin/python3 wire_domain.py --spec spec/my-agent --domain my-agent
+
+# 4. Generate a stratified persona set (free, runs locally).
+FACTORY_DOMAIN=my-agent .venv/bin/python3 gen_personas.py \
+    --out sets/my-agent-18.json
+
+# 5. Run the optimisation loop.
+FACTORY_DOMAIN=my-agent FACTORY_PERSONA_SET=sets/my-agent-18.json \
+    .venv/bin/python3 factory_loop.py --run-id my-agent-1
+
+# 6. Assemble the packet.
+#    Writes packets/<slug>-<run_id>/: paste-ready form fields,
+#    system prompt, benchmark report, build log, and VERIFY.md.
+#    Pass --kb if a verified KB exists; see build_packet.py --help.
+.venv/bin/python3 build_packet.py --run my-agent-1 --spec spec/my-agent
+```
+
+Cost: `gen_spec.py` ~3 paid calls, `gen_domain.py` ~4–6 paid calls, the loop ~4–8 paid calls
+(see the cost table in the loop's flight report). The KB build (`verify_kb.py`) is a
+separate paid pass, ~£0.50–1.20 per domain; if one exists, wire it first with
+`wire_domain.py --kb kb/<slug>` and pass `--kb kb/<slug>` to `build_packet.py`.
+
+**Which prompt ships:** `build_packet.py` applies §8's veto. If the loop's selected
+candidate scored below the baseline on held-out, the packet ships the baseline and
+labels the run `no_improvement` in the first line of the build log. This is the common
+case at the shipped 1.7B capability ceiling: across all 13 lifestyle runs the loop never
+beat baseline on held-out. The packet is an honest record of what happened, not a claim
+that the loop improved anything.
+
+Nothing is done until VERIFY.md's manual round has been run in the real Isa app.
+
 ## Deriving a rubric for a new brief (run 2+, 2026-07-28)
 
 Run 1 hand-authored its 6-dimension rubric (format, quant, pattern, safety,
