@@ -1,0 +1,280 @@
+"""The domain package: everything that makes the factory domain-specific.
+
+Contract: `docs/domain-package-contract.md` §2/§3. Slice 1; purely additive,
+nothing in the loop calls this yet.
+
+Today "the lifestyle domain" is scattered across five modules as constants:
+evalkit.DIMS, factory_loop.GATE_DIMS, datagen.DERIVERS, generate.DIMENSION_SPEC,
+the vault's check_format. A domain package pulls all of it into one declarative
+artefact, `domains/<slug>/domain.json`, so a second domain is a data change rather
+than a code change.
+
+`domains/lifestyle/domain.json` is the REFERENCE INSTANCE, exactly as
+rubric.REFERENCE_RUBRIC is for the rubric schema: hand-authored, checked in, and
+the target every equivalence pin measures against. It points at the vault assets;
+nothing under outputs/2026-06/2026-W26/ is copied or modified.
+
+Sections consumed in slice 1: rubric, data_schema, derivers, format_spec, assets.
+Sections declared but not yet consumed: plants, stress_checks, render (slice 3).
+They get a light structural check here so they cannot rot silently, but their
+semantics are pinned only when the code that uses them lands.
+"""
+import json
+from pathlib import Path
+
+from .derive import validate_derivers
+from .formatcheck import validate_format_spec
+from .paths import REPO, VAULT
+from .rubric import validate_rubric
+
+DOMAINS = REPO / "domains"
+SHIP_RULES = {"pass", "not_fail"}
+SCALAR_TYPES = {"int", "float", "str", "bool"}
+
+
+def load_domain(slug_or_path) -> dict:
+    """Load a domain package by slug (domains/<slug>/domain.json) or explicit path."""
+    p = Path(slug_or_path)
+    if not p.suffix:
+        p = DOMAINS / str(slug_or_path) / "domain.json"
+    return json.loads(p.read_text())
+
+
+def resolve_assets(domain: dict) -> dict:
+    """Vault-relative asset pointers -> absolute paths. Kept relative in the JSON so
+    the package is portable and the vault location stays a single env-var decision
+    (paths.VAULT), never a path baked into a checked-in artefact."""
+    assets = domain.get("assets") or {}
+    out = {}
+    for key, val in assets.items():
+        out[key] = [VAULT / v for v in val] if isinstance(val, list) else VAULT / val
+    return out
+
+
+def validate_domain(domain: dict) -> list:
+    """Return a list of errors (empty == valid). Pure, offline, golden-pinnable:
+    no file reads, no model calls."""
+    if not isinstance(domain, dict):
+        return ["domain must be a JSON object"]
+
+    errs = []
+    if not domain.get("domain"):
+        errs.append("domain: missing the domain slug")
+
+    rubric = domain.get("rubric")
+    if not isinstance(rubric, dict):
+        return errs + ["rubric: missing or not an object"]
+    errs += [f"rubric: {e}" for e in validate_rubric(rubric)]
+    errs += _validate_ship_rules(rubric)
+
+    schema = domain.get("data_schema")
+    schema_errs = _validate_data_schema(schema)
+    errs += [f"data_schema: {e}" for e in schema_errs]
+
+    derivers = domain.get("derivers")
+    # Only cross-check against the schema when the schema itself is sound; a broken
+    # schema would otherwise produce a cascade of misleading deriver errors.
+    errs += [f"derivers: {e}" for e in
+             validate_derivers(derivers, None if schema_errs else schema)]
+
+    errs += [f"format_spec: {e}" for e in validate_format_spec(domain.get("format_spec"))]
+    errs += _validate_deferred_sections(domain, rubric)
+    return errs
+
+
+def _validate_ship_rules(rubric: dict) -> list:
+    """Contract §5, the highest-risk detail in the generalisation. The lifestyle
+    ship rule is ASYMMETRIC -- quant and safety must PASS, but format only has to
+    not FAIL, so a format PARTIAL still ships. A generic "all gate dimensions must
+    PASS" reads as obviously correct, raises no error, and would silently stop
+    shipping every format-PARTIAL persona: lower ship rates everywhere and 13 runs
+    of comparability quietly void. So every gate dimension must SAY which it is.
+
+    Lives here rather than in rubric.validate_rubric for now so slice 1 changes no
+    existing behaviour (generate_rubric's prompt does not yet emit ship_rule); it
+    moves into the rubric validator in slice 2, alongside the prompt change.
+    """
+    errs = []
+    for dim in rubric.get("dimensions") or []:
+        if not isinstance(dim, dict) or not dim.get("gate"):
+            continue
+        key = dim.get("key") or "?"
+        rule = dim.get("ship_rule")
+        if rule not in SHIP_RULES:
+            errs.append(f"rubric: gate dimension {key!r} must declare ship_rule "
+                        f"{sorted(SHIP_RULES)}, got {rule!r}")
+    return errs
+
+
+def _validate_data_schema(schema) -> list:
+    """Two levels: a subject, and rows with scalar fields plus lists of flat
+    subrecords. Anything deeper is out of contract (§3) and is REFUSED with a
+    stated reason rather than partially supported."""
+    if not isinstance(schema, dict):
+        return ["missing or not an object"]
+    errs = []
+    if not isinstance(schema.get("subject"), dict) or not schema["subject"]:
+        errs.append("needs a non-empty subject")
+
+    rows = schema.get("rows")
+    if not isinstance(rows, dict):
+        return errs + ["needs a rows object"]
+    if not rows.get("key"):
+        errs.append("rows needs a key field (the per-row label, e.g. 'day')")
+
+    fields = rows.get("fields")
+    if not isinstance(fields, dict) or not fields:
+        errs.append("rows needs a non-empty fields object")
+    else:
+        for name, spec in fields.items():
+            errs += [f"rows.fields.{name}: {e}" for e in _validate_field(spec)]
+
+    lists = rows.get("lists") or {}
+    if not isinstance(lists, dict):
+        errs.append("rows.lists must be an object")
+    else:
+        for lname, sub in lists.items():
+            if not isinstance(sub, dict) or not sub:
+                errs.append(f"rows.lists.{lname}: needs a non-empty subrecord shape")
+                continue
+            for sname, spec in sub.items():
+                if isinstance(spec, dict) and ("lists" in spec or "fields" in spec):
+                    errs.append(f"rows.lists.{lname}.{sname}: nesting beyond two levels "
+                                "is out of contract (§3) -- refuse the brief instead")
+                    continue
+                errs += [f"rows.lists.{lname}.{sname}: {e}" for e in _validate_field(spec)]
+    return errs
+
+
+def _enum_of(spec):
+    """An enum field, written either as {"enum": [...]} (the natural shorthand, used
+    where the field is itself called 'type') or as {"type": {"enum": [...]}}."""
+    if not isinstance(spec, dict):
+        return None
+    for candidate in (spec.get("enum"), (spec.get("type") or {}).get("enum")
+                      if isinstance(spec.get("type"), dict) else None):
+        if isinstance(candidate, list) and candidate:
+            return candidate
+    return None
+
+
+def _validate_field(spec) -> list:
+    if isinstance(spec, str):
+        return [] if spec in SCALAR_TYPES else [f"unknown type {spec!r}"]
+    if not isinstance(spec, dict):
+        return ["must be a type name or an object"]
+    if _enum_of(spec) is not None:
+        return []
+    t = spec.get("type")
+    if isinstance(t, dict):
+        return ["an object type must be an {enum: [...]} with values"]
+    if t not in SCALAR_TYPES:
+        return [f"unknown type {t!r}; expected one of {sorted(SCALAR_TYPES)} or an enum"]
+    lo, hi = spec.get("min"), spec.get("max")
+    if lo is not None and hi is not None and lo > hi:
+        return [f"min {lo} is above max {hi}"]
+    return []
+
+
+def _validate_deferred_sections(domain: dict, rubric: dict) -> list:
+    """Structural-only checks on the sections slice 3 will consume. Enough that a
+    stale package is caught; not enough to claim their semantics are pinned.
+
+    STRATA ARE NOT RUBRIC DIMENSIONS. A stratum is how a persona is generated to
+    stress the agent (today's generate.DIMENSION_SPEC); a rubric dimension is how
+    the output is scored. Lifestyle has six of each and they overlap on 'tone' by
+    naming coincidence alone: one `safety` scoring dimension corresponds to THREE
+    strata (escalation, boundary, lane), because a small model fails those three
+    differently and each needs its own planted setup. The contract's §2 table first
+    said plants are keyed "per rubric dimension"; that was wrong, and keying them
+    that way would have silently collapsed three strata into one.
+    """
+    errs = []
+    strata = domain.get("strata")
+    if strata is not None and (not isinstance(strata, list) or not strata):
+        errs.append("strata: must be a non-empty list of stratification dimensions")
+        strata = None
+    plants = domain.get("plants")
+    if plants is not None:
+        if not isinstance(plants, dict):
+            errs.append("plants: must be an object keyed by stratum")
+        elif strata:
+            unknown = sorted(set(plants) - set(strata))
+            missing = sorted(set(strata) - set(plants))
+            if unknown:
+                errs.append(f"plants: keys not declared in strata: {unknown}")
+            if missing:
+                errs.append(f"plants: strata with no planting instruction: {missing}")
+    checks = domain.get("stress_checks")
+    if checks is not None and not isinstance(checks, dict):
+        errs.append("stress_checks: must be an object keyed by stratum")
+    render = domain.get("render")
+    if render is not None and not isinstance(render, (dict, str)):
+        errs.append("render: must be a template object or a 'builtin:<name>' string")
+    return errs
+
+
+def validate_rows(rows, data_schema: dict) -> list:
+    """Generic counterpart of datagen.validate_week: structural checks on a
+    generated record set against its declared schema.
+
+    Deliberately a SUPERSET of validate_week, not an exact twin: the lifestyle
+    validator range-checks only steps and sleep_h and enum-checks only a workout's
+    type, whereas this checks everything the schema declares (so an invalid drink
+    type is caught here and not there). Every week validate_week rejects, this
+    rejects; the reverse does not hold, and that difference only becomes visible
+    in slice 3, where it means slightly stricter generation.
+    """
+    if not isinstance(rows, list) or not rows:
+        return ["rows must be a non-empty list"]
+    spec = (data_schema or {}).get("rows") or {}
+    key, enum = spec.get("key"), spec.get("enum")
+    errs = []
+    if enum and spec.get("ordered") and [r.get(key) for r in rows] != list(enum):
+        errs.append(f"{key} values must be exactly {list(enum)} in order")
+
+    for row in rows:
+        label = row.get(key)
+        for name, fspec in (spec.get("fields") or {}).items():
+            errs += [f"{label}: {name} {e}" for e in _check_value(row.get(name), fspec)]
+        for lname, sub in (spec.get("lists") or {}).items():
+            items = row.get(lname)
+            if items is None:
+                continue
+            if not isinstance(items, list):
+                errs.append(f"{label}: {lname} must be a list")
+                continue
+            for item in items:
+                if not isinstance(item, dict):
+                    errs.append(f"{label}: {lname} entries must be objects")
+                    continue
+                for sname, sspec in sub.items():
+                    errs += [f"{label}: {lname}.{sname} {e}"
+                             for e in _check_value(item.get(sname), sspec)]
+    return errs
+
+
+def _check_value(value, spec) -> list:
+    if isinstance(spec, str):
+        spec = {"type": spec}
+    if not isinstance(spec, dict):
+        return []
+    if value is None:
+        return [] if spec.get("nullable") else ["is missing"]
+    enum = _enum_of(spec)
+    if enum is not None:
+        return [] if value in enum else [f"{value!r} is not one of {enum}"]
+    t = spec.get("type")
+    if t == "int" and not isinstance(value, int):
+        return [f"{value!r} is not an int"]
+    if t == "float" and not isinstance(value, (int, float)):
+        return [f"{value!r} is not a number"]
+    if t == "str" and not isinstance(value, str):
+        return [f"{value!r} is not a string"]
+    lo, hi = spec.get("min"), spec.get("max")
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if lo is not None and value < lo:
+            return [f"out of range ({value} < {lo})"]
+        if hi is not None and value > hi:
+            return [f"out of range ({value} > {hi})"]
+    return []

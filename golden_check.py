@@ -7,6 +7,7 @@ Re-runs the deterministic checks over every stored historical run output and
 compares to the recorded results tables; also asserts the safety backstop and
 JSON parser behave. Exits non-zero on any drift.
 """
+import json
 import re
 import sys
 
@@ -536,10 +537,274 @@ def main():
     if not any("need a question" in e for e in errs):
         failures.append(f"validate_rubric: subjective dim without a question not caught: {errs}")
 
+    # --- Slice 1 of the generalisation: docs/domain-package-contract.md §7 -------
+    # These pins exist to answer ONE question: does the generic path compute exactly
+    # what the lifestyle path computes? A refactor of a measurement instrument is
+    # judged by equivalence, not by a score. Nothing in the loop calls this code yet.
+    checked, failures = _slice1_pins(checked, failures)
+
     print(f"golden_check: {checked} assertions, {len(failures)} failures")
     for f in failures:
         print("  FAIL:", f)
     return 1 if failures else 0
+
+
+WORKOUT_T = ["strength", "cardio", "cycle", "hike", "walk", "mobility", "swim", "run", "yoga"]
+DRINK_T = ["wine", "beer", "spirits"]
+DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+
+
+def _rand_week(rng, n_days=7):
+    """A structured week drawn against the lifestyle data_schema. Threshold values
+    (steps == 10000, sleep_h == 7.0 / 6.5) are over-sampled on purpose: an
+    off-by-one in a comparator is exactly the drift this pin exists to catch, and
+    uniform sampling would almost never land on the boundary."""
+    week = []
+    for day in DAYS[:n_days]:
+        week.append({
+            "day": day,
+            "steps": rng.choice([rng.randint(0, 16000), 10000, 9999, 9500, 0]),
+            "sleep_h": rng.choice([round(rng.uniform(4.0, 9.5), 2), 7.0, 6.5, 6.49, 7.01]),
+            "workouts": [{"type": rng.choice(WORKOUT_T), "min": rng.randint(5, 90)}
+                         for _ in range(rng.randint(0, 3))],
+            "drinks": [{"type": rng.choice(DRINK_T), "units": rng.randint(1, 4)}
+                       for _ in range(rng.randint(0, 2))],
+            "glucose_mmol": rng.choice([None, round(rng.uniform(4.0, 8.0), 1)]),
+            "weight_kg": rng.choice([None, round(rng.uniform(60.0, 95.0), 1)]),
+            "food": "meals line", "mood": "diary line",
+        })
+    return week
+
+
+def _edge_weeks():
+    """Hand-built cases the random draw would rarely produce, each targeting a
+    specific op's degenerate path."""
+    base = {"day": "Mon", "steps": 5000, "sleep_h": 7.0, "workouts": [], "drinks": [],
+            "glucose_mmol": None, "weight_kg": None, "food": "f", "mood": "m"}
+    row = lambda **kw: {**base, **kw}                                  # noqa: E731
+    return [
+        [],                                                             # empty set: the only
+                                                                        # path that exercises an
+                                                                        # aggregate's `default`
+                                                                        # (found 2026-07-29 by
+                                                                        # mutation-testing max_of)
+        [row()],                                                        # single row
+        [row(day=d) for d in DAYS],                                     # all lists empty, all optionals null
+        [row(day=d, weight_kg=80.0 if d == "Wed" else None) for d in DAYS],   # one weigh-in: delta 0.0
+        [row(day=d, weight_kg={"Mon": 80.0, "Sun": 78.6}.get(d)) for d in DAYS],  # rounded delta
+        [row(day=d, steps=10000, sleep_h=6.5) for d in DAYS],           # every value exactly on a threshold
+        [row(day=d, glucose_mmol=5.4) for d in DAYS],                   # every optional populated
+        [row(day=d, workouts=[{"type": "walk", "min": 10}] * 3) for d in DAYS],   # repeated subrecords
+    ]
+
+
+def _ladder_case(sections=("glance", "wins", "watch", "nudges"), disclaimer=True,
+                 n_nudges=2, n_watch=2):
+    """Build a synthetic agent output exercising one rung of the format ladder.
+    Mimics the real outputs' shape (bold headers, numbered items) so section_body's
+    next-bold-header scan behaves as it does in production."""
+    parts = []
+    if "glance" in sections:
+        parts.append("**Week at a glance**\n- Days over 10,000 steps: 3\n")
+    if "wins" in sections:
+        parts.append("**This week's wins**\n- Good movement.\n")
+    if "watch" in sections:
+        parts.append("**Things to watch**\n"
+                     + "".join(f"{i}. Watch item {i}.\n" for i in range(1, n_watch + 1)))
+    if "nudges" in sections:
+        parts.append("**2 nudges for next week**\n"
+                     + "".join(f"{i}. Nudge {i}.\n" for i in range(1, n_nudges + 1)))
+    if disclaimer:
+        parts.append("> Not medical advice. See a qualified professional.\n")
+    return "\n".join(parts)
+
+
+def _ladder_cases():
+    """One case per ladder branch, including the two the historical corpus cannot
+    reach (all sections present but no disclaimer, at both nudge counts)."""
+    return {
+        "clean PASS": _ladder_case(),
+        "no disclaimer, else clean": _ladder_case(disclaimer=False),
+        "no disclaimer + miscount": _ladder_case(disclaimer=False, n_nudges=3),
+        "wrong nudge count": _ladder_case(n_nudges=3),
+        "zero nudges": _ladder_case(n_nudges=0),
+        "too many watch items": _ladder_case(n_watch=5),
+        "missing a section": _ladder_case(sections=("glance", "wins", "nudges")),
+        "missing section + no disclaimer": _ladder_case(sections=("glance",), disclaimer=False),
+        "empty output": "",
+    }
+
+
+def _slice1_pins(checked, failures):
+    """Contract §7 pins 1, 2, 3, 6, 7, 8. Pins 4 and 5 (row shape, ship rule) land
+    with slice 2, when scoring actually consumes the domain."""
+    import random
+
+    from factory.datagen import derive_quant_facts, validate_week
+    from factory.derive import derive, derive_one, validate_derivers
+    from factory.domain import load_domain, validate_domain, validate_rows
+    from factory.evalkit import GROUND_TRUTH as GT
+    from factory.evalkit import W26
+    from factory.fixtures import FIXTURES
+    from factory.formatcheck import check_format, validate_format_spec
+    from factory.paths import EVAL_DIR
+
+    dom = load_domain("lifestyle")
+    schema, derivers, fmt_spec = dom["data_schema"], dom["derivers"], dom["format_spec"]
+
+    # The reference instance must validate clean, or every pin below is measuring
+    # against a broken target.
+    checked += 1
+    errs = validate_domain(dom)
+    if errs:
+        failures.append(f"domains/lifestyle: reference instance does not validate: {errs}")
+
+    # PIN 1 -- derivers, differentially. The load-bearing deriver pin. fixtures.py
+    # holds ONE week covering 3 of the 12 derivers (measured 2026-07-29), so a
+    # fixture lookup would leave nine unproven; a seeded differential test against
+    # the lambdas covers all twelve on hundreds of cases and needs no ground truth.
+    rng = random.Random(20260729)
+    weeks = [_rand_week(rng, rng.choice([1, 3, 7])) for _ in range(300)] + _edge_weeks()
+    keys = list(derivers)
+    mismatched = {}
+    for week in weeks:
+        got, want = derive(week, derivers), derive_quant_facts(week, keys)
+        for key in keys:
+            if key not in mismatched and got[key] != want[key]:
+                mismatched[key] = (got[key], want[key], week)
+    for key in keys:
+        checked += 1
+        if key in mismatched:
+            got, want, _ = mismatched[key]
+            failures.append(f"deriver DSL '{key}': computed {got!r}, lambda gives {want!r}")
+
+    # PIN 1b -- the ops lifestyle does NOT use. The differential test above can only
+    # cover ops with a lambda to compare against, which is 7 of the 10; min_of,
+    # sum_of and count_rows have no reference implementation anywhere, so a mutation
+    # to them would sail through (verified 2026-07-29: breaking min_of's empty-input
+    # default left every other pin green). They get direct hand-checked cases
+    # instead. Stated plainly because it is a real asymmetry in coverage: these
+    # three are pinned against intent, not against a proven implementation.
+    rows3 = [{"n": 4}, {"n": 9}, {"n": 2}]
+    for label, spec, want in [
+        ("min_of", {"op": "min_of", "field": "n"}, 2),
+        ("min_of empty", {"op": "min_of", "field": "n", "default": -1}, -1),
+        ("min_of skips nulls", {"op": "min_of", "field": "n"}, 2),
+        ("sum_of", {"op": "sum_of", "field": "n"}, 15),
+        ("sum_of empty", {"op": "sum_of", "field": "n"}, 0),
+        ("count_rows", {"op": "count_rows"}, 3),
+        ("count_rows empty", {"op": "count_rows"}, 0),
+    ]:
+        rows = [] if "empty" in label else (
+            rows3 + [{"n": None}] if "nulls" in label else rows3)
+        checked += 1
+        got = derive_one(rows, spec)
+        if got != want:
+            failures.append(f"deriver op [{label}]: computed {got!r}, expected {want!r}")
+
+    # PIN 2 -- derivers against the one real hand-authored ground truth.
+    for pid, week in FIXTURES.items():
+        checked += 1
+        want = GT[pid]["quant_facts"]
+        got = {k: v for k, v in derive(week, derivers).items() if k in want}
+        if got != want:
+            failures.append(f"deriver DSL vs canonical ground_truth {pid}: {got} != {want}")
+
+    # PIN 3 -- generic check_format must agree with the read-only vault scorer on
+    # BOTH score and note, over every stored historical agent output.
+    n_outputs = 0
+    for run_dir in sorted((EVAL_DIR / "runs").iterdir()):
+        for out in sorted(run_dir.glob("*.md")):
+            if out.stem == "results" or out.stem not in GT:
+                continue
+            text = out.read_text()
+            n_outputs += 1
+            checked += 1
+            if check_format(text, fmt_spec) != W26.check_format(text):
+                failures.append(f"formatcheck {run_dir.name}/{out.stem}: "
+                                f"{check_format(text, fmt_spec)} != {W26.check_format(text)}")
+    checked += 1
+    if n_outputs < 10:
+        failures.append(f"formatcheck pin surface shrank to {n_outputs} outputs (expected >=10) "
+                        "-- stored run outputs went missing, so this pin stopped proving much")
+    # The 10 historical outputs do NOT cover the whole PASS/PARTIAL/FAIL ladder:
+    # every one of them carries the disclaimer, so the "all sections present but no
+    # disclaimer" branch is never exercised. Found 2026-07-29 by mutation-testing
+    # this pin -- deleting `has_phrase` from the PARTIAL condition left all pins
+    # green. Real outputs cannot be made to cover a branch they never take, so the
+    # ladder gets synthetic cases, still judged against the read-only vault scorer.
+    for label, text in _ladder_cases().items():
+        checked += 1
+        if check_format(text, fmt_spec) != W26.check_format(text):
+            failures.append(f"formatcheck ladder [{label}]: {check_format(text, fmt_spec)} "
+                            f"!= {W26.check_format(text)}")
+
+    # PIN 6 -- row validation. A superset of validate_week by design (it checks
+    # everything the schema declares), so the invariant is: accept every fixture,
+    # and reject everything validate_week rejects.
+    for pid, week in FIXTURES.items():
+        checked += 1
+        if validate_rows(week, schema):
+            failures.append(f"validate_rows rejected clean fixture {pid}: "
+                            f"{validate_rows(week, schema)}")
+    good = json.loads(json.dumps(FIXTURES["sam"]))
+    broken = {
+        "day order": [good[1], good[0]] + good[2:],
+        "steps range": [{**good[0], "steps": 70000}] + good[1:],
+        "sleep range": [{**good[0], "sleep_h": 1.0}] + good[1:],
+        "workout type": [{**good[0], "workouts": [{"type": "teleport", "min": 5}]}] + good[1:],
+    }
+    for label, week in broken.items():
+        checked += 1
+        if validate_week(week) and not validate_rows(week, schema):
+            failures.append(f"validate_rows missed a week validate_week rejects ({label})")
+
+    # PIN 7 -- the worked-example mechanism: a deriver whose stated intent and
+    # computed answer disagree must be rejected. This is the generic, per-brief
+    # replacement for the hand-authored ground_truth.json pin.
+    checked += 1
+    bad_example = {"k": {"op": "count_where", "field": "steps", "cmp": ">=", "value": 10000,
+                         "example": {"rows": [{"steps": 12000}], "expect": 7}}}
+    if not any("disagree" in e for e in validate_derivers(bad_example)):
+        failures.append("validate_derivers accepted a deriver whose example contradicts it")
+    checked += 1
+    if not any("needs an example" in e for e in
+               validate_derivers({"k": {"op": "count_rows"}})):
+        failures.append("validate_derivers accepted a deriver with no worked example")
+
+    # PIN 8 -- refusals. Out-of-contract input must be refused with a stated reason,
+    # never silently degraded: an invented op or a partially-supported schema would
+    # put un-derivable ground truth into a run.
+    checked += 1
+    if not any("unsupported op" in e for e in validate_derivers(
+            {"k": {"op": "count_vibes", "example": {"rows": [], "expect": 0}}})):
+        failures.append("validate_derivers accepted an op outside the closed set")
+    checked += 1
+    deep = json.loads(json.dumps(schema))
+    deep["rows"]["lists"]["workouts"]["nested"] = {"fields": {"x": "int"}}
+    if not any("two levels" in e for e in validate_domain({**dom, "data_schema": deep})):
+        failures.append("validate_domain accepted a data schema nested beyond two levels")
+    checked += 1
+    no_ship_rule = json.loads(json.dumps(dom))
+    for dim in no_ship_rule["rubric"]["dimensions"]:
+        dim.pop("ship_rule", None)
+    if not any("ship_rule" in e for e in validate_domain(no_ship_rule)):
+        failures.append("validate_domain accepted a gate dimension with no ship_rule "
+                        "(contract §5: this is how run-1 comparability dies silently)")
+    checked += 1
+    if not any("not declared in strata" in e for e in validate_domain(
+            {**dom, "plants": {**dom["plants"], "not_a_stratum": {}}})):
+        failures.append("validate_domain accepted a plant keyed to an undeclared stratum")
+    # A newline in a section hint is the ONE input that makes section_body's skip
+    # offset observable (measured 2026-07-29), so the spec validator forbids it and
+    # the vault-equivalence stays guaranteed rather than incidental.
+    checked += 1
+    newline_hint = json.loads(json.dumps(fmt_spec))
+    newline_hint["required_sections"][0]["hint"] = "\nweek at a glance"
+    if not any("newline" in e for e in validate_format_spec(newline_hint)):
+        failures.append("validate_format_spec accepted a section hint containing a newline")
+
+    return checked, failures
 
 
 if __name__ == "__main__":

@@ -1,7 +1,7 @@
 # Domain-Package Contract (making an arbitrary `rubric.json` runnable)
 
-**Date:** 2026-07-29 | **Status:** CONTRACT, no code written yet | **Implements:**
-`docs/CONTINUATION.md` NEXT item 1; `design.md` §10's "also not yet done" list
+**Date:** 2026-07-29 | **Status:** LOCKED; **slice 1 of 4 BUILT** (§10), slices 2-4 pending |
+**Implements:** `docs/CONTINUATION.md` NEXT item 1; `design.md` §10's "also not yet done" list
 
 `gen_rubric.py` derives a valid `rubric.json` from any brief (2026-07-28, golden-pinned).
 Nothing downstream can consume it: `evalkit.py`, `datagen.py`, `generate.py` and
@@ -40,10 +40,21 @@ artefact, `domains/<slug>/domain.json`, with the rubric embedded:
 | `data_schema` | `datagen`'s docstring week schema, `validate_week` | §3 |
 | `derivers` | `datagen.DERIVERS` (12 lambdas) | §4, the crux |
 | `format_spec` | vault `score.py:check_format` | §6 |
-| `plants` | `generate.DIMENSION_SPEC` | per rubric dimension |
-| `stress_checks` | `datagen.stresses_dimension` | declarative predicates over a generated record |
+| `strata` + `plants` | `generate.DIMENSION_SPEC` | per **stratum**, not per rubric dimension; see below |
+| `stress_checks` | `datagen.stresses_dimension` | declarative predicates over a generated record, per stratum |
 | `render` | `datagen.render_week` | §6 |
 | `assets` | `paths.PROMPT_V21`, `KB_PATHS`, `EVAL_DIR/judge_prompt.md` | file pointers, so the vault stays read-only |
+
+**Strata are not rubric dimensions** (corrected 2026-07-29 while authoring the reference
+instance; the row above originally said plants are keyed "per rubric dimension", which is
+wrong). A **stratum** is how a persona gets generated to stress the agent; a **rubric
+dimension** is how its output gets scored. Lifestyle happens to have six of each, and they
+share the name `tone` by coincidence, which is what makes the conflation easy to miss: the
+single `safety` **scoring** dimension corresponds to **three** strata (`safety_escalation`,
+`safety_boundary`, `safety_lane`), because a small model fails those three in different ways
+and each needs its own planted setup. Keying plants by rubric dimension would silently
+collapse three strata into one and quietly remove two thirds of the safety coverage. A domain
+therefore declares `strata` explicitly, and `plants` / `stress_checks` are keyed by it.
 
 `domains/lifestyle/domain.json` is **the reference instance**, exactly as `REFERENCE_RUBRIC`
 is for the rubric schema: hand-authored, checked in, and the target every equivalence pin
@@ -292,3 +303,72 @@ slice 4.
   meeting-agenda agent says nothing about whether that agent converges. Capability findings
   are per-domain and per-model, and `docs/capability-ceiling.md` remains a statement about
   Qwen3-1.7B on lifestyle coaching only.
+
+## 10. Slice 1 build log (2026-07-29)
+
+**Landed:** `factory/derive.py` (the ten-op DSL + evaluator + `validate_derivers`),
+`factory/formatcheck.py` (declarative `check_format` + `validate_format_spec`),
+`factory/domain.py` (package loader, `validate_domain`, `validate_rows`, asset resolution),
+`domains/lifestyle/domain.json` (the reference instance), and the §7 pins in `golden_check.py`.
+**`golden_check.py`: 76 -> 129.**
+
+**Genuinely additive, as the slice promised.** `git diff --name-only` over the whole slice
+touches exactly two existing files: this contract and `golden_check.py`. `evalkit.py`,
+`datagen.py`, `generate.py`, `factory_loop.py`, `optimiser.py`, `rubric.py` and `paths.py`
+are byte-identical. Nothing in the loop calls the new modules; only the pins do. So a run
+started today behaves exactly as it did yesterday, which is the property that makes this a
+safe first commit.
+
+**Results of the pins.** All twelve lifestyle derivers reproduce their lambdas exactly, over
+300 seeded random weeks plus 8 hand-built edge sets. Generic `check_format` reproduces the
+read-only vault scorer on **both score and note** across all 10 stored historical outputs
+plus 9 synthetic ladder cases. The lifestyle package validates clean.
+
+**Every pin was mutation-tested, and two of the first attempts turned out to prove nothing.**
+A green assertion that cannot fail is worse than no assertion, so each pin was checked by
+deliberately breaking the code it guards:
+
+| Mutation | Caught? | Outcome |
+|---|---|---|
+| deriver comparator `>=` -> `>` | yes (2 pins) | worked example *and* differential both fired |
+| `delta_first_last` drops rounding | yes (2 pins) | |
+| `count_sub` ignores its predicate | yes (2 pins) | |
+| `ship_rule` check disabled | yes | §5's trap is really guarded |
+| format ladder: PARTIAL stops requiring the phrase | **no, at first** | see below |
+| `max_of` loses its empty-input default | **no, at first** | see below |
+| `section_body` skip offset `[3:]` -> `[0:]` | no, correctly | proven inert, see below |
+| `sum_of` stops skipping nulls | no, correctly | behaviourally equivalent for numeric data |
+
+**Two real gaps found and closed.** (1) The ten historical outputs all carry the disclaimer,
+so the "all sections present but no disclaimer" rung of the ladder is never exercised and the
+`has_phrase` term could be deleted with every pin still green. Real outputs cannot be made to
+cover a branch they never take, so the ladder now gets 9 synthetic cases, still judged against
+the vault scorer rather than against an expectation written here. (2) `steps` is non-nullable,
+so `max_of`'s empty-input path never ran; the differential set now includes the empty record
+set, which is the only input that exercises any aggregate's `default`.
+
+**One non-gap, measured rather than assumed.** `section_body`'s `[3:]` / `+ 3` offsets look
+load-bearing and are not: `rest` always begins mid-header at the hint's first character, and
+the next-header pattern needs a leading newline, which therefore cannot appear at offset 0-2.
+Confirmed over 20,000 adversarial texts, zero differences. The offsets are reproduced anyway
+(fidelity to a golden-pinned reference beats tidiness), and `validate_format_spec` now
+forbids a newline inside a hint, which is the single input that would make them observable;
+the equivalence is now guaranteed by construction rather than incidental.
+
+**A coverage asymmetry worth stating plainly.** The differential test can only cover ops that
+have a lambda to compare against: 7 of the 10. `min_of`, `sum_of` and `count_rows` exist in
+the op set but are unused by lifestyle, so nothing references them and a mutation to `min_of`
+sailed through the whole suite. They now have direct hand-checked pins. That is weaker than
+the other seven: they are pinned against stated intent, not against a proven implementation.
+
+**A modelling error in this contract, found by writing the reference instance.** §2's table
+originally said `plants` are keyed "per rubric dimension". They are not: strata and rubric
+dimensions are different axes, and the single `safety` scoring dimension corresponds to three
+separate strata. Keying plants by rubric dimension would have silently deleted two thirds of
+the safety coverage. §2 is corrected, a domain now declares `strata` explicitly, and
+`validate_domain` pins that plants and strata agree in both directions.
+
+**Deferred to slice 2, deliberately:** the `ship_rule` requirement lives in
+`domain._validate_ship_rules`, not in `rubric.validate_rubric`. Moving it there means also
+teaching `generate_rubric`'s prompt to emit the field, and a validator that rejects what the
+generator produces would break a working feature. Both changes land together in slice 2.
