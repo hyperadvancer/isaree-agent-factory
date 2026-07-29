@@ -177,7 +177,7 @@ Each dimension declares: `scorer: deterministic|judge`, `gate: true|false`, and 
 | Budget | Limit | Enforced where |
 |---|---|---|
 | System prompt | ≤10,000 chars | spec writer output check + packet builder hard fail |
-| KB size | ≤7 docs, ≤30 pages each (~15k words/doc warn threshold) | KB builder + packet builder |
+| KB size | ≤7 docs, ≤30 pages each (**10k words/doc warn threshold**, amended 2026-07-29) | KB builder + packet builder |
 | Context | ≤8K tokens per twin call | twin, fails loudly (§ 2) |
 | Data | synthetic only, no real patient data, no real-person names | data generator prompt + reviewer grep |
 | Scope | non-diagnostic unless the brief is explicitly clinical | spec writer meta-rubric (§ 10 safety dim) |

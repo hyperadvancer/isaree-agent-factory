@@ -39,10 +39,16 @@ MIN_SPAN_CHARS = 40
 
 # design.md §12. "Pages" needs a definition for Markdown, which has none; 500 words per
 # page is the convention used here and is stated so the number means something.
+#
+# The warn threshold MUST stay strictly below the hard cap, or it can never fire: as
+# originally specified both were 15,000 words (30 pages x 500), so any document big
+# enough to warn had already failed the cap and been rejected. A fuel gauge whose
+# low-fuel light comes on at empty. Amended 2026-07-29 (Bart's call): warn at 10,000
+# words (20 pages), leaving a genuine early signal before the 30-page wall.
 MAX_DOCS = 7
 WORDS_PER_PAGE = 500
 MAX_PAGES_PER_DOC = 30
-WORD_WARN_THRESHOLD = 15_000
+WORD_WARN_THRESHOLD = 10_000
 # Above roughly this many words a document cannot be read whole inside the twin's 8K
 # window (design.md §15). Within budget and unreadable are different properties, and only
 # the first is enforced, so the second gets a warning rather than silence.

@@ -1113,17 +1113,30 @@ def _kb_pins(checked, failures):
     errs, _ = kb.check_budgets({"big.md": word * (31 * kb.WORDS_PER_PAGE)})
     if not any("exceeds 30" in e for e in errs):
         failures.append("a 31-page document did not fail the page cap")
-    # design.md §12 states BOTH "<=30 pages" and a "~15k words/doc warn threshold". At the
-    # stated 500 words/page those are the same number (30 x 500 = 15,000), so the warn
-    # threshold is UNREACHABLE: anything that trips it has already tripped the hard cap.
-    # Found 2026-07-29 writing this pin. The numbers are left exactly as the locked design
-    # doc states them rather than silently retuned, and the collision is pinned here so it
-    # stays visible until Bart decides which number moves.
+    # The warn threshold must stay strictly BELOW the hard cap or it can never fire.
+    # design.md §12 originally put both at 15,000 words (30 pages x 500), which made the
+    # warning decorative; amended 2026-07-29 to warn at 10,000. This pin exists so the two
+    # numbers can never silently converge again.
     checked += 1
-    if kb.MAX_PAGES_PER_DOC * kb.WORDS_PER_PAGE != kb.WORD_WARN_THRESHOLD:
-        failures.append("the page cap and the word-warn threshold have been changed "
-                        "independently; re-check docs/kb-builder-contract.md §8 and "
-                        "design.md §12 before assuming the warn can now fire")
+    if kb.WORD_WARN_THRESHOLD >= kb.MAX_PAGES_PER_DOC * kb.WORDS_PER_PAGE:
+        failures.append(f"the word-warn threshold ({kb.WORD_WARN_THRESHOLD}) is not below "
+                        f"the hard cap ({kb.MAX_PAGES_PER_DOC * kb.WORDS_PER_PAGE} words), "
+                        "so it can never fire on its own — the warning is decorative")
+    # The case that was UNREACHABLE before the amendment: big enough to warn, still legal.
+    checked += 1
+    errs, warns = kb.check_budgets({"warns_only.md": word * 12_000})
+    if errs:
+        failures.append(f"a 12k-word document is within the 30-page cap and must not "
+                        f"error: {errs}")
+    checked += 1
+    if not any("review threshold" in w for w in warns):
+        failures.append("a 12k-word document should trip the review threshold")
+    # Just under the warn: silent.
+    checked += 1
+    errs, warns = kb.check_budgets({"quiet.md": word * 9_000})
+    if errs or any("review threshold" in w for w in warns):
+        failures.append(f"a 9k-word document should be silent: {errs} / {warns}")
+    # Over the cap: still errors, and still warns alongside.
     checked += 1
     errs, warns = kb.check_budgets({"at_cap.md": word * 16_000})
     if not any("exceeds 30" in e for e in errs):

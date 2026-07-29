@@ -194,8 +194,16 @@ the case where that choice matters most.
 ## 8. Budgets (design.md §12), enforced here rather than advised
 
 Deterministic, offline, golden-pinnable: **≤7 documents**, **≤30 pages each**, with a
-**~15,000-word per-document warning threshold**. Enforced at build time and again by the
+**10,000-word per-document warning threshold**. Enforced at build time and again by the
 packet builder, per §12.
+
+**The warn threshold must stay strictly below the hard cap.** As originally specified both
+were 15,000 words (30 pages at the 500-words-per-page convention this contract adopts, since
+Markdown has no pages), which made the warning unreachable: any document big enough to trip
+it had already failed the cap and been rejected. A fuel gauge whose low-fuel light comes on
+at empty. Amended 2026-07-29 to 10,000 words (20 pages), so it is a genuine early signal with
+room before the wall; a golden pin now asserts the two numbers cannot silently converge
+again.
 
 One thing worth carrying over from `design.md` §15: at the documented cap, a single maximum
 size document is roughly 20k tokens and **cannot fit an 8K context under any protocol**. So a
@@ -295,11 +303,11 @@ convention this module adopts (Markdown has no pages, so the convention has to b
 30 pages IS 15,000 words. The two are the same number, so **the warn threshold is
 unreachable**: anything that trips it has already failed the hard cap.
 
-The numbers are left exactly as the locked design doc states them rather than silently
-retuned, and the collision is pinned so it stays visible. **It needs a decision:** either
-the warn moves below the cap (making it a genuine early signal), or the page cap rises, or
-the warn is dropped as redundant. Until then the builder reports both, and the warn is
-simply always accompanied by an error.
+**RESOLVED 2026-07-29 (Bart's call): the warn moves down to 10,000 words** (20 pages),
+leaving a real early signal before the 30-page wall. The pin inverted with it: instead of
+recording the collision, it now asserts the warn threshold is strictly below the hard cap,
+so the two can never silently converge again, and it exercises the case that was
+unreachable before (a 12,000-word document that warns without erroring).
 
 **Still to build:** step 2 (fetch-and-store layer), step 3 (claim classifier and drafting
 pass), step 4 (the judged support step and the ladder applied, with a build report that

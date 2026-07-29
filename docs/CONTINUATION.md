@@ -37,12 +37,12 @@ explicit human override and exists for the non-health TEST FIXTURE (`domains/age
 labelled as such in-file), not for briefs. `generate_rubric`'s prompt states the rule so it
 cannot burn retries on rubrics the validator will reject. golden_check 528 -> 531.
 
-**Open decision carried forward: `design.md` §12's numbers collide.** It states both
-"<=30 pages" per doc and a "~15k words/doc warn threshold", and at 500 words/page those are
-the same number, so **the warn threshold is unreachable** — anything tripping it has already
-failed the hard cap. The numbers are left exactly as §12 states them rather than silently
-retuned, and the collision is pinned. Either the warn moves below the cap, the cap rises, or
-the warn is dropped as redundant.
+**RESOLVED 2026-07-29: `design.md` §12's warn threshold moves to 10,000 words.** It
+previously stated both "<=30 pages" per doc and a "~15k words/doc warn threshold", which at
+500 words/page are the SAME number — so the warn was unreachable (anything tripping it had
+already failed the hard cap). Bart's call: warn at 10,000 words (20 pages), a genuine early
+signal before the wall. The pin inverted with it — it now asserts the warn stays strictly
+below the cap, and exercises the previously-unreachable warns-without-erroring case.
 
 **2026-07-29 session, part 5 — slice 4 BUILT + the first non-lifestyle run (commits
 `d2f837d`, `1c89238`, `4912693`).** `factory/w26compat.py` (the vault's domain-agnostic
