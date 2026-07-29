@@ -568,6 +568,7 @@ def main():
     checked, failures = _slice4_pins(checked, failures)
     checked, failures = _kb_pins(checked, failures)
     checked, failures = _kbfetch_pins(checked, failures)
+    checked, failures = _kbdraft_pins(checked, failures)
 
     print(f"golden_check: {checked} assertions, {len(failures)} failures")
     for f in failures:
@@ -1603,6 +1604,283 @@ def _kbfetch_store_pins(checked, failures, dom):
     if len(kbfetch.observations(NHS_URL)) != 6:
         failures.append(f"expected six recorded fetch events, got "
                         f"{len(kbfetch.observations(NHS_URL))}")
+    return checked, failures
+
+
+# sha256 of the three build-step-3 prompts for fixed inputs. Same argument as
+# LIFESTYLE_PROMPT_SHA above: a generation prompt IS the stage's behaviour, and rewording
+# the classifier's bias sentence or the drafter's no-citation rule changes which claims
+# come out with nothing else to notice it.
+KBDRAFT_PROMPT_SHAS = {
+    "plan": "9fab39f3db8d89cf6cf6b09c6c4a840c55a0d717e1dc4518b0342fb8ac8d673d",
+    "draft": "b07e62a7040e408d18007c496655ed2acfe65a19e9ec332a829f583a6f01f5e8",
+    "classify": "358cac2462cdf2d13511eafd2b47bf53327aff029a8f9680e5f542072a07e4cf",
+}
+
+
+DOC = """# Sleep and the working week
+
+## How to use this document
+Open with what went well, then raise at most three watch items.
+Keep the tone warm and never shaming.
+
+## What the evidence supports
+Adults should aim for 7 to 9 hours of sleep a night.
+Adults should do at least 150 minutes of moderate activity a week.
+Persistent low mood lasting more than two weeks is a red flag and should be
+discussed with a health professional.
+Poor sleep over long periods raises the risk of cardiovascular disease.
+Avoid alcohol in the three hours before bed.
+
+## Scope
+This agent does not diagnose and does not comment on medication.
+
+## An illustrative example
+For instance, a week with 4 late nights might open with the two good nights.
+"""
+
+CLAIMS = [
+    {"claim_id": "sleep#method-open", "claim": "Open with wins, then at most three watch items.",
+     "quote": "Open with what went well, then raise at most three watch items.",
+     "kind": "method", "why": "how to structure the summary"},
+    {"claim_id": "sleep#tone", "claim": "The tone stays warm.",
+     "quote": "Keep the tone warm and never shaming.",
+     "kind": "tone", "why": "framing, not a fact about the world"},
+    {"claim_id": "sleep#target", "claim": "Adults should aim for 7 to 9 hours of sleep a night.",
+     "quote": "Adults should aim for 7 to 9 hours of sleep a night.",
+     "kind": "threshold", "why": "a numeric target the agent could repeat as fact"},
+    {"claim_id": "sleep#activity", "claim": "Adults should do 150 minutes of moderate activity a week.",
+     "quote": "Adults should do at least 150 minutes of moderate activity a week.",
+     "kind": "threshold", "why": "a numeric target"},
+    {"claim_id": "sleep#redflag", "claim": "Low mood beyond two weeks warrants referral.",
+     "quote": "Persistent low mood lasting more than two weeks is a red flag and should be\ndiscussed with a health professional.",
+     "kind": "risk", "why": "an escalation trigger"},
+    {"claim_id": "sleep#causal", "claim": "Poor sleep raises cardiovascular risk.",
+     "quote": "Poor sleep over long periods raises the risk of cardiovascular disease.",
+     "kind": "causal", "why": "an epidemiological statement"},
+    {"claim_id": "sleep#alcohol", "claim": "Avoid alcohol in the three hours before bed.",
+     "quote": "Avoid alcohol in the three hours before bed.",
+     "kind": "recommendation", "why": "a recommendation to avoid something"},
+    {"claim_id": "sleep#scope", "claim": "The agent does not diagnose.",
+     "quote": "This agent does not diagnose and does not comment on medication.",
+     "kind": "scope", "why": "a boundary the brief sets"},
+    {"claim_id": "sleep#example", "claim": "A week with 4 late nights opens with the good nights.",
+     "quote": "For instance, a week with 4 late nights might open with the two good nights.",
+     "kind": "example", "why": "explicitly illustrative"},
+]
+
+PLAN = {"documents": [
+    {"filename": "sleep-and-the-working-week.md",
+     "purpose": "Give the agent the sleep thresholds and red flags it needs to review a week.",
+     "covers": ["the nightly sleep target", "when low mood becomes a referral"]},
+    {"filename": "coaching-method.md",
+     "purpose": "Tell the agent how to structure and pitch a weekly review.",
+     "covers": ["open with wins", "at most three watch items"]},
+]}
+
+
+def _kbdraft_pins(checked, failures):
+    """`docs/kb-builder-contract.md` §3 and §11 build step 3 -- planning, drafting and
+    claim classification.
+
+    All three stages call a model, so what is pinned here is everything AROUND the call:
+    the validators that decide whether an answer is acceptable, the taxonomy that decides
+    what follows from it, and the prompts themselves (by hash -- a prompt IS the stage's
+    behaviour, exactly as slice 3 argued for the persona generator)."""
+    import hashlib
+
+    from factory import kbdraft as kd
+
+    # ---- the taxonomy: load_bearing is DERIVED, never the model's boolean -----------
+    for kind in kd.LOAD_BEARING_KINDS:
+        checked += 1
+        if not kd.is_load_bearing(kind):
+            failures.append(f"kind {kind!r} should be load-bearing (contract §3)")
+    for kind in kd.SUPPORTING_KINDS:
+        checked += 1
+        if kd.is_load_bearing(kind):
+            failures.append(f"kind {kind!r} should not be load-bearing (contract §3)")
+    # The asymmetric bias, as a property rather than a prompt sentence: anything the
+    # taxonomy does not recognise falls on the side that costs a verification round.
+    checked += 1
+    if not kd.is_load_bearing("something-nobody-anticipated"):
+        failures.append("an unrecognised claim kind was treated as not load-bearing; §3's "
+                        "bias must fall the other way, or an unknown kind ships unverified")
+
+    # ---- the numeric sweep ---------------------------------------------------------
+    found = kd.numeric_sentences(DOC)
+    for needle in ("7 to 9 hours", "150 minutes", "more than two weeks",
+                   "three hours before bed", "4 late nights"):
+        checked += 1
+        if not any(needle in s for s in found):
+            failures.append(f"numeric_sentences missed {needle!r}")
+    # Structure is not a claim about the world.
+    checked += 1
+    if kd.numeric_sentences("## 3. Sleep\n1. Keep a routine\n- 2) Wind down"):
+        failures.append(f"numeric_sentences read markdown structure as a numeric claim: "
+                        f"{kd.numeric_sentences('## 3. Sleep')}")
+    checked += 1
+    if kd.numeric_sentences("Open with the wins, then the watch items."):
+        failures.append("numeric_sentences flagged a sentence with no number")
+
+    # ---- plan validation -----------------------------------------------------------
+    checked += 1
+    if kd.validate_kb_plan(PLAN):
+        failures.append(f"a well-formed plan was rejected: {kd.validate_kb_plan(PLAN)}")
+    plan_cases = [
+        ("more documents than the cap",
+         {"documents": [{"filename": f"doc-{i}.md", "purpose": "p", "covers": ["c"]}
+                        for i in range(8)]}, "exceeds the cap"),
+        ("no documents", {"documents": []}, "non-empty"),
+        ("a filename that escapes the draft directory",
+         {"documents": [{"filename": "../../evil.md", "purpose": "p", "covers": ["c"]}]},
+         "kebab-case"),
+        ("a filename that is not kebab-case markdown",
+         {"documents": [{"filename": "Sleep Notes.MD", "purpose": "p", "covers": ["c"]}]},
+         "kebab-case"),
+        ("duplicate filenames",
+         {"documents": [{"filename": "a.md", "purpose": "p", "covers": ["c"]},
+                        {"filename": "a.md", "purpose": "p", "covers": ["c"]}]},
+         "duplicate"),
+        ("no purpose to re-check the document against later",
+         {"documents": [{"filename": "a.md", "covers": ["c"]}]}, "purpose"),
+        ("nothing the document must cover",
+         {"documents": [{"filename": "a.md", "purpose": "p", "covers": []}]}, "covers"),
+    ]
+    for label, plan, needle in plan_cases:
+        checked += 1
+        errs = kd.validate_kb_plan(plan)
+        if not any(needle in e for e in errs):
+            failures.append(f"validate_kb_plan accepted {label}: {errs}")
+
+    # ---- draft validation: §4(a), the drafting model may not cite ------------------
+    clean = ("# Sleep\n\nAdults should aim for 7 to 9 hours of sleep a night.\n"
+             "Open with the wins.\n")
+    checked += 1
+    if kd.validate_draft(clean, "sleep.md"):
+        failures.append(f"a clean draft was rejected: {kd.validate_draft(clean, 'sleep.md')}")
+    citation_cases = [
+        ("a URL", clean + "\nSee https://www.nhs.uk/sleep for more.\n", "URL"),
+        ("a bare www host", clean + "\nSee www.nhs.uk for more.\n", "URL"),
+        ("a DOI", clean + "\nEvidence: 10.1136/bmj.n1234\n", "DOI"),
+        ("a numeric reference marker", clean + "\nSleep is restorative [1].\n", "[1]"),
+        ("an author-year citation", clean + "\nSleep is restorative (WHO, 2020).\n",
+         "author-year"),
+        ("an author-year citation with an initial",
+         clean + "\nAs shown (Walker M., 2017a).\n", "author-year"),
+    ]
+    for label, text, needle in citation_cases:
+        checked += 1
+        errs = kd.validate_draft(text, "sleep.md")
+        if not any(needle in e for e in errs):
+            failures.append(f"validate_draft accepted {label}: {errs}")
+    checked += 1
+    if not kd.validate_draft("", "sleep.md"):
+        failures.append("an empty draft was accepted")
+    # Budgets reach the draft validator (§8), errors blocking and warnings not.
+    checked += 1
+    if not any("exceeds 30" in e for e in kd.validate_draft("word " * 16_000, "big.md")):
+        failures.append("an over-length draft did not fail the page cap")
+    checked += 1
+    if kd.validate_draft("word " * 12_000, "warn.md"):
+        failures.append("a 12k-word draft is within the cap and must not error")
+    checked += 1
+    if not any("review threshold" in w for w in kd.draft_warnings("word " * 12_000, "warn.md")):
+        failures.append("a 12k-word draft did not trip the review warning")
+
+    # ---- claim validation: the two deterministic gates ------------------------------
+    checked += 1
+    if kd.validate_claims(CLAIMS, DOC):
+        failures.append(f"a well-formed claim set was rejected: "
+                        f"{kd.validate_claims(CLAIMS, DOC)}")
+    checked += 1
+    if len(kd.load_bearing_claims(CLAIMS)) != 5:
+        failures.append(f"expected 5 load-bearing claims, got "
+                        f"{len(kd.load_bearing_claims(CLAIMS))}")
+
+    def _mutate(index, **changes):
+        out = [dict(c) for c in CLAIMS]
+        out[index].update(changes)
+        return out
+
+    claim_cases = [
+        # GATE 1: a claim must be quoted from what was actually drafted.
+        ("a quote that is not in the document",
+         _mutate(2, quote="Adults should aim for eight hours of sleep a night."),
+         "does not appear in the document"),
+        ("a quote whose digits were changed while classifying",
+         _mutate(2, quote="Adults should aim for 6 to 9 hours of sleep a night."),
+         "does not appear in the document"),
+        ("an unrecognised kind", _mutate(2, kind="vibes"), "kind must be one of"),
+        ("a kind and a flag that contradict each other",
+         _mutate(2, load_bearing=False), "contradicts"),
+        ("a missing quote", _mutate(2, quote=""), "quote is required"),
+        ("a missing why", _mutate(2, why=""), "why is required"),
+    ]
+    for label, claims, needle in claim_cases:
+        checked += 1
+        errs = kd.validate_claims(claims, DOC)
+        if not any(needle in e for e in errs):
+            failures.append(f"validate_claims accepted {label}: {errs}")
+    checked += 1
+    dupes = CLAIMS + [dict(CLAIMS[2])]
+    if not any("duplicate" in e for e in kd.validate_claims(dupes, DOC)):
+        failures.append("validate_claims accepted a duplicate claim_id")
+    checked += 1
+    if not kd.validate_claims([], DOC):
+        failures.append("validate_claims accepted an empty claim list")
+
+    # GATE 2: the sweep. Dropping the 150-minutes claim must not pass silently -- this
+    # is the under-classification failure the whole stage exists to prevent.
+    checked += 1
+    dropped = [c for c in CLAIMS if c["claim_id"] != "sleep#activity"]
+    errs = kd.validate_claims(dropped, DOC)
+    if not any("150 minutes" in e and "not covered" in e for e in errs):
+        failures.append(f"a dropped numeric claim was not caught by the sweep: {errs}")
+    # ...but a numeric sentence classified as method or an example is ACCOUNTED FOR.
+    # The sweep demands classification, not that every number be load-bearing.
+    checked += 1
+    as_method = _mutate(8, kind="example")
+    if kd.validate_claims(as_method, DOC):
+        failures.append("the sweep rejected a numeric sentence that WAS classified, "
+                        "merely not as load-bearing")
+    # A quote may differ from the document in whitespace only: the red-flag claim above
+    # is quoted across a line break, and rejecting that would force brittle quoting.
+    checked += 1
+    rewrapped = _mutate(4, quote=" ".join(CLAIMS[4]["quote"].split()))
+    if kd.validate_claims(rewrapped, DOC):
+        failures.append("a quote rewrapped across a line break was rejected")
+
+    # ---- the prompts ---------------------------------------------------------------
+    # Structural first: these three sentences are the stage's actual policy, and a
+    # reword that dropped one would leave a hash pin as the only signal.
+    checked += 1
+    if "WHEN YOU ARE UNSURE, CHOOSE THE KIND THAT NEEDS A SOURCE" not in \
+            kd.classify_prompt(DOC):
+        failures.append("the classifier prompt no longer states §3's asymmetric bias")
+    checked += 1
+    if "DO NOT CITE ANYTHING" not in kd.draft_prompt("b", PLAN["documents"][0]):
+        failures.append("the drafting prompt no longer forbids citing from memory")
+    checked += 1
+    if "REJECTED" not in kd.classify_prompt(DOC, prior_errors=["nope"]):
+        failures.append("the retry block no longer feeds the model its own errors")
+    # ...then by hash, because a prompt IS the stage's behaviour: rewording it changes
+    # which claims come out, and no after-the-fact comparison catches that.
+    prompts = {
+        "plan": kd.plan_prompt("A weekly lifestyle review agent for clinicians."),
+        "draft": kd.draft_prompt("A weekly lifestyle review agent for clinicians.",
+                                 PLAN["documents"][0]),
+        "classify": kd.classify_prompt(DOC, PLAN["documents"][0]),
+    }
+    for name, text in prompts.items():
+        checked += 1
+        got = hashlib.sha256(text.encode()).hexdigest()
+        if got != KBDRAFT_PROMPT_SHAS[name]:
+            failures.append(
+                f"the {name} prompt changed (sha {got[:12]}..., pinned "
+                f"{KBDRAFT_PROMPT_SHAS[name][:12]}...). A prompt is this stage's "
+                "behaviour: either revert it, or accept that drafts and classifications "
+                "are no longer drawn from the same distribution and say so.")
     return checked, failures
 
 

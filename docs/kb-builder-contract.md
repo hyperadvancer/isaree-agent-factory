@@ -1,7 +1,7 @@
 # KB-Builder Contract (drafting a knowledge base you can stand behind)
 
-**Date:** 2026-07-29 | **Status:** LOCKED; §2 DECIDED (Option A); **build steps 1 and 2 of
-5 BUILT** (§13, §13b) | **Implements:**
+**Date:** 2026-07-29 | **Status:** LOCKED; §2 DECIDED (Option A); **build steps 1, 2 and 3 of
+5 BUILT** (§13, §13b, §13c); §12's cost question ANSWERED (§12a) | **Implements:**
 `design.md` §13 (KB provenance, locked 2026-07-18) and §12 (budgets);
 `docs/CONTINUATION.md` NEXT item 2
 
@@ -284,7 +284,49 @@ is stubbed elsewhere.
   least makes staleness visible to a human.
 - **Cost.** Fetching and judging every load-bearing claim across 7 documents is the first part
   of this pipeline with a real per-run bill. It has not been estimated, and it should be before
-  step 4 is built.
+  step 4 is built. **ESTIMATED 2026-07-29, during build step 3** (see below).
+
+### 12a. Cost estimate (2026-07-29), as §12 asked for before step 4
+
+**Billing path first, because it changes what the numbers mean.** Every stage calls `claude -p`,
+which bills against Bart's Claude subscription rather than the metered API, so the real unit is
+plan usage — the same unit `methodology-and-findings.md` uses when it says a full loop run is
+~2% of plan. The dollar figures below are the **API-equivalent** cost at Sonnet 5's standard
+$3/$15 per MTok, given for scale, not as an invoice.
+
+Measured prompt sizes (offline, this session): plan 343 tokens, draft 451, classify 645 plus the
+document being classified.
+
+| Stage | Calls (7-doc KB) | ~Input | ~Output | API-equivalent |
+|---|---|---|---|---|
+| Plan | 1 | 0.4k | 0.4k | <$0.01 |
+| Draft | 7 | 3.5k | 12.6k | ~$0.20 |
+| Classify | 7 | 18.9k | 8.4k | ~$0.18 |
+| **Step 3 total** | **15** | **~23k** | **~21k** | **~$0.39** |
+
+Add ~30% for validation retries: **~$0.50 per full 7-document KB build.** A `--max-docs 2` run
+is roughly a seventh of that. This is small enough that step 3 is not the cost question.
+
+**Step 4 is, and its cost is dominated by an unresolved design choice.** At ~10 load-bearing
+claims per document, a 7-document KB needs ~70 judged support calls. The judgement itself is
+cheap — claim + span + surrounding source context is ~1.5k in, ~150 out, so 70 of them is
+~$0.47, plus roughly $0.15 for the `partial` rewrites the ladder forces. **Fetching is free**
+(plain HTTP, no API).
+
+**What is NOT costed, because the contract does not yet say who does it: FINDING the source.**
+§4 locks fetch-then-quote-then-verify but never says how a URL is chosen for a given claim. If
+that becomes a web search per claim it is the largest line item in the whole pipeline and it
+scales with claim count; if it is a hand-curated per-domain source list (the same shape as the
+allowlist, and the same argument for it), it is free. **That decision should be made before step
+4 is built, not during it** — it is worth more than every other number on this page.
+
+**The lever that matters, and the precedent for it:** the judged support step is a fan-out over
+claims, structurally identical to the judge fan-out the loop already runs — and that one is on
+the LOCAL Gemma judge precisely because "judge fan-out is the cost bomb". Running support
+judgement locally would take step 4 to roughly zero marginal cost. It is a different judgement
+(does this span support this claim, rather than did this output pass this dimension), so it needs
+its own validation before being trusted, but the routing precedent and the reason for it are
+already established.
 - **Whether a KB doc should be chunked at build time** to fit the twin's 8K window, or left
   whole and chunked at retrieval. §8 flags the tension; it does not resolve it.
 
@@ -432,3 +474,71 @@ each fail with the reason naming the actual problem.
 hashed utf-8 bytes but wrote and read with the platform default encoding, so on a machine
 whose locale is not utf-8 every stored source would fail to re-hash and be rejected as
 tampered. Now explicit on both sides; byte-identical here.
+
+## 13c. Build step 3 log (2026-07-29) — planning, drafting and claim classification
+
+**Landed:** `factory/kbdraft.py` (plan → draft → classify, each a validated `claude -p` call with
+a retry loop that feeds the model its own errors) and `gen_kb_draft.py`. `golden_check.py`:
+615 -> 669. All three stages call a model, so what is pinned is everything AROUND the call: the
+validators that decide whether an answer is acceptable, the taxonomy that decides what follows
+from it, and the three prompts by hash.
+
+**The model picks WHICH, repo code decides WHAT FOLLOWS — the same split as the deriver DSL.**
+`load_bearing` is DERIVED from a claim's kind by `is_load_bearing`, never taken from the model's
+own boolean: §3's two lists ARE the definition, and a numeric threshold is load-bearing whether
+or not a model agrees on the day. A kind and a boolean that disagree is a validation error fed
+back on retry. An unrecognised kind counts as load-bearing, so §3's asymmetric bias is a
+property of the code rather than a sentence in a prompt.
+
+**Two deterministic gates on a model judgement**, because §3's failure mode is asymmetric —
+over-classifying costs one verification round, under-classifying ships an unverified claim as
+fact:
+
+1. **Every claim must quote the document verbatim.** Same shape as the span check, same reason: a
+   classifier cannot invent a claim the document does not make, nor quietly restate a threshold
+   while classifying it. Whitespace-normalised, so a quote rewrapped across a line break still
+   passes.
+2. **Every numeric sentence must be accounted for by some claim** — not necessarily as
+   load-bearing, but classified one way or the other. A classifier that silently skips "150
+   minutes a week" is exactly the failure this pass exists to prevent, and a sweep for numbers
+   catches it without asking a model anything.
+
+**§4(a) is now enforced rather than only stated.** The contract rejects citation-from-memory as
+"the single worst outcome available", but nothing checked for it. `validate_draft` now rejects
+citation-shaped text in a draft — URLs, DOIs, `[1]` markers, `(WHO, 2020)` — so the drafting
+model states claims plainly and provenance is attached later from sources that were really
+fetched. An attribution written as PROSE ("the WHO recommends…") is deliberately not caught: it
+becomes a claim like any other, and then needs a real span.
+
+**Nothing here enters the KB.** A drafted document is unverified prose until step 4's judged
+support step and ladder have run, so drafts land in `kb_drafts/` (gitignored) with a banner
+saying so, never in a `kb/` directory. `gen_kb_draft.py` states the same thing in its docstring
+and its closing output.
+
+**Mutation-tested: 15 mutations, all 15 caught first time** — the harness fix from step 2
+(clear `__pycache__`, `PYTHONDONTWRITEBYTECODE=1`) was in place from the start, so no mutation
+ran against stale bytecode.
+
+**Two defects the pins found in the sweep, one of them a real hole:**
+
+- **Numbers written as WORDS escaped the sweep entirely.** It matched digits only, so "more than
+  two weeks" and "three hours before bed" — both load-bearing, both in the fixture — sailed
+  through. A drafting model writes those at least as readily as "2" and "3", so a digit-only
+  sweep would have waved through a large share of exactly what it exists to catch. Now matches
+  number words too; "one" is included despite doubling as a pronoun, because a false positive
+  costs one claim record labelled `method` and a false negative ships an unsourced threshold.
+- **Markdown structure read as a numeric claim.** Sentences were split before the leading heading
+  or list marker was stripped, so `## 3. Sleep` became a "sentence" of `3.` and was flagged.
+  Stripped per line, before splitting, now.
+
+**A limitation of the sweep, stated rather than implied:** it covers NUMERIC sentences only.
+Non-numeric recommendations ("avoid alcohol before bed"), named risks, and causal statements are
+all load-bearing under §3 and are the classifier's job alone — there is no deterministic backstop
+for them. Extending the sweep to modal verbs was considered and rejected: "should" appears just
+as often in method text ("the summary should open with the wins"), and a sweep with a high false
+positive rate stops being read.
+
+**Still to build:** step 4 (the judged support step and the ladder applied, with a build report
+surfacing every `contradicts` and every removal) and step 5 (a real build, non-health domain
+first). §12a now answers §12's cost question, and names the one design decision that should be
+made before step 4 starts: **who chooses the source URL for a claim.**

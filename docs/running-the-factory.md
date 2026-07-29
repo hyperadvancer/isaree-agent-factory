@@ -97,6 +97,26 @@ Operator notes:
   re-verify existing citations offline; they would have to be re-fetched, and the
   page may have moved on.
 
+## Drafting a KB (build step 3; the result is NOT a knowledge base yet)
+
+```sh
+.venv/bin/python3 gen_kb_draft.py --brief-file brief.md --slug my-agent --plan-only
+.venv/bin/python3 gen_kb_draft.py --brief-file brief.md --slug my-agent --max-docs 2
+```
+
+Writes `kb_drafts/<slug>/`: `plan.json`, one `.md` per document (each with an UNVERIFIED
+banner), and one `.claims.json` per document listing every claim with its kind and whether
+it is load-bearing.
+
+**Nothing here may enter a KB.** The load-bearing claims still have to be checked against
+really-fetched sources, and the ones that cannot be are rewritten down or removed (contract
+§7) — that is build step 4, which does not exist yet. Pointing an agent at this output is
+exactly the unverified LLM-written KB `design.md` §13 calls a liability.
+
+Cost: roughly 2 paid `claude -p` calls per document plus one to plan, so `--plan-only`
+(one call) and `--max-docs N` are the levers while iterating on a brief. Full estimate,
+including what step 4 will add: contract §12a.
+
 Running an A/B on a new lever: put the lever behind an env flag, list the runs
 in `ab_driver.sh` (n>=3 per arm, only the flag differing), then aggregate with
 `ab_aggregate.py`. Never conclude from a single run or a multi-variable

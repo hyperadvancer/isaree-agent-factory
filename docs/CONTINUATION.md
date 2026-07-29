@@ -12,9 +12,51 @@ live-smoke-tested clean incl. an honest refusal). `golden_check.py` is 76/76.
 agent — a generated `rubric.json` for a NEW brief cannot be run through it yet. That
 generalisation (not a new lever, not a new twin mode) is the work in progress.
 **Contract: `docs/domain-package-contract.md` (2026-07-29) — ALL 4 SLICES BUILT, and the
-first non-lifestyle end-to-end run is GREEN (§13a).** `golden_check.py` is **615/615**.
+first non-lifestyle end-to-end run is GREEN (§13a).** `golden_check.py` is **669/669**.
 An arbitrary `rubric.json` is now RUNNABLE. NEXT item 1 is **DONE**; the queue moves to the
 KB builder (item 2) and the packet builder (item 3).
+
+**KB builder: build step 3 of 5 BUILT (2026-07-29) — planning, drafting, claim classification.**
+`factory/kbdraft.py` + `gen_kb_draft.py`; `golden_check.py` **615 -> 669**, still offline.
+Contract §13c. **Resume at build step 4** (the judged support step + the ladder applied, with a
+build report surfacing every `contradicts` and every removal), then 5 (a real build).
+
+**The model picks WHICH, repo code decides WHAT FOLLOWS — the deriver-DSL split again.**
+`load_bearing` is DERIVED from a claim's kind, never taken from the model's boolean: §3's two
+lists ARE the definition, and a kind/boolean disagreement is a validation error fed back on
+retry. An unrecognised kind counts as load-bearing, so §3's asymmetric bias is a property of the
+code rather than a sentence in a prompt. Two deterministic gates sit on top: every claim must
+**quote the document verbatim** (a classifier cannot invent a claim, nor restate a threshold
+while classifying it), and **every numeric sentence must be accounted for** by some claim — as
+method or an example if that is what it is, but never skipped.
+
+**§4(a) is now enforced rather than only stated:** `validate_draft` rejects citation-shaped text
+in a draft (URLs, DOIs, `[1]`, `(WHO, 2020)`), so the drafting model states claims plainly and
+provenance is attached later from sources really fetched. Prose attribution ("the WHO
+recommends…") is deliberately NOT caught — it becomes a claim like any other and then needs a
+real span. **Nothing here enters the KB:** drafts land in `kb_drafts/` with an UNVERIFIED banner,
+never in `kb/`, until step 4 has run.
+
+**15/15 mutations caught first time** (the step-2 harness fix was in place from the start). But
+two pins found real defects in the numeric sweep, one of them a genuine hole: **numbers written
+as WORDS escaped it entirely** — "more than two weeks", "three hours before bed" — which a
+drafting model writes at least as readily as digits, so a digit-only sweep would have waved
+through a large share of what it exists to catch. Also, markdown structure read as a numeric
+claim (`## 3. Sleep` became a sentence of `3.`) because sentences were split before the leading
+marker was stripped. **Stated limitation:** the sweep is numeric-only — non-numeric
+recommendations, named risks and causal statements have no deterministic backstop and are the
+classifier's job alone. Extending it to modal verbs was considered and rejected ("should" is
+just as often method).
+
+**§12's cost question is ANSWERED (contract §12a), as it asked, BEFORE step 4.** Step 3 is
+~15 calls / ~$0.50 API-equivalent per 7-document KB — not the cost question. Step 4 is: ~70
+judged support calls (~$0.62 including the ladder's rewrites), and **the largest line item is
+not costed because the contract does not say who does it — FINDING the source URL for a claim.**
+§4 locks fetch-then-quote-then-verify but never says how a URL is chosen. Web search per claim
+makes it the dominant cost; a hand-curated per-domain source list (same shape and same argument
+as the allowlist) makes it free. **That decision belongs before step 4, not during it.** The
+lever with precedent: the support fan-out is structurally the judge fan-out, which runs on the
+LOCAL Gemma judge precisely because "judge fan-out is the cost bomb".
 
 **KB builder: build step 2 of 5 BUILT (2026-07-29) — the fetch-and-store layer.**
 `factory/kbfetch.py` + `kb.verify_publisher`; `golden_check.py` **534 -> 615**, still
@@ -786,8 +828,8 @@ it worse, and the ceiling is now precisely documented as product signal.
      multiple objective dimensions are not independently scored (§13a), and the
      op set returns scalars only, so list-returning derivations get an honest
      refusal (§4).
-   - **KB builder + citation-verification pass (design.md §13)** — **steps 1 and 2
-     of 5 BUILT (2026-07-29); resume at step 3.**
+   - **KB builder + citation-verification pass (design.md §13)** — **steps 1, 2 and 3
+     of 5 BUILT (2026-07-29); resume at step 4.**
      The LLM drafts KB docs, then a verification pass checks every load-bearing
      claim against authoritative sources and cites it in `kb/citations.md` before
      the doc enters the KB; a doc with an unverifiable claim is rewritten or the
@@ -808,10 +850,11 @@ it worse, and the ceiling is now precisely documented as product signal.
      (the 0% tool-calling floor). **Status: §2 DECIDED (Option A, run 1's KB stays
      byte-identical and labelled unverified); step 1 (`factory/kb.py`, the
      deterministic guarantee) and step 2 (`factory/kbfetch.py`, fetch-and-store +
-     the publisher/host binding that §5 was missing) are BUILT and pinned;
-     `golden_check.py` 495 -> 615. Steps 3-5 (claim classifier + drafting, the
-     judged support step and the ladder, then a real build on a non-health domain)
-     remain** — see the top summary and contract §13/§13b.
+     the publisher/host binding that §5 was missing) and step 3 (`factory/kbdraft.py`,
+     planning + drafting + claim classification) are BUILT and pinned;
+     `golden_check.py` 495 -> 669. Steps 4-5 (the judged support step and the ladder
+     applied, then a real build on a non-health domain) remain, and §12a now costs
+     them** — see the top summary and contract §13/§13b.
    - **Packet builder** — not started as a factory stage. `/build-isaree-agent`'s
      Step 4 already assembles a paste-ready packet by hand for the interview
      flow; a factory-driven packet builder needs to assemble the SAME shape from
