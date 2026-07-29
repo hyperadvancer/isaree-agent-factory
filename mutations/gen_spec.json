@@ -1,0 +1,61 @@
+[
+  {"label": "spec prompt: device table no longer rendered from the live snapshot",
+   "file": "factory/spec.py",
+   "old": "        f\"{facts.device_table_block()}\\n\\n\"",
+   "new": "        \"Pick any model you think fits.\\n\\n\""},
+
+  {"label": "spec prompt: the five-component instruction dropped",
+   "file": "factory/spec.py",
+   "old": "        \"prompt framework, in this order: IDENTITY AND ROLE, OPERATIONAL PROTOCOL, \"",
+   "new": "        \"prompt framework, in this order: intro, protocol, \""},
+
+  {"label": "spec prompt: the char budget is no longer stated",
+   "file": "factory/spec.py",
+   "old": "        f\"- Hard limit {PROMPT_CHAR_BUDGET:,} characters. Aim for 3,000-7,000: this runs \"",
+   "new": "        \"- Keep it short. This runs \""},
+
+  {"label": "spec prompt: the refusal path is no longer offered",
+   "file": "factory/spec.py",
+   "old": "        'than one -- return instead: {\"refused\": true, \"refusal_reason\": \"<why>\"} with '",
+   "new": "        'than one -- do your best anyway. '"},
+
+  {"label": "spec prompt: retry no longer feeds back the errors",
+   "file": "factory/spec.py",
+   "old": "        retry = (\"\\n\\nYour previous attempt was REJECTED by the schema validator for:\\n\"\n                 + \"\\n\".join(f\"- {e}\" for e in prior_errors)",
+   "new": "        retry = (\"\\n\\nTry again.\"\n                 + \"\".join(\"\" for e in prior_errors)"},
+
+  {"label": "parse_json stops tracking string state (braces in the prompt truncate it)",
+   "file": "factory/spec.py",
+   "old": "        if in_str:",
+   "new": "        if False:"},
+
+  {"label": "system_prompt.txt authored separately instead of derived",
+   "file": "factory/spec.py",
+   "old": "        (out / SPEC_PROMPT_TXT).write_text(spec[\"system_prompt\"].rstrip() + \"\\n\")",
+   "new": "        (out / SPEC_PROMPT_TXT).write_text(\"PLACEHOLDER\\n\")"},
+
+  {"label": "load_spec tolerates a hand-edited prompt file",
+   "file": "factory/spec.py",
+   "old": "        if txt.read_text().strip() != (spec.get(\"system_prompt\") or \"\").strip():",
+   "new": "        if False:"},
+
+  {"label": "load_spec tolerates a missing prompt file",
+   "file": "factory/spec.py",
+   "old": "        if not txt.is_file():\n            raise ValueError(f\"{txt} is missing: it is what the loop reads as its baseline\")",
+   "new": "        if False:\n            raise ValueError(f\"{txt} is missing: it is what the loop reads as its baseline\")"},
+
+  {"label": "a refusal still writes a system_prompt.txt",
+   "file": "factory/spec.py",
+   "old": "    if not spec.get(\"refused\"):\n        (out / SPEC_PROMPT_TXT).write_text(spec[\"system_prompt\"].rstrip() + \"\\n\")",
+   "new": "    if True:\n        (out / SPEC_PROMPT_TXT).write_text((spec.get(\"system_prompt\") or \"\").rstrip() + \"\\n\")"},
+
+  {"label": "the facts snapshot is taken from the model instead of stamped by repo code",
+   "file": "factory/spec.py",
+   "old": "            parsed[\"facts_snapshot\"] = {\"checked\": facts.CHECKED, \"source\": facts.SOURCE}",
+   "new": "            parsed.setdefault(\"facts_snapshot\", {\"checked\": facts.CHECKED, \"source\": facts.SOURCE})"},
+
+  {"label": "generated specs validated in packet mode, skipping the framework rule",
+   "file": "factory/spec.py",
+   "old": "        errors = validate_spec(parsed, \"draft\")",
+   "new": "        errors = validate_spec(parsed, \"packet\")"}
+]

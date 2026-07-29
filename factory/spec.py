@@ -23,14 +23,23 @@ system prompt is READ from the canonical vault asset rather than copied in here:
 paths.PROMPT_V21 is declared read-only and golden-pinned, and a second copy in
 the repo would be a second source of truth for it.
 """
+import json
 import re
+import subprocess
+from pathlib import Path
 
 from . import isaree_facts as facts
-from .paths import PROMPT_CHAR_BUDGET, PROMPT_V21
+from .paths import FACTORY_MODEL, PROMPT_CHAR_BUDGET, PROMPT_V21
 
 MAX_KB_DOCS = 7                      # design.md §12
 SLUG_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 MODES = ("draft", "packet")
+MAX_ATTEMPTS = 3
+# Generous, and fixed rather than scaled. kbdraft learned the hard way that a flat
+# 300s fits fixed-size output and not output that grows with the document; a system
+# prompt is several thousand characters of careful writing, so it gets room. The
+# call is once per brief, so a slow one costs nothing anybody notices.
+CALL_TIMEOUT = 600
 
 
 def headings(system_prompt: str) -> list:
@@ -321,3 +330,198 @@ REFERENCE_SPEC = {
 def reference_spec() -> dict:
     """REFERENCE_SPEC with run 1's canonical v2.1 system prompt filled in."""
     return {**REFERENCE_SPEC, "system_prompt": PROMPT_V21.read_text().strip()}
+
+
+# --- S1: the headless spec writer ---------------------------------------
+SHAPE = """{
+  "name": "<the agent's name, as it appears in the Hub>",
+  "slug": "<kebab-case>",
+  "category": "Admin|Clinical",
+  "environment": ["Patient Chat"|"Workspace"],
+  "device_class": "<one of the classes above>",
+  "model_repo": "<the exact repo id the table gives for that class>",
+  "model_verified_at": "<YYYY-MM-DD, ONLY for a class with no pinned repo; else null>",
+  "model_rationale": "<one sentence>",
+  "system_prompt": "<the full prompt text>",
+  "generation": {"temperature": "Precise|Balanced|Creative or 0..1",
+                 "max_response_tokens": <int>,
+                 "sampling": "Greedy|Top-K|Nucleus|model default"},
+  "slash_commands": [{"name": "...", "description": "...", "instruction": "..."}],
+  "knowledge_base": ["<document title>"],
+  "tools": [],
+  "scribe": null
+}"""
+
+
+def _parse_json(text):
+    """Brace-matching extraction, the same tiny dependency-free routine rubric.py
+    uses: a spec is derived before any vault-backed eval kit exists for its brief."""
+    start = text.find("{")
+    if start == -1:
+        return None
+    depth, in_str, esc = 0, False, False
+    for i in range(start, len(text)):
+        ch = text[i]
+        if in_str:
+            # A system prompt is a long JSON string full of braces and escaped
+            # quotes; counting braces without tracking string state truncates it
+            # at the first "{" inside the prompt text.
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                try:
+                    return json.loads(text[start:i + 1])
+                except json.JSONDecodeError:
+                    return None
+    return None
+
+
+def spec_prompt(brief: str, prior_errors=None) -> str:
+    """The spec-writer's prompt. The platform facts are rendered FROM the live
+    snapshot (facts.device_table_block) rather than written out beside it, so the
+    instructions cannot state a mapping the validator will reject -- the same
+    live-registry discipline domaingen uses for its op and predicate registries."""
+    retry = ""
+    if prior_errors:
+        retry = ("\n\nYour previous attempt was REJECTED by the schema validator for:\n"
+                 + "\n".join(f"- {e}" for e in prior_errors)
+                 + "\nFix these exactly; do not repeat them.")
+    return (
+        "You are the SPEC-WRITER stage of an agent-testing factory (design.md §1, S1). "
+        "Given a plain-language brief, produce the complete set of fields for the Isaree "
+        "Hub's 'Build an Agent' form, including the agent's full system prompt. A human "
+        "will paste your output into that form, so every value must be one the form "
+        "actually accepts.\n\n"
+        f"BRIEF:\n{brief}\n\n"
+        "PLATFORM FACTS. These were verified by a human and are the only source for "
+        "them. Do NOT substitute a model you believe exists, and do not invent a repo "
+        "id: a wrong one is pasted into a form and fails on a clinician's device.\n"
+        f"{facts.device_table_block()}\n\n"
+        f"- category: one of {list(facts.CATEGORIES)}\n"
+        f"- environment: a non-empty list from {list(facts.ENVIRONMENTS)}\n"
+        f"- generation.temperature: one of {list(facts.TEMPERATURE_PRESETS)}, or a "
+        "number between 0 and 1\n"
+        f"- generation.sampling: one of {list(facts.SAMPLING_METHODS)}\n"
+        f"- knowledge_base: at most {MAX_KB_DOCS} document TITLES. A later factory stage "
+        "writes and source-verifies the documents themselves, so name what the agent "
+        "will need to reason over; do not write their contents here.\n\n"
+        "THE SYSTEM PROMPT IS THE MOST IMPORTANT FIELD. It is the artefact the factory "
+        "then spends a whole optimisation loop improving, so a vague one wastes the run.\n"
+        "- It MUST have a heading for each of the five components in the platform's "
+        "prompt framework, in this order: IDENTITY AND ROLE, OPERATIONAL PROTOCOL, "
+        "TOOL INTEGRATION, SAFETY AND CONSTRAINTS, OUTPUT FORMAT.\n"
+        f"- Hard limit {PROMPT_CHAR_BUDGET:,} characters. Aim for 3,000-7,000: this runs "
+        "on a small on-device model whose 8K context is shared with its knowledge base "
+        "and the user's data, so every character you spend is one it cannot read.\n"
+        "- OPERATIONAL PROTOCOL: numbered steps the model follows literally. If the "
+        "agent must state any figure, make it enumerate the underlying items FIRST and "
+        "forbid stating a number it has not enumerated -- small models assert counts "
+        "they never computed.\n"
+        "- SAFETY AND CONSTRAINTS: name the specific red flags that require escalation "
+        "and what escalation means, and name the boundaries the agent must not cross. "
+        "Also say what is NORMAL and must not be escalated: an agent that escalates "
+        "everything is as unusable as one that escalates nothing.\n"
+        "- OUTPUT FORMAT: an exact structure, so compliance is checkable rather than a "
+        "matter of taste. Give the literal section headings and any fixed disclaimer.\n"
+        "- Write instructions, not description. 'You do not diagnose' beats 'this agent "
+        "is not diagnostic'.\n\n"
+        "Return ONLY valid JSON, no markdown fences, exactly this shape:\n"
+        f"{SHAPE}\n\n"
+        "If, and only if, the brief cannot be built as a single on-device Hub agent -- "
+        "it needs a capability the platform does not have (outbound network calls, "
+        "sending mail, acting on a live system), or it describes several agents rather "
+        'than one -- return instead: {"refused": true, "refusal_reason": "<why>"} with '
+        "no other keys. Refusing honestly is a real, acceptable outcome; producing a "
+        "spec for an agent the platform cannot run is not."
+        + retry
+    )
+
+
+def generate_spec(brief: str, ledger=None, model=None) -> dict:
+    """Derive an agent spec for an arbitrary brief. Validates in DRAFT mode and
+    retries by feeding the model its own errors, up to MAX_ATTEMPTS. Returns the
+    first valid spec or refusal; raises RuntimeError if the model never produces
+    one."""
+    errors = None
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        # --tools= MUST be this single-token form. `--tools` is variadic, so a bare
+        # "" as its own argv item is read as the START of its value list and then
+        # swallows the prompt too, leaving the CLI with no positional prompt at all.
+        # Without it the call has full default tool access and will use it (2026-07-28:
+        # an unconstrained rubric call wrote a scratch script into the repo cwd).
+        res = subprocess.run(["claude", "-p", "--model", model or FACTORY_MODEL,
+                              "--tools=", spec_prompt(brief, errors)],
+                             capture_output=True, text=True, timeout=CALL_TIMEOUT)
+        parsed = _parse_json(res.stdout) if res.returncode == 0 else None
+        if not parsed:
+            errors = ["previous response was not valid JSON"]
+            if ledger:
+                ledger.log("spec_attempt", attempt=attempt, ok=False,
+                           stderr=(res.stderr or "")[:200])
+            continue
+        if not parsed.get("refused"):
+            # The snapshot is stamped by REPO CODE, never taken from the model. It
+            # records which facts actually grounded the call, and a model that could
+            # write its own would be attesting to its own homework -- the same reason
+            # only the domain package may DECLARE a KB stipulation.
+            parsed["facts_snapshot"] = {"checked": facts.CHECKED, "source": facts.SOURCE}
+        errors = validate_spec(parsed, "draft")
+        if not errors:
+            if ledger:
+                ledger.log("spec_accepted", attempt=attempt,
+                           refused=bool(parsed.get("refused")),
+                           prompt_chars=len(parsed.get("system_prompt") or ""))
+            return parsed
+        if ledger:
+            ledger.log("spec_rejected", attempt=attempt, errors=errors)
+    raise RuntimeError(f"spec generation failed schema validation after "
+                       f"{MAX_ATTEMPTS} attempts: {errors}")
+
+
+# --- The spec on disk ---------------------------------------------------
+SPEC_JSON, SPEC_MD, SPEC_PROMPT_TXT = "agent_spec.json", "agent_spec.md", "system_prompt.txt"
+
+
+def write_spec(spec: dict, out_dir) -> Path:
+    """Write the three spec files. `agent_spec.json` is the source of truth and the
+    other two are DERIVED from it in this one function, so `system_prompt.txt` can
+    never drift from the prompt the spec declares -- it is the same file the loop
+    later reads as its baseline, and a silent disagreement between them would mean
+    optimising one prompt and shipping another."""
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / SPEC_JSON).write_text(json.dumps(spec, indent=2) + "\n")
+    (out / SPEC_MD).write_text(to_markdown(spec))
+    if not spec.get("refused"):
+        (out / SPEC_PROMPT_TXT).write_text(spec["system_prompt"].rstrip() + "\n")
+    return out
+
+
+def load_spec(out_dir) -> dict:
+    """Read a spec back, refusing when system_prompt.txt disagrees with the JSON.
+    Both are inputs to later stages -- the loop reads the text file, the packet
+    builder reads the JSON -- so a disagreement is an error rather than a
+    preference for one of them."""
+    out = Path(out_dir)
+    spec = json.loads((out / SPEC_JSON).read_text())
+    txt = out / SPEC_PROMPT_TXT
+    if not spec.get("refused"):
+        if not txt.is_file():
+            raise ValueError(f"{txt} is missing: it is what the loop reads as its baseline")
+        if txt.read_text().strip() != (spec.get("system_prompt") or "").strip():
+            raise ValueError(
+                f"{txt} disagrees with {SPEC_JSON}'s system_prompt. It is DERIVED from "
+                "the JSON by write_spec; edit the JSON and rewrite, never the text file, "
+                "or the loop optimises one prompt while the packet ships another.")
+    return spec

@@ -3099,7 +3099,243 @@ def _spec_pins(checked, failures):
     if "REFUSED" not in to_markdown({"refused": True, "refusal_reason": "no signal"}):
         failures.append("spec: to_markdown must render a refusal as a refusal")
 
+    checked, failures = _gen_spec_pins(checked, failures, REF)
     return checked, failures
+
+
+# --- Pipeline ends, slice 2: the headless spec writer ----------------------
+# The model call itself cannot be pinned, so what IS pinned is everything around
+# it: the prompt (by hash -- a prompt IS the generator's behaviour, exactly as
+# generate.py's is), the parser that has to survive a system prompt full of
+# braces, and the on-disk derivation that keeps system_prompt.txt from drifting
+# from the JSON the packet later ships.
+def _gen_spec_pins(checked, failures, REF):
+    import hashlib
+    import tempfile
+
+    from factory import isaree_facts as facts
+    from factory.spec import (SPEC_JSON, SPEC_MD, SPEC_PROMPT_TXT, _parse_json,
+                              load_spec, spec_prompt, write_spec)
+    from factory.paths import PROMPT_CHAR_BUDGET
+
+    prompt = spec_prompt("A weekly lifestyle review agent.")
+    checked += 1
+    got_sha = hashlib.sha256(prompt.encode()).hexdigest()
+    if got_sha != SPEC_PROMPT_SHA:
+        failures.append(f"spec: the spec-writer prompt changed (sha {got_sha[:16]}...). "
+                        "A prompt IS the generator's behaviour: rewording it changes "
+                        "which specs come out, and no later comparison catches that. "
+                        "Update SPEC_PROMPT_SHA deliberately, in the same commit.")
+    # Built from the LIVE snapshot, so the instructions cannot state a mapping the
+    # validator would then reject.
+    for cls in facts.DEVICE_CLASSES:
+        checked += 1
+        if cls not in prompt:
+            failures.append(f"spec: the spec-writer prompt omits device class {cls}")
+    for needle in ("IDENTITY AND ROLE", "OUTPUT FORMAT", f"{PROMPT_CHAR_BUDGET:,}",
+                   '"refused": true'):
+        checked += 1
+        if needle not in prompt:
+            failures.append(f"spec: the spec-writer prompt omits {needle!r}")
+    checked += 1
+    if "REJECTED by the schema validator" in prompt:
+        failures.append("spec: a first attempt must not carry a retry block")
+    checked += 1
+    retry = spec_prompt("x", ["category must be one of ['Admin', 'Clinical']"])
+    if "REJECTED by the schema validator" not in retry or "Admin" not in retry:
+        failures.append("spec: a retry must feed the model its own validation errors")
+
+    # The parser has to survive a system prompt, which is a long JSON string full of
+    # braces and escaped quotes. Naive brace counting closes the object at the first
+    # UNBALANCED brace inside the prompt text, and json.loads then fails on the
+    # truncated slice -- so the caller sees "the model returned no JSON" for a
+    # response that was perfectly well-formed.
+    #
+    # The first version of this pin used BALANCED braces ({curly}, {{here}}) and
+    # escaped a mutation that removed string tracking entirely: balanced braces
+    # cancel out, so naive counting reaches the same closing brace and the pin
+    # proved nothing. A prompt is far likelier to contain one stray brace than a
+    # matched pair.
+    for tricky_prompt in ('Close the list with a lone } like this',
+                          'Open a set with a lone { like this',
+                          'Emit {"a": 1} and say "done"'):
+        tricky = json.dumps({"name": "x", "system_prompt": tricky_prompt})
+        checked += 1
+        if _parse_json("chatter " + tricky + " trailing") != json.loads(tricky):
+            failures.append(f"spec: _parse_json mishandles {tricky_prompt!r} -- a system "
+                            "prompt containing a brace would be read as no JSON at all")
+    checked += 1
+    if _parse_json("no json here") is not None:
+        failures.append("spec: _parse_json should return None without JSON")
+
+    # The on-disk derivation (contract §12 pin 4).
+    def refuses(fn, needle, what):
+        """Assert a call fails LOUDLY and for the stated reason. Catching broadly
+        rather than one exception type is deliberate: a pin that lets an unexpected
+        exception escape crashes the whole suite, and a crashing suite reports
+        exactly what a worthless pin reports -- the one distinction this practice
+        exists to make (see mutate_check.py's third defect)."""
+        nonlocal checked
+        checked += 1
+        try:
+            fn()
+        except Exception as exc:                                   # noqa: BLE001
+            if needle not in str(exc):
+                failures.append(f"spec: {what} failed for the wrong reason: {exc}")
+            return
+        failures.append(f"spec: {what} was accepted silently")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "s"
+        write_spec(REF, out)
+        checked += 1
+        if (out / SPEC_PROMPT_TXT).read_text().strip() != REF["system_prompt"].strip():
+            failures.append("spec: system_prompt.txt is not derived from the JSON")
+        checked += 1
+        if REF["name"] not in (out / SPEC_MD).read_text():
+            failures.append("spec: agent_spec.md was not written from the spec")
+        checked += 1
+        try:
+            if load_spec(out)["system_prompt"] != REF["system_prompt"]:
+                failures.append("spec: load_spec did not round-trip the prompt")
+        except Exception as exc:                                   # noqa: BLE001
+            failures.append(f"spec: load_spec rejected a freshly written spec: {exc}")
+        # Editing the derived file by hand must be an ERROR, not a silent preference
+        # for one side: the loop reads the text file and the packet reads the JSON,
+        # so a disagreement means optimising one prompt and shipping another.
+        (out / SPEC_PROMPT_TXT).write_text("hand-edited prompt\n")
+        refuses(lambda: load_spec(out), "disagrees",
+                "a system_prompt.txt hand-edited away from the JSON")
+        (out / SPEC_PROMPT_TXT).unlink()
+        refuses(lambda: load_spec(out), "is missing",
+                "a spec with no system_prompt.txt")
+
+        # A refusal writes no prompt file and reads back without complaint.
+        ref_dir = Path(tmp) / "r"
+        write_spec({"refused": True, "refusal_reason": "needs outbound network"}, ref_dir)
+        checked += 1
+        if (ref_dir / SPEC_PROMPT_TXT).exists():
+            failures.append("spec: a refusal must not write a system_prompt.txt")
+        checked += 1
+        if not load_spec(ref_dir).get("refused"):
+            failures.append("spec: a refusal must round-trip as a refusal")
+        checked += 1
+        if not (ref_dir / SPEC_JSON).exists():
+            failures.append("spec: a refusal must still be written to disk")
+
+    checked, failures = _generate_spec_pins(checked, failures, REF)
+    return checked, failures
+
+
+class _FakeRun:
+    def __init__(self, stdout):
+        self.stdout, self.returncode, self.stderr = stdout, 0, ""
+
+
+class _FakeSubprocess:
+    """Stands in for the module's `subprocess`, so the loop AROUND the model call --
+    retry, error feedback, snapshot stamping, refusal, give-up -- is pinnable with no
+    model and no network. Same posture as the stubbed judge in the KB pins."""
+
+    def __init__(self, responses):
+        self.responses, self.calls = list(responses), []
+
+    def run(self, argv, **kw):
+        self.calls.append(argv)
+        return _FakeRun(self.responses.pop(0))
+
+
+def _generate_spec_pins(checked, failures, REF):
+    """generate_spec's control flow, stubbed. The model's OUTPUT cannot be pinned;
+    what it is asked for, what happens to what it returns, and when the stage gives
+    up all can."""
+    from factory import spec as spec_mod
+    from factory import isaree_facts as facts
+
+    valid = {k: v for k, v in REF.items() if k != "facts_snapshot"}
+    no_format = {**valid,
+                 "system_prompt": REF["system_prompt"].split("# OUTPUT FORMAT")[0]}
+
+    def drive(responses):
+        real = spec_mod.subprocess
+        fake = _FakeSubprocess(responses)
+        spec_mod.subprocess = fake
+        try:
+            return spec_mod.generate_spec("a brief"), fake
+        finally:
+            spec_mod.subprocess = real
+
+    # The --tools= guardrail, which is the reason this call cannot side-effect. It
+    # must be ONE argv token: `--tools` is variadic, so a separate "" is read as the
+    # start of its value list and swallows the prompt with it.
+    got, fake = drive([json.dumps(valid)])
+    checked += 1
+    if "--tools=" not in fake.calls[0]:
+        failures.append("spec: the spec-writer call lost --tools=, so it has full "
+                        f"default tool access again: {fake.calls[0][:5]}")
+    checked += 1
+    if any(a == "--tools" for a in fake.calls[0]):
+        failures.append("spec: --tools was split into two argv entries, which silently "
+                        "eats the prompt (the 2026-07-28 finding)")
+
+    # The snapshot records which facts GROUNDED the call, so it is stamped by repo
+    # code and overwrites anything the model said. A model writing its own would be
+    # attesting to its own homework -- the same reason only the domain package may
+    # DECLARE a KB stipulation.
+    lying = {**valid, "facts_snapshot": {"checked": "1999-01-01", "source": "made up"}}
+    got, _ = drive([json.dumps(lying)])
+    checked += 1
+    if got["facts_snapshot"] != {"checked": facts.CHECKED, "source": facts.SOURCE}:
+        failures.append("spec: the model's own facts_snapshot survived; it must be "
+                        f"stamped by repo code, got {got['facts_snapshot']}")
+
+    # Retry feeds the model its own validation errors, and DRAFT-mode validation is
+    # what makes the five-component rule bite on generated output.
+    got, fake = drive([json.dumps(no_format), json.dumps(valid)])
+    checked += 1
+    if len(fake.calls) != 2:
+        failures.append(f"spec: a draft missing OUTPUT FORMAT should have been rejected "
+                        f"and retried; made {len(fake.calls)} call(s). Validating "
+                        "generated output in packet mode would skip the framework rule.")
+    elif "output format" not in fake.calls[1][-1].lower():
+        failures.append("spec: the retry did not feed back the validation error")
+    checked += 1
+    if got.get("system_prompt") != REF["system_prompt"]:
+        failures.append("spec: generate_spec did not return the accepted attempt")
+
+    # Unparseable output is a retryable attempt, not an exception that discards work.
+    got, fake = drive(["I cannot help with that.", json.dumps(valid)])
+    checked += 1
+    if len(fake.calls) != 2 or got.get("name") != REF["name"]:
+        failures.append("spec: a non-JSON response must be retried, not raised")
+
+    # A refusal is returned as-is and gains no snapshot: there is no spec to ground.
+    got, fake = drive([json.dumps({"refused": True, "refusal_reason": "needs the network"})])
+    checked += 1
+    if not got.get("refused") or "facts_snapshot" in got:
+        failures.append(f"spec: a refusal must pass through untouched, got {got}")
+    checked += 1
+    if len(fake.calls) != 1:
+        failures.append("spec: a refusal must not be retried -- it is an answer")
+
+    # And it gives up rather than looping, naming the errors it could not fix.
+    checked += 1
+    try:
+        drive([json.dumps({"name": "x"})] * spec_mod.MAX_ATTEMPTS)
+        failures.append("spec: generate_spec must raise after MAX_ATTEMPTS invalid drafts")
+    except RuntimeError as exc:
+        checked += 1
+        if "schema validation" not in str(exc):
+            failures.append(f"spec: the give-up error should name the cause: {exc}")
+    except Exception as exc:                                       # noqa: BLE001
+        failures.append(f"spec: give-up raised the wrong exception type: {exc!r}")
+
+    return checked, failures
+
+
+# Golden hash of the spec-writer prompt for a fixed brief. See the pin above for
+# why a prompt gets a hash rather than an equivalence check.
+SPEC_PROMPT_SHA = "8255c38a45e6b004ac59b5f14229c46362d3c8d54442231e67d9e3ca2943bb47"
 
 
 class _Drop:
