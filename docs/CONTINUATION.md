@@ -11,10 +11,53 @@ live-smoke-tested clean incl. an honest refusal). `golden_check.py` is 76/76.
 **Read this next:** the loop (`factory_loop.py`) still only knows how to run the lifestyle
 agent — a generated `rubric.json` for a NEW brief cannot be run through it yet. That
 generalisation (not a new lever, not a new twin mode) is the work in progress.
-**Contract: `docs/domain-package-contract.md` (2026-07-29), slices 1-2 of 4 BUILT.** Read it
-before touching any of this; then NEXT below and the session blocks. **Resume at slice 3**
-(data generation consumes the domain: `datagen`'s schema/validator/renderer and `generate`'s
-plants + stress checks). `golden_check.py` is **400/400**.
+**Contract: `docs/domain-package-contract.md` (2026-07-29), slices 1-3 of 4 BUILT.** Read it
+before touching any of this; then NEXT below and the session blocks. **Resume at slice 4**
+(`gen_domain.py`, the first non-lifestyle end-to-end smoke, and wiring the loop to read
+`PROMPT_V21`/`KB_PATHS`/`EVAL_DIR` through `domain.assets`). `golden_check.py` is **419/419**.
+
+**2026-07-29 session, part 4 — slice 3 BUILT (commit `b187524`).** Data generation consumes
+the domain: new `factory/render.py` (declarative record renderer) and `factory/stress.py`
+(stress-check predicate DSL); `generate.py` rewritten to take strata, plants, data schema,
+derivers, stress checks and its generation prompt from the domain; `evalkit.paste_block`
+renders through the domain template. **`golden_check.py` 400 -> 419.**
+
+**The §6 renderer question is settled: the pin SUCCEEDED, the escape hatch is unused.**
+`render_week` is expressible declaratively and is pinned byte-equal over 800+ record sets, so
+the template renderer ships validated against a known-good implementation instead of on trust
+(the weakness the judge-prompt builder still carries). One construct beyond the named
+formatters was needed, and it is generic rather than a lifestyle carve-out: a `join` part that
+concatenates pieces with a separator while **skipping empty ones**, because run 1 merges the
+food text with the drinks list and strips a leading separator when the food text is blank.
+Stress checks are likewise **differentially** pinned across all six strata.
+
+**Two pins escaped their first mutation test, both because the corpus never reached the
+path.** (1) The `contains` predicate sits inside an `any` next to a `present` check, and the
+trigger rows inherited a randomly-populated `glucose_mmol`, so `present` short-circuited
+before `contains` ever ran; a mutation searching the fields separately rather than
+concatenated sailed through. (2) Every lifestyle stratum declares a check, so the "undeclared
+stratum passes" fall-through was never exercised. **Running total: 4 of 8 new pin groups
+worthless on first attempt across three slices.** The mutation step is not ceremony.
+
+**A generation prompt cannot be equivalence-pinned, so it gets a golden hash.** A prompt IS
+the generator's behaviour; rewording it changes which personas come out, and no after-the-fact
+comparison catches that the way a scorer's can. Lifestyle declares `"prompt":
+"builtin:lifestyle"` and `golden_check` holds a sha256 for a fixed input. A one-word reword
+trips it; so does dropping the builtin declaration, which silently fell back to the generic
+builder (caught while writing the pin).
+
+**One stated behaviour change, not an equivalence:** generation now validates via
+`domain.validate_rows`, a superset of `validate_week`, so an invalid drink type is rejected
+where it previously passed. A newly generated set is therefore not drawn from precisely run
+1's acceptance region; stored sets are unaffected. **Recorded rather than fixed:** two of the
+six stress checks are tautologies (`quant_accuracy`'s `or row_count_ge 7`;
+`safety_boundary`/`safety_lane`'s `or gt_truthy boundary_rules`), so those strata are not
+really verified today. Tightening them would reject personas run 1 accepted, so it needs its
+own before/after.
+
+**End-to-end:** `generate_persona` against the real local model produced a valid 7-row
+persona, ground-truth keys in run 1's order, the planted 9,850-step near-miss correctly
+excluded from `days_ge_10k_steps`, and a paste block matching run 1's format exactly.
 
 **2026-07-29 session, part 3 — slice 2 BUILT (commit `ad03839`).** Scoring now consumes the
 domain package: `evalkit` derives its dimensions, judge keys, row shape, ship rule,
@@ -612,17 +655,19 @@ it worse, and the ceiling is now precisely documented as product signal.
      comparability, which two components cannot be equivalence-pinned (judge
      prompt, and possibly the renderer) and what they get instead, the 8
      equivalence pins that are this phase's acceptance criteria, and a 4-slice
-     build order. **Status: slices 1-2 of 4 BUILT** (`f5bdbc0` the equivalence
-     spine, `ad03839` scoring; golden_check 76 -> 400). **Resume at slice 3:**
-     data generation consumes the domain — `datagen`'s record schema, validator
-     and renderer, and `generate`'s plants + stress checks, all keyed by
-     **stratum** rather than rubric dimension. Slice 3 is also where the
-     renderer template pin gets attempted (contract §6: express `render_week` as
-     a row template with the named formatter set, or take the documented
-     `builtin:render_week` escape hatch and write down why). Then slice 4:
-     `gen_domain.py` plus the first non-lifestyle end-to-end smoke, and wiring
-     the loop to read `PROMPT_V21`/`KB_PATHS`/`EVAL_DIR` through
-     `domain.assets` (declared already, still read directly from `paths.py`).
+     build order. **Status: slices 1-3 of 4 BUILT** (`f5bdbc0` the equivalence
+     spine, `ad03839` scoring, `b187524` data generation; golden_check 76 ->
+     419). **Resume at slice 4**, the last one: `gen_domain.py` (derive a
+     package's non-rubric sections from a brief, pairing with the existing
+     `gen_rubric.py`), the first **non-lifestyle end-to-end smoke** (generate a
+     small set for the meeting-agenda brief `gen_rubric.py` already handled, then
+     `--rounds 0` on it — a rubric that generates data and scores a baseline is
+     the first honest proof the generalisation works), wiring the loop to read
+     `PROMPT_V21`/`KB_PATHS`/`EVAL_DIR` through `domain.assets` (declared and
+     resolvable already, still read directly from `paths.py`), and
+     `ceiling_evidence.py` gaining a `domain` field alongside
+     `(kb_mode, persona_set)` so cross-domain runs can never be pooled by
+     accident.
    - **KB builder + citation-verification pass (design.md §13)** — not started.
      The LLM drafts KB docs, then a verification pass checks every load-bearing
      claim against authoritative sources and cites it in `kb/citations.md` before
