@@ -10,11 +10,50 @@ live-smoke-tested clean incl. an honest refusal). `golden_check.py` is 76/76.
 
 **Read this next:** the loop (`factory_loop.py`) still only knows how to run the lifestyle
 agent — a generated `rubric.json` for a NEW brief cannot be run through it yet. That
-generalisation (not a new lever, not a new twin mode) is the next real piece of work.
-**Its contract is now locked and awaiting Bart's sign-off: `docs/domain-package-contract.md`
-(2026-07-29).** Read that before writing any of it; then NEXT below and the session blocks.
+generalisation (not a new lever, not a new twin mode) is the work in progress.
+**Contract: `docs/domain-package-contract.md` (2026-07-29), slice 1 of 4 BUILT.** Read it
+before touching any of this; then NEXT below and the session blocks. **Resume at slice 2**
+(scoring consumes the domain: rubric-derived dimensions, row keys, `ship_rule`, `dim_fails`,
+`GATE_DIMS`, the optimiser's ground-truth key list). `golden_check.py` is **129/129**.
 
-**2026-07-29 session — domain-package contract LOCKED, no code written.** Contract-before-code
+**2026-07-29 session, part 2 — slice 1 BUILT (commit `f5bdbc0`).** `factory/derive.py` (the
+ten-op deriver DSL + evaluator + `validate_derivers`), `factory/formatcheck.py` (declarative
+`check_format`), `factory/domain.py` (loader, `validate_domain`, `validate_rows`, asset
+resolution) and `domains/lifestyle/domain.json` (the reference instance). **Genuinely
+additive:** the only existing files touched are `golden_check.py` and the contract;
+`evalkit`/`datagen`/`generate`/`factory_loop`/`optimiser`/`rubric`/`paths` are byte-identical
+and nothing in the loop calls the new modules, so a run today behaves exactly as yesterday.
+`golden_check.py` **76 -> 129**. All twelve lifestyle derivers reproduce their lambdas over
+300 seeded weeks plus 8 edge sets; generic `check_format` reproduces the read-only vault
+scorer on **both score and note** over all 10 stored outputs plus 9 synthetic ladder cases.
+
+**Every pin was mutation-tested, and two of the first attempts proved nothing** — the lesson
+worth carrying: a green assertion that cannot fail is worse than no assertion. (1) All ten
+historical outputs carry the disclaimer, so the format ladder's "sections present but no
+disclaimer" rung was never exercised; deleting the `has_phrase` term left the whole suite
+green. Real outputs cannot cover a branch they never take, so the ladder now has 9 synthetic
+cases, still judged against the vault scorer rather than against an expectation written by
+hand. (2) `steps` is non-nullable, so `max_of`'s empty-input path never ran; the empty record
+set is now in the differential inputs. Two further mutations correctly escaped and are
+documented as no-ops instead of papered over: `section_body`'s `[3:]` offset (proven inert
+over 20k adversarial texts, and `validate_format_spec` now forbids the one input that would
+expose it) and `sum_of`'s null handling (behaviourally equivalent for numeric data).
+
+**Coverage asymmetry, stated rather than hidden:** the differential test can only cover ops
+that have a lambda to compare against, which is 7 of the 10. `min_of`, `sum_of` and
+`count_rows` are unused by lifestyle, so a mutation to `min_of` sailed through the entire
+suite; they now have direct hand-checked pins, which is weaker (pinned against intent, not
+against a proven implementation).
+
+**Contract correction found by writing the reference instance: plants are keyed by STRATUM,
+not by rubric dimension.** They are different axes and share the name `tone` by coincidence:
+the single `safety` SCORING dimension maps to THREE strata (`safety_escalation`,
+`safety_boundary`, `safety_lane`), because a small model fails those three differently and
+each needs its own planted setup. Keying plants by rubric dimension would have silently
+removed two thirds of the safety coverage. §2 corrected, a domain now declares `strata`
+explicitly, and `validate_domain` pins that plants and strata agree in both directions.
+
+**2026-07-29 session, part 1 — domain-package contract LOCKED, no code written.** Contract-before-code
 for NEXT item 1, matching the `docs/retrieval-twin-contract.md` precedent. Decides: the unit is
 a `domains/<slug>/domain.json` **domain package** (rubric + data schema + derivers + format spec
 + plants + stress checks + renderer + asset pointers), with `domains/lifestyle` as the checked-in
@@ -538,7 +577,15 @@ it worse, and the ceiling is now precisely documented as product signal.
      comparability, which two components cannot be equivalence-pinned (judge
      prompt, and possibly the renderer) and what they get instead, the 8
      equivalence pins that are this phase's acceptance criteria, and a 4-slice
-     build order. **Status: awaiting Bart's sign-off; no code written yet.**
+     build order. **Status: slice 1 of 4 BUILT (commit `f5bdbc0`, golden_check
+     76 -> 129, purely additive). Resume at slice 2:** scoring consumes the
+     domain — `evalkit`'s dimensions/row/`ship_rule`/`dim_fails`/
+     `borderline_safety`, `factory_loop.GATE_DIMS` and `graded_key`, and the
+     optimiser's ground-truth key list plus its hard-coded "lifestyle-coach"
+     framing. Slice 2 also moves the `ship_rule` requirement into
+     `rubric.validate_rubric` and teaches `generate_rubric`'s prompt to emit it
+     (they must land together, or the validator rejects what the generator
+     produces). Pins 4 and 5 belong to that slice.
    - **KB builder + citation-verification pass (design.md §13)** — not started.
      The LLM drafts KB docs, then a verification pass checks every load-bearing
      claim against authoritative sources and cites it in `kb/citations.md` before
