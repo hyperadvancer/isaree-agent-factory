@@ -16,6 +16,15 @@ first non-lifestyle end-to-end run is GREEN (§13a).** `golden_check.py` is **49
 An arbitrary `rubric.json` is now RUNNABLE. NEXT item 1 is **DONE**; the queue moves to the
 KB builder (item 2) and the packet builder (item 3).
 
+**The KB-builder contract is now locked and awaiting Bart's sign-off:
+`docs/kb-builder-contract.md` (2026-07-29, no code written).** It has ONE decision that
+blocks the build, in its §2: run 1's KB is three hand-authored documents with **zero
+citations**, so the reference instance does not meet the standard the contract sets.
+Leaving it unverified keeps all 14 stored runs comparable; retro-verifying it changes KB
+wording, and the KB is an input to every run, so it invalidates comparability exactly as
+changing the scorer would. Recommendation is to leave it and label it. Do not start
+building until that is decided.
+
 **2026-07-29 session, part 5 — slice 4 BUILT + the first non-lifestyle run (commits
 `d2f837d`, `1c89238`, `4912693`).** `factory/w26compat.py` (the vault's domain-agnostic
 helpers, pinned byte-equal, so a domain with no vault eval kit can import at all),
@@ -709,12 +718,22 @@ it worse, and the ceiling is now precisely documented as product signal.
      The LLM drafts KB docs, then a verification pass checks every load-bearing
      claim against authoritative sources and cites it in `kb/citations.md` before
      the doc enters the KB; a doc with an unverifiable claim is rewritten or the
-     claim dropped. No contract doc yet — needs one before code, per this
-     project's own practice (see `docs/retrieval-twin-contract.md` for the
-     pattern), because "authoritative source" and "verification" need concrete
-     definitions (which sources count, how a claim maps to a citation, what a
-     failed verification does to the doc) before an implementation can be judged
-     right or wrong.
+     claim dropped. **CONTRACT LOCKED 2026-07-29: `docs/kb-builder-contract.md`**
+     (commit `a90c3de`, no code written). It settles: the verification fork
+     (fetch-then-quote-then-verify, with a deterministic span check against a
+     content-addressed stored source, so fabricated citations are structurally
+     impossible; the drafting model citing from memory is rejected outright as
+     worse than no provenance); "authoritative" as a hand-authored allowlist
+     rather than a model judgement, reusing the rubric's `health_related` flag so
+     non-health domains relax the publisher constraint but keep no-fabrication and
+     budgets; what counts as a load-bearing claim, with an uncertain-means-
+     load-bearing bias; a four-way support verdict where `partial` forces a
+     downward rewrite and `contradicts` stays countable; and a deterministic
+     failure ladder ending in refusal rather than a warning. **§9 is deliberately
+     a list of what it does NOT promise**, including that verification establishes
+     attribution and not truth, and that a perfectly cited KB may never be read
+     (the 0% tool-calling floor). **Status: awaiting Bart's sign-off, and §2 has a
+     decision that BLOCKS the build** — see the top summary.
    - **Packet builder** — not started as a factory stage. `/build-isaree-agent`'s
      Step 4 already assembles a paste-ready packet by hand for the interview
      flow; a factory-driven packet builder needs to assemble the SAME shape from
