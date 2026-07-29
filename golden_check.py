@@ -1053,6 +1053,19 @@ def _slice4_pins(checked, failures):
     checked += 1
     if len(assets.get("kb") or []) != 3:
         failures.append(f"lifestyle KB asset list drifted: {assets.get('kb')}")
+
+    # PIN -- a domain that declares NO assets must inherit NOTHING. The first version
+    # of the resolution fell back to the lifestyle paths whenever a domain declared
+    # nothing, which is exactly backwards: a brand-new domain declares nothing, so it
+    # silently picked up the lifestyle eval kit AND the lifestyle knowledge base
+    # (observed for real on the generated agenda domain, 2026-07-29). Feeding one
+    # agent's KB to a different agent is a wrong ANSWER, not a crash, so nothing else
+    # would have caught it.
+    bare = resolve_assets({"domain": "bare"})
+    for key in ("eval_dir", "kb", "prompt", "personas_note"):
+        checked += 1
+        if bare.get(key):
+            failures.append(f"a domain declaring no assets inherited {key}={bare[key]!r}")
     return checked, failures
 
 

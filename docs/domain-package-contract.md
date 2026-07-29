@@ -507,3 +507,66 @@ weight suffixes.
 brief), the first non-lifestyle end-to-end smoke, and wiring the loop to read `PROMPT_V21` /
 `KB_PATHS` / `EVAL_DIR` through `domain.assets` -- declared and resolvable already, still read
 directly from `paths.py`.
+
+## 13. Slice 4 build log (2026-07-29)
+
+**Landed:** `factory/w26compat.py`, `factory/domaingen.py` + `gen_domain.py`, strict
+domain-driven asset resolution, a much stronger `validate_domain`, and `domain` as a
+comparability key in `factory_loop`'s summary and `ceiling_evidence.py`'s grouping.
+**`golden_check.py`: 419 -> 495.**
+
+**The last hard blocker was an import-time one.** `evalkit` loaded the vault `score.py`
+at import, so a domain with no vault eval kit could not even be imported, let alone run.
+Two of that module's functions are not lifestyle-specific at all -- `check_quant` compares
+numbers to a truth dict, `parse_json` extracts JSON from model chatter -- so they now live
+in `w26compat`, pinned byte-equal to the originals over a 48-case matrix and a 10-string
+corpus. The genuinely lifestyle-specific parts (`safety_backstop`, the `claude` judge
+backend) resolve the vault module lazily via `require_w26`. One quirk the pin proved worth
+having: on `'{"a": "}"}'` the vault's brace matching returns None, because it stops at the
+brace inside the string. The copy reproduces that faithfully. "Pinned equivalent" has to
+include the warts or it is not equivalence.
+
+**A design error of mine, caught only by running it.** Asset resolution originally fell
+back to the lifestyle paths in `paths.py` whenever a domain declared nothing, on the
+reasoning that it preserved run-1 behaviour. It does -- and it also applies to exactly the
+case it must not, because a brand-new domain declares nothing. The first import of the
+generated agenda domain reported `W26 loaded: True` and three lifestyle KB documents: a
+meeting-agenda agent would have been fed the lifestyle knowledge base. That is a wrong
+ANSWER, not a crash, so no existing pin would have caught it. Resolution is now strict --
+an undeclared asset is absent, never inherited -- and four pins assert that a domain
+declaring no assets inherits nothing. Lifestyle is unaffected because
+`domains/lifestyle/domain.json` declares all four explicitly.
+
+**`gen_domain.py` derives the non-rubric sections from a brief**, pairing with
+`gen_rubric.py` exactly as the 2026-07-28 split intended. Its prompt is built from the
+LIVE registries (`derive.OPS`, `derive.CMPS`, `stress.KNOWN`, `render.FORMATTERS`) rather
+than a hand-written list, so adding or removing an op cannot leave the instructions
+describing a factory that no longer exists.
+
+**Two more bugs found by the first live run, both worth recording:**
+1. `validate_domain` **crashed** with an unhashable-dict `TypeError` when the model
+   returned `strata` as a list of objects instead of name strings. A validator that raises
+   cannot report, and `domaingen`'s retry loop feeds validation errors back to the model --
+   so a crash means the model never learns what it got wrong and all three attempts fail
+   identically. Hardened via `_strata_names`, with four "must not raise on malformed input"
+   pins.
+2. The first prompt stated "output JSON only" once, 8.5k characters before the end, and the
+   model replied *"I'll look at the relevant files to understand what this script is
+   testing"* with no JSON at all. Recency beat the instruction. The constraint now appears
+   at both ends, and the closing repetition carries a comment saying why so it does not get
+   tidied away as duplication.
+
+**`validate_domain` also gained the slice-3 validators**, which existed but nothing called
+-- so a package could carry a malformed render template or an unrecognised stress predicate
+and still validate clean -- plus cross-section checks (a `quant_keys` entry with no deriver,
+a stratum with no stress check, a plant with no instruction). These are the ways a package
+is internally inconsistent while every individual section is well-formed, which is precisely
+what a generated one gets wrong.
+
+**Comparability:** `domain` now joins `kb_mode` and `persona_set` in `summary.json` and in
+`ceiling_evidence.py`'s grouping, for the same reason `persona_set` was added on
+2026-07-28. Pooling across domains would not merely be noisy, it would be meaningless --
+different dimensions, different personas -- and a silent merge reads as agreement.
+`ceiling_evidence` also now reads dimension names per group from the runs' own rows, so a
+non-lifestyle run reports its own dimensions instead of empty lifestyle columns; it
+reproduces the identical historical numbers.

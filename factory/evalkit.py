@@ -43,16 +43,21 @@ JUDGE_DIMS = judge_dims(DOMAIN)
 DIMS = tuple(judge_key(d) for d in JUDGE_DIMS)
 
 
-# Vault-backed assets, resolved from the domain package with the lifestyle paths as
-# defaults, so an unchanged lifestyle invocation reads exactly the same files as
-# before. A domain that declares none of these (a brand-new brief) simply has no
-# vault eval kit, which must not be an import-time crash -- that was the last hard
-# blocker on running a non-lifestyle brief (contract §13).
+# Vault-backed assets, resolved STRICTLY from the domain package: an asset a domain
+# does not declare is absent, never inherited.
+#
+# The first version of this fell back to the lifestyle paths in paths.py whenever a
+# domain declared nothing, reasoning that it preserved run-1 behaviour. It does -- but
+# it also applies to precisely the case it must not: a brand-new domain declares no
+# assets, so it silently picked up the LIFESTYLE eval kit and, worse, the lifestyle
+# knowledge base. Caught 2026-07-29 the first time a generated agenda domain was
+# imported, which reported `W26 loaded: True` and three lifestyle KB documents.
+# Lifestyle is unaffected because domains/lifestyle declares all four explicitly.
 _ASSETS = resolve_assets(DOMAIN)
-EVAL_DIR = _ASSETS.get("eval_dir", _paths.EVAL_DIR)
-KB_PATHS = _ASSETS.get("kb", _paths.KB_PATHS)
-PROMPT_PATH = _ASSETS.get("prompt", _paths.PROMPT_V21)
-PERSONAS_NOTE = _ASSETS.get("personas_note", _paths.PERSONAS_NOTE)
+EVAL_DIR = _ASSETS.get("eval_dir")            # None => no vault eval kit for this domain
+KB_PATHS = _ASSETS.get("kb") or []            # empty => nothing to stuff or retrieve
+PROMPT_PATH = _ASSETS.get("prompt")           # None => the caller must pass --prompt-override
+PERSONAS_NOTE = _ASSETS.get("personas_note")  # None => this domain runs from a generated set
 
 
 def load_w26():
@@ -141,6 +146,10 @@ def paste_block(persona_id: str) -> str:
 def stuffed_prompt(base_prompt: str) -> str:
     # Provisional KB injection (T1): full-context stuffing, titled per doc to mimic
     # Isa's emphasis on file names. The retrieval twin replaces this in factory run 1.
+    # A domain with no KB gets the prompt unchanged rather than an empty, confusing
+    # "KNOWLEDGE BASE" heading with nothing under it.
+    if not KB_PATHS:
+        return base_prompt.strip()
     docs = "\n\n".join(
         f"## Document: {p.stem}\n\n{p.read_text().strip()}" for p in KB_PATHS
     )
