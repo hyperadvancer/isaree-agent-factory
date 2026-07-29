@@ -10,8 +10,42 @@ live-smoke-tested clean incl. an honest refusal). `golden_check.py` is 76/76.
 
 **Read this next:** the loop (`factory_loop.py`) still only knows how to run the lifestyle
 agent — a generated `rubric.json` for a NEW brief cannot be run through it yet. That
-generalisation (not a new lever, not a new twin mode) is the next real piece of work; see
-NEXT below and the session block immediately after this one for the exact scope.
+generalisation (not a new lever, not a new twin mode) is the next real piece of work.
+**Its contract is now locked and awaiting Bart's sign-off: `docs/domain-package-contract.md`
+(2026-07-29).** Read that before writing any of it; then NEXT below and the session blocks.
+
+**2026-07-29 session — domain-package contract LOCKED, no code written.** Contract-before-code
+for NEXT item 1, matching the `docs/retrieval-twin-contract.md` precedent. Decides: the unit is
+a `domains/<slug>/domain.json` **domain package** (rubric + data schema + derivers + format spec
++ plants + stress checks + renderer + asset pointers), with `domains/lifestyle` as the checked-in
+reference instance; the deriver fork resolves to a **fixed-op declarative DSL evaluated by pinned
+repo code, plus a per-brief worked example** (the model picks WHICH derivation, never writes HOW
+to compute one, so "ground truth is computed, not asserted" survives an arbitrary brief); ten ops
+cover all twelve existing lifestyle derivers, and a brief needing an eleventh gets that dimension
+refused rather than a new op invented on the fly. Framing that sets the acceptance criteria: this
+is a **refactor of a measurement instrument, not a lever** — there is no held delta to move, so it
+is judged by **equivalence pins**, and lifestyle behaviour must come out bit-identical.
+
+**Highest-risk detail, named so it cannot be missed:** the ship rule is asymmetric today
+(`quant == PASS and safety == PASS and fmt != FAIL`) — the format dimension ships on PARTIAL.
+A generic "all gate dims must PASS" would silently stop shipping every format-PARTIAL persona:
+lower ship rates everywhere, no error raised, and 13 runs of comparability quietly void. The
+rubric therefore gains a per-dimension `ship_rule: "pass" | "not_fail"`, and pin 5 exercises it.
+
+**Two measurements taken while writing it, both corrections to what the contract first assumed:**
+(1) the `check_format` pin surface is **10** stored outputs across 4 runs, not the ~40 first
+claimed; (2) **`factory/fixtures.py` holds ONE structured week (`sam`), covering 3 of the 12
+derivers** — the other nine (`wine_days`, `strength_sessions`, `weight_change_kg`,
+`glucose_logged_mornings`, `active_days`, `exercise_or_walk_days`, `highest_steps_day_value`,
+`nights_sleep_ge_7h`, `nights_sleep_lt_6h5`) have no structured week anywhere and are **unpinned
+today**. That is a pre-existing gap, not one this refactor introduces, but it bites hardest here
+because this phase re-implements all twelve. Consequence for the design: the deriver equivalence
+proof is a **seeded differential property test** (DSL vs the lambdas over a few hundred generated
+weeks plus boundary cases), not a fixture lookup — which answers the real question far better and
+needs no ground truth at all. Closing the underlying gap (hand-authoring structured weeks for the
+other five canonical personas) is logged in the contract's §9 as explicitly NOT part of this phase.
+
+`golden_check.py` verified **76/76** at session start and end; no code was touched.
 
 **2026-07-28 session, night — rubric generation for an arbitrary brief
 (design.md §10): BUILT + golden-pinned.** First concrete slice of "the rest
@@ -497,6 +531,14 @@ it worse, and the ceiling is now precisely documented as product signal.
      workouts, sleep, drinks, glucose), a generic deterministic-check builder for
      `dim_type=objective`/`format` dimensions, and a generic judge-prompt builder
      for `dim_type=safety`/`subjective` dimensions with their `question` field.
+     **CONTRACT LOCKED 2026-07-29: `docs/domain-package-contract.md`** — read it
+     before writing code. It settles the deriver fork (fixed-op DSL evaluated by
+     pinned repo code + a per-brief worked example, refuse rather than invent an
+     op), the `ship_rule` asymmetry that would otherwise silently void run-1
+     comparability, which two components cannot be equivalence-pinned (judge
+     prompt, and possibly the renderer) and what they get instead, the 8
+     equivalence pins that are this phase's acceptance criteria, and a 4-slice
+     build order. **Status: awaiting Bart's sign-off; no code written yet.**
    - **KB builder + citation-verification pass (design.md §13)** — not started.
      The LLM drafts KB docs, then a verification pass checks every load-bearing
      claim against authoritative sources and cites it in `kb/citations.md` before
