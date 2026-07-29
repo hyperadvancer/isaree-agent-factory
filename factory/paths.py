@@ -41,6 +41,22 @@ PROMPT_CHAR_BUDGET = 10_000
 # to the lifestyle reference instance, so every existing invocation is unchanged.
 FACTORY_DOMAIN = os.environ.get("FACTORY_DOMAIN", "lifestyle")
 
+# HEALTH-ONLY GATE (default ON). Isaree Hub Agents are clinician-facing; every real
+# brief is health-adjacent, so `health_related: false` is not a product case.
+#
+# design.md §10 made the safety dimension default-on with an escape clause: a brief
+# may argue it away with a written rationale. The problem is WHO does the arguing —
+# a generated rubric writes its own rationale, and `health_related: false` relaxes TWO
+# protections at once and silently: the mandatory safety dimension (design.md §10.3)
+# and the KB citation allowlist (kb-builder-contract.md §5). A branch nobody needs is
+# a branch that can be taken by accident.
+#
+# So the escape clause becomes a HUMAN decision rather than a model one: with the gate
+# on, `health_related: false` is a validation error no rationale can satisfy. Setting
+# FACTORY_ALLOW_NON_HEALTH=1 is the explicit override, and exists for non-health TEST
+# FIXTURES (domains/agenda) rather than for product briefs.
+HEALTH_ONLY = os.environ.get("FACTORY_ALLOW_NON_HEALTH", "0") != "1"
+
 # Frontier model for the OPTIMISER + CRITIC (a handful of calls per run; prompt-
 # engineering quality matters, cost is small). Runs via `claude -p`.
 FACTORY_MODEL = os.environ.get("FACTORY_MODEL", "claude-sonnet-5")

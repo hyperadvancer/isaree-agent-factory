@@ -133,7 +133,13 @@ nothing else.
   publishers: WHO, NICE, NHS, CDC, Cochrane, and named national equivalents. The allowlist
   lives in the domain package, is hand-authored, and is the one part of KB provenance that is
   never model-generated.
-- **Non-health domains** relax the requirement but not the mechanism. A meeting-agenda agent
+- **Non-health domains** relax the requirement but not the mechanism. **Amended 2026-07-29:
+  reaching this branch now requires an explicit human override** (`FACTORY_ALLOW_NON_HEALTH=1`,
+  see `factory/paths.py` HEALTH_ONLY). Isaree builds clinician-facing agents, so
+  `health_related: false` is not a product case, and it relaxes TWO protections at once and
+  silently: the mandatory safety dimension and this allowlist. Leaving that decision to a
+  model writing its own rationale is the accident waiting to happen; the override exists for
+  non-health TEST FIXTURES (`domains/agenda`), not for briefs. A meeting-agenda agent
   has no WHO equivalent, and demanding one would produce theatre. Such a domain may cite the
   brief itself or material supplied with it, and must state a rationale, mirroring the pattern
   `validate_rubric` already enforces for `health_related: false`. **The no-fabrication rule

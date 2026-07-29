@@ -26,7 +26,7 @@ import json
 import re
 from pathlib import Path
 
-from .paths import REPO
+from .paths import HEALTH_ONLY, REPO
 
 SOURCE_STORE = REPO / "kb_sources"        # content-addressed: <sha256>.txt
 VERDICTS = ("supports", "partial", "contradicts", "absent")
@@ -123,7 +123,11 @@ def validate_kb_policy(domain: dict) -> list:
     requirement away in writing. Same shape as validate_rubric's health_related gate, and
     deliberately keyed off the SAME flag so the two cannot drift apart."""
     policy = kb_policy(domain)
-    health = ((domain or {}).get("rubric") or {}).get("health_related", True)
+    # With the health-only gate on, treat every domain as health-related regardless of
+    # what its rubric declares. Otherwise a rubric that slipped through with
+    # health_related=false would also relax the citation allowlist -- the second of the
+    # two protections that flag controls (see paths.HEALTH_ONLY).
+    health = HEALTH_ONLY or ((domain or {}).get("rubric") or {}).get("health_related", True)
     allowlist = policy.get("allowlist")
     errs = []
     if health:

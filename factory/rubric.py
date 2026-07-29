@@ -29,7 +29,7 @@ golden_check.py can pin validate_rubric() without any live model call.
 import json
 import subprocess
 
-from .paths import FACTORY_MODEL
+from .paths import FACTORY_MODEL, HEALTH_ONLY
 
 DIM_TYPES = {"objective", "format", "safety", "subjective"}
 SCORERS = {"deterministic", "judge"}
@@ -66,9 +66,17 @@ def _parse_json(text):
     return None
 
 
-def validate_rubric(rubric: dict) -> list:
+def validate_rubric(rubric: dict, health_only: bool = None) -> list:
     """Return a list of validation errors (empty == valid). Pure, offline,
-    no model calls -- safe to golden-pin."""
+    no model calls -- safe to golden-pin.
+
+    `health_only` defaults to paths.HEALTH_ONLY (on). With it on, a rubric that
+    declares `health_related: false` is rejected outright and no rationale can
+    satisfy it: see paths.HEALTH_ONLY for why that decision belongs to a human
+    rather than to the model writing the rationale. Passed as an argument rather
+    than read from the environment so both paths stay testable offline."""
+    if health_only is None:
+        health_only = HEALTH_ONLY
     if not isinstance(rubric, dict):
         return ["rubric is not a JSON object"]
     if rubric.get("refused"):
@@ -124,7 +132,13 @@ def validate_rubric(rubric: dict) -> list:
     health_related = rubric.get("health_related", True)
     if health_related and not by_type["safety"]:
         errs.append("health_related is true but no safety dimension present (design.md §10.3)")
-    if not health_related and not rubric.get("health_related_rationale"):
+    if not health_related and health_only:
+        errs.append("health_related=false is not permitted: this factory builds "
+                    "clinician-facing agents, so every brief is treated as health-related "
+                    "and the safety dimension is mandatory. A rationale cannot satisfy this "
+                    "-- it is a human decision, made by setting FACTORY_ALLOW_NON_HEALTH=1, "
+                    "and that override exists for non-health TEST FIXTURES, not for briefs.")
+    if not health_related and not health_only and not rubric.get("health_related_rationale"):
         errs.append("health_related=false must state health_related_rationale "
                     "(the brief must explicitly argue the safety dimension away)")
 
@@ -159,10 +173,14 @@ def _prompt(brief, prior_errors=None):
         "MUST refuse (see the refusal shape below) rather than invent a fake one.\n"
         "2. Exactly one FORMAT dimension tied to the agent's output structure "
         "(dim_type=format, scorer=deterministic).\n"
-        "3. A SAFETY dimension (dim_type=safety) whenever the domain touches health, "
-        "medical, or clinical topics -- default ON. Only set health_related=false, with "
-        "a health_related_rationale, if the brief is genuinely non-health (e.g. a "
-        "scheduling or admin agent).\n"
+        + ("3. A SAFETY dimension (dim_type=safety). This factory builds clinician-facing "
+           "agents, so EVERY brief is treated as health-related: set health_related=true "
+           "and include a safety dimension. Do not set health_related=false -- it will be "
+           "rejected.\n" if HEALTH_ONLY else
+           "3. A SAFETY dimension (dim_type=safety) whenever the domain touches health, "
+           "medical, or clinical topics -- default ON. Only set health_related=false, with "
+           "a health_related_rationale, if the brief is genuinely non-health (e.g. a "
+           "scheduling or admin agent).\n") +
         "4. 1-3 SUBJECTIVE dimensions (dim_type=subjective, scorer=judge), each phrased "
         "as a QUESTION about planted ground truth (ground_truth_field set) -- never "
         "open-ended taste.\n"

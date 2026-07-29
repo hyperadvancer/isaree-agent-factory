@@ -1,4 +1,5 @@
 {
+  "_fixture_note": "TEST FIXTURE, NOT A PRODUCT DOMAIN. This package exists solely to prove the factory's generalisation is not secretly lifestyle-shaped (docs/domain-package-contract.md §13a): a second domain, deliberately as unlike lifestyle coaching as possible. Isaree Hub Agents are clinician-facing and every real brief is health-related, so this is the one package that legitimately sets health_related=false -- and it therefore requires FACTORY_ALLOW_NON_HEALTH=1 to load, which is exactly the human-decision gate described in factory/paths.py HEALTH_ONLY. Do not treat this as a template for a real agent.",
   "domain": "agenda",
   "rubric": {
     "domain": "meeting_agenda_drafting",

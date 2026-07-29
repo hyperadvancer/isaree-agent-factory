@@ -513,10 +513,28 @@ def main():
                                          _rubric_dim(key="q", dim_type="objective"),
                                          _rubric_dim(key="s1", dim_type="subjective", scorer="judge",
                                                      question="ok?", ground_truth_field="gt")]}
+    # HEALTH-ONLY GATE (paths.HEALTH_ONLY, default on). Isaree builds clinician-facing
+    # agents, so health_related=false is not a product case, and the escape clause is a
+    # HUMAN decision rather than one a model can write itself a rationale for. Both the
+    # gate and the ungated rule are pinned, because the ungated path still runs for the
+    # non-health test fixture (domains/agenda).
     checked += 1
-    errs = validate_rubric(unargued_nonhealth)
+    errs = validate_rubric(unargued_nonhealth)                  # gate ON (default)
+    if not any("not permitted" in e for e in errs):
+        failures.append(f"health-only gate did not reject health_related=false: {errs}")
+    checked += 1
+    argued_nonhealth = {**unargued_nonhealth, "health_related_rationale": "scheduling agent"}
+    if not any("not permitted" in e for e in validate_rubric(argued_nonhealth)):
+        failures.append("a model-written rationale satisfied the health-only gate — it must "
+                        "not; only FACTORY_ALLOW_NON_HEALTH=1 may")
+    checked += 1
+    if any("health_related" in e for e in
+           validate_rubric(argued_nonhealth, health_only=False)):
+        failures.append("with the gate off, an argued non-health rubric should be accepted")
+    checked += 1
+    errs = validate_rubric(unargued_nonhealth, health_only=False)
     if not any("health_related_rationale" in e for e in errs):
-        failures.append(f"validate_rubric: health_related=false without a rationale not caught: {errs}")
+        failures.append(f"gate off: health_related=false without a rationale not caught: {errs}")
 
     too_many_subjective = {"health_related": False, "health_related_rationale": "admin-only",
                            "dimensions": [_rubric_dim(key="fmt", dim_type="format"),
@@ -1039,11 +1057,15 @@ def _kb_pins(checked, failures):
     if not any("allowlist" in e for e in
                kb.validate_kb_policy({"rubric": {"health_related": True}, "kb": {}})):
         failures.append("a health-related domain with no allowlist was accepted")
+    # The health-only gate reaches the KB policy too. health_related=false relaxes TWO
+    # protections — the mandatory safety dimension AND the citation allowlist — so with
+    # the gate on, a domain claiming to be non-health still owes an allowlist.
     checked += 1
-    if kb.validate_kb_policy(dom_other):
-        failures.append("a non-health domain with a stated rationale was rejected")
+    if not any("allowlist" in e for e in kb.validate_kb_policy(dom_other)):
+        failures.append("health-only gate did not require an allowlist for a domain "
+                        "declaring health_related=false")
     checked += 1
-    if not any("source_rationale" in e for e in
+    if not any("allowlist" in e for e in
                kb.validate_kb_policy({"rubric": {"health_related": False}, "kb": {}})):
         failures.append("a non-health domain with neither allowlist nor rationale was accepted")
     checked += 1
