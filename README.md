@@ -31,7 +31,11 @@ workflow, reading a flight report, env-var reference).
 - `factory_report.py` — flight report + integrity checks + post-run critic (the L1 evaluator)
 - `golden_check.py` — golden-file pin of the W26 scorer (run before any loop work)
 - `skeleton_run.py` — the original walking skeleton (single persona, single iteration)
-- `runs/`, `cache/` — run artefacts and content-addressed generations (gitignored)
+- `factory/kb.py`, `factory/kbfetch.py` — KB provenance: the citation record and its
+  deterministic checks (span, allowlist, publisher/host binding, budgets), and the
+  fetch-extract-store layer behind them. No model calls; see `docs/kb-builder-contract.md`
+- `runs/`, `cache/`, `kb_sources/` — run artefacts, content-addressed generations, and
+  fetched KB sources with their provenance sidecars (all gitignored)
 
 ## Setup
 
@@ -94,5 +98,17 @@ with an honest refusal path when no plantable objective dimension exists. `gen_r
 is the CLI. Not yet wired into `factory_loop.py`/`evalkit.py`/`datagen.py`, which still
 hard-code the lifestyle rubric — that generalisation, plus the KB builder + citation pass
 and the packet builder, is the rest of the run-2 pipeline.
+
+**KB provenance (2026-07-29, design.md §13, `docs/kb-builder-contract.md`):** build steps
+1-2 of 5. A citation cannot be fabricated — it must quote a verbatim span that literally
+appears in a really-fetched, content-addressed stored source, checked by string comparison
+rather than judgement, and the store is re-hashed on every read. Step 2 adds the
+fetch-extract-store layer, provenance sidecars, five-way re-fetch classification (a changed
+page is stored beside the old one, so existing citations keep verifying), and the
+publisher/host binding that makes the source allowlist check the source rather than a label
+the drafting model wrote. Still to build: the claim classifier and drafting pass, the judged
+support step and its ladder, and a first real build. **Verification establishes attribution,
+not truth** — and per the retrieval twin's 0% tool-calling floor, a perfectly cited KB may
+never be read by the shipped model.
 
 See `docs/CONTINUATION.md` for the live state, empirical results, and next steps.

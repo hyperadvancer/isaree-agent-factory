@@ -25,6 +25,7 @@ import hashlib
 import json
 import re
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from .paths import HEALTH_ONLY, REPO
 
@@ -67,11 +68,16 @@ def source_path(sha256: str) -> Path:
 
 def store_source(text: str) -> str:
     """Write a fetched source into the content-addressed store, returning its sha256.
-    (The fetching itself is build step 2; this is the store half, which the span check
-    needs and which must be usable offline.)"""
+    (The fetching itself is build step 2, `factory/kbfetch.py`; this is the store half,
+    which the span check needs and which must be usable offline.)
+
+    The encoding is pinned to utf-8 explicitly on both write and read. The hash is taken
+    over `text.encode()` (utf-8), so leaving the file I/O on the platform default would
+    make every read fail to re-hash on a machine whose locale is not utf-8 -- a store
+    that works here and rejects every source there."""
     digest = hashlib.sha256(text.encode()).hexdigest()
     SOURCE_STORE.mkdir(parents=True, exist_ok=True)
-    source_path(digest).write_text(text)
+    source_path(digest).write_text(text, encoding="utf-8")
     return digest
 
 
@@ -82,7 +88,7 @@ def read_source(sha256: str):
     path = source_path(sha256)
     if not path.is_file():
         return None, f"no stored source for {sha256[:12]}... (nothing was fetched)"
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
     actual = hashlib.sha256(text.encode()).hexdigest()
     if actual != sha256:
         return None, (f"stored source {sha256[:12]}... does not match its own hash "
@@ -124,6 +130,76 @@ def kb_policy(domain: dict) -> dict:
     return (domain or {}).get("kb") or {}
 
 
+def _is_health(domain: dict) -> bool:
+    """One reading of the flag, used by every policy check here. With the health-only
+    gate on, a rubric declaring health_related=false does not relax anything (see
+    paths.HEALTH_ONLY)."""
+    return HEALTH_ONLY or ((domain or {}).get("rubric") or {}).get("health_related", True)
+
+
+def host_of(url: str) -> str:
+    """The host a URL actually addresses.
+
+    `urlsplit().hostname` rather than any string handling of the URL, because
+    `https://www.nhs.uk@evil.example/x` addresses evil.example while reading, to a
+    substring check, exactly like an NHS page."""
+    try:
+        return (urlsplit(url or "").hostname or "").lower().rstrip(".")
+    except ValueError:
+        return ""
+
+
+def host_matches(host: str, patterns) -> bool:
+    """A host belongs to a declared domain only as that domain or a subdomain of it.
+    `endswith` alone would accept `evil-nhs.uk` for `nhs.uk`, and `in` would accept
+    `nhs.uk.evil.example`; the leading dot is what makes the check a boundary."""
+    host = (host or "").lower().rstrip(".")
+    for pattern in patterns or []:
+        pattern = str(pattern).lower().strip().strip(".")
+        if pattern and (host == pattern or host.endswith("." + pattern)):
+            return True
+    return False
+
+
+def verify_publisher(url: str, publisher: str, domain: dict = None):
+    """Bind the citation's publisher LABEL to the host that was really fetched.
+    Returns (ok, reason).
+
+    Without this, the allowlist checks a string the drafting model wrote: `"publisher":
+    "NHS"` over a URL on any host passes an allowlist made of publisher names, and the
+    span check cannot object because the span is genuine -- it is simply not from who the
+    record says. So a domain declares `kb.publisher_domains` (publisher -> the hosts that
+    publisher actually publishes on) and it is hand-authored, exactly like the allowlist
+    it completes, for the same reason: which hosts belong to NICE is not a model
+    judgement (contract §5).
+
+    A domain with no policy at all is accepted here, because `validate_kb_policy` is
+    where a missing policy is reported; failing twice for one cause produces error lists
+    nobody reads."""
+    policy = kb_policy(domain)
+    if not policy:
+        return True, "ok (no kb policy declared)"
+    allowlist = policy.get("allowlist")
+    if allowlist and publisher not in allowlist:
+        return False, (f"publisher {publisher!r} is not in the domain's allowlist "
+                       f"{sorted(allowlist)}")
+    mapping = policy.get("publisher_domains") or {}
+    if not mapping:
+        return True, "ok (domain declares no publisher_domains)"
+    declared = mapping.get(publisher)
+    if not declared:
+        return False, (f"publisher {publisher!r} has no hosts declared in "
+                       "kb.publisher_domains, so the label cannot be bound to the source")
+    host = host_of(url)
+    if not host:
+        return False, f"{url!r} has no host to check against publisher {publisher!r}"
+    if not host_matches(host, declared):
+        return False, (f"{url} is served from {host!r}, which is not one of "
+                       f"{publisher}'s declared hosts {sorted(declared)}; the publisher "
+                       "label does not match the source that was fetched")
+    return True, "ok"
+
+
 def validate_kb_policy(domain: dict) -> list:
     """A health-related domain must name its allowlist; a non-health one must argue the
     requirement away in writing. Same shape as validate_rubric's health_related gate, and
@@ -133,18 +209,41 @@ def validate_kb_policy(domain: dict) -> list:
     # what its rubric declares. Otherwise a rubric that slipped through with
     # health_related=false would also relax the citation allowlist -- the second of the
     # two protections that flag controls (see paths.HEALTH_ONLY).
-    health = HEALTH_ONLY or ((domain or {}).get("rubric") or {}).get("health_related", True)
+    health = _is_health(domain)
     allowlist = policy.get("allowlist")
+    mapping = policy.get("publisher_domains")
     errs = []
     if health:
         if not (isinstance(allowlist, list) and allowlist):
             errs.append("kb.allowlist must be a non-empty list of publishers for a "
                         "health-related domain (contract §5: 'authoritative' is a "
                         "hand-authored list, never a model judgement)")
+        # An allowlist of NAMES is checked against a string the drafting model wrote, so
+        # on its own it constrains nothing (see verify_publisher). The map from publisher
+        # to hosts is what turns the list into a check, so a health domain owes both.
+        if not (isinstance(mapping, dict) and mapping):
+            errs.append("kb.publisher_domains must map each allowlisted publisher to the "
+                        "hosts it publishes on; without it the allowlist checks a label "
+                        "the drafting model wrote rather than the source that was fetched")
     elif not (allowlist or policy.get("source_rationale")):
         errs.append("a non-health domain with no kb.allowlist must state a "
                     "kb.source_rationale (the publisher constraint relaxes; "
                     "no-fabrication and the budgets do not)")
+
+    if mapping is not None and not isinstance(mapping, dict):
+        errs.append("kb.publisher_domains must be an object mapping publisher -> hosts")
+    elif isinstance(mapping, dict):
+        for publisher, hosts in sorted(mapping.items()):
+            if not (isinstance(hosts, list) and hosts and all(isinstance(h, str) and h.strip()
+                                                              for h in hosts)):
+                errs.append(f"kb.publisher_domains[{publisher!r}] must be a non-empty "
+                            "list of host names")
+        # An allowlisted publisher with no declared hosts can never be cited: every
+        # citation to it is refused at fetch time for a reason that reads like a bug.
+        # Catch it here, where the policy is authored, rather than mid-build.
+        for publisher in sorted(set(allowlist or []) - set(mapping)):
+            errs.append(f"publisher {publisher!r} is allowlisted but has no hosts in "
+                        "kb.publisher_domains, so nothing from it could ever be cited")
     return errs
 
 
@@ -171,13 +270,22 @@ def validate_citation(citation: dict, domain: dict = None, check_span: bool = Tr
         errs.append(f"support.verdict must be one of {list(VERDICTS)}")
 
     if domain is not None:
-        allowlist = kb_policy(domain).get("allowlist")
+        policy = kb_policy(domain)
+        allowlist = policy.get("allowlist")
         health = ((domain.get("rubric") or {}).get("health_related", True))
         if allowlist and source.get("publisher") not in allowlist:
             errs.append(f"publisher {source.get('publisher')!r} is not in the domain's "
                         f"allowlist {sorted(allowlist)}")
         elif health and not allowlist:
             errs.append("health-related domain has no kb.allowlist to check against")
+        # The binding half. Only fires where the domain has declared the map, so a
+        # domain package written before this existed validates exactly as it did;
+        # validate_kb_policy is what requires a health domain to declare it.
+        if policy.get("publisher_domains"):
+            bound, reason = verify_publisher(source.get("url"), source.get("publisher"),
+                                             domain)
+            if not bound:
+                errs.append(reason)
 
     if check_span and not errs:
         ok, reason = verify_span(citation)

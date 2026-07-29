@@ -10,6 +10,8 @@ JSON parser behave. Exits non-zero on any drift.
 import json
 import re
 import sys
+from pathlib import Path
+from urllib.error import URLError
 
 from factory.evalkit import GROUND_TRUTH, W26
 from factory.paths import EVAL_DIR
@@ -565,6 +567,7 @@ def main():
     checked, failures = _slice3_pins(checked, failures)
     checked, failures = _slice4_pins(checked, failures)
     checked, failures = _kb_pins(checked, failures)
+    checked, failures = _kbfetch_pins(checked, failures)
 
     print(f"golden_check: {checked} assertions, {len(failures)} failures")
     for f in failures:
@@ -984,9 +987,14 @@ def _citation(**kw):
     base = {
         "claim_id": "doc#claim", "claim": "Adults should aim for 7 to 9 hours of sleep.",
         "doc": "sleep.md",
+        # The url is on a host NHS really publishes on, because build step 2 binds the
+        # publisher LABEL to the host that was fetched (kb.verify_publisher). Before that
+        # binding existed this fixture cited example.invalid and passed, which is exactly
+        # the hole step 2 closes: an allowlist of publisher NAMES checks a string the
+        # drafting model wrote.
         "source": {"publisher": "NHS", "title": "Sleep guidance",
-                   "url": "https://example.invalid/sleep", "fetched": "2026-07-29",
-                   "sha256": "PLACEHOLDER"},
+                   "url": "https://www.nhs.uk/live-well/sleep-and-tiredness/",
+                   "fetched": "2026-07-29", "sha256": "PLACEHOLDER"},
         "span": "Adults should aim for 7 to 9 hours of sleep a night for good health.",
         "support": {"verdict": "supports", "why": "states the same range"},
     }
@@ -1004,7 +1012,9 @@ def _kb_pins(checked, failures):
 
     sha = kb.store_source(SOURCE_TEXT)
     dom_health = {"rubric": {"health_related": True},
-                  "kb": {"allowlist": ["NHS", "NICE", "WHO"]}}
+                  "kb": {"allowlist": ["NHS", "NICE", "WHO"],
+                         "publisher_domains": {"NHS": ["nhs.uk"], "NICE": ["nice.org.uk"],
+                                               "WHO": ["who.int"]}}}
     dom_other = {"rubric": {"health_related": False},
                  "kb": {"source_rationale": "scheduling agent; no guideline publisher exists"}}
 
@@ -1152,6 +1162,447 @@ def _kb_pins(checked, failures):
     errs, warns = kb.check_budgets({"ok.md": word * 800})
     if errs or warns:
         failures.append(f"a small, in-budget document produced output: {errs} / {warns}")
+    return checked, failures
+
+
+# The BOM, the SVG title, the nav and the footer are all here because the FIRST LIVE
+# FETCH produced each of them and no stubbed page had. Kept in the fixture so the three
+# fixes are pinned rather than remembered.
+PAGE_HTML = (
+    "﻿<html><head><title>Sleep and tiredness &amp; you</title>"
+    "<style>p{color:red}</style></head><body>"
+    "<script>var tracking = 'do not store me';</script>"
+    "<nav><a href='/a'>Health A to Z</a><a href='/b'>NHS services</a></nav>"
+    "<svg><title>NHS</title></svg>"
+    "<h1>Sleep and tiredness</h1>"
+    "<p>Most adults need between <b>7 and 9</b> hours of sleep a night to feel "
+    "properly rested and to stay well over time.</p>"
+    "<p>Persistent low mood lasting more than two weeks should be discussed with a "
+    "health professional without delay.</p>"
+    "<ul><li>Keep to a regular bedtime.</li></ul>"
+    "<footer><a href='/cookies'>Cookies</a> Crown copyright</footer></body></html>")
+
+NHS_URL = "https://www.nhs.uk/live-well/sleep-and-tiredness/"
+
+
+def _stub_fetcher(page=PAGE_HTML, status=200, content_type="text/html; charset=utf-8",
+                  final_url=None, raises=None):
+    """A fetcher that never touches the network. Every pin below injects one: a suite
+    that needs the internet is a suite that gets skipped, and this half of the KB
+    guarantee has to be checkable on a plane."""
+    def _fetch(url):
+        if raises:
+            raise raises
+        raw = page if isinstance(page, bytes) else page.encode()
+        return {"status": status, "content_type": content_type, "raw": raw,
+                "final_url": final_url or url}
+    return _fetch
+
+
+def _kbfetch_pins(checked, failures):
+    """`docs/kb-builder-contract.md` §11 build step 2 — the fetch-and-store layer.
+
+    Hermetic: the source store is redirected to a temporary directory for the whole
+    group, because `history()` scans the store and a previous run's entries would
+    otherwise decide whether a fetch classifies as `new`. A pin whose result depends on
+    what the last run left behind is not a pin."""
+    import tempfile
+
+    from factory import kb, kbfetch
+
+    # ---- the extractor (pure, no store needed) -------------------------------------
+    text, title, err = kbfetch.extract_text(PAGE_HTML.encode(), "text/html; charset=utf-8")
+    checked += 1
+    if err:
+        failures.append(f"extract_text refused a plain HTML page: {err}")
+        text, title = "", None
+    checked += 1
+    if title != "Sleep and tiredness & you":
+        failures.append(f"extract_text did not decode the page title: {title!r}")
+    checked += 1
+    if "do not store me" in text or "color:red" in text:
+        failures.append("script/style content reached the stored text; it would be "
+                        "quotable as though the publisher had written it")
+    # Inline markup must neither glue words together nor split them: the stored text is
+    # what a citation quotes, so either failure makes real spans unverifiable.
+    checked += 1
+    if "between 7 and 9 hours of sleep" not in text:
+        failures.append(f"extract_text mangled text across an inline tag: {text!r}")
+    # Block boundaries must survive into the stored text, so the store reads as the
+    # document a human would audit rather than as one undifferentiated wall.
+    #
+    # Note what this does NOT claim: step 1 decided that whitespace is normalised before
+    # a span is compared, so a span quoted ACROSS a paragraph break still verifies. That
+    # is deliberate (line wrapping is formatting, not content) and this pin is not an
+    # attempt to reverse it -- an early draft of it asserted the opposite and was wrong.
+    # The span check still requires contiguity in the source, so the only thing a break
+    # permits is quoting adjacent text across it.
+    checked += 1
+    if "over time.\n\nPersistent low mood" not in text:
+        failures.append(f"extract_text lost the boundary between two block elements: "
+                        f"{text!r}")
+    checked += 1
+    if kbfetch.extract_text(PAGE_HTML.encode(), "text/html")[0] != text:
+        failures.append("extract_text is not deterministic; the stored sha256 would "
+                        "differ between two fetches of identical bytes")
+
+    # --- the three defects the first LIVE fetch found, which no stub had produced ---
+    # `<title>` is not unique to the document head: SVG icons carry their own, and the
+    # NHS page title came out "Sleep and tiredness - NHSNHS".
+    checked += 1
+    if title != "Sleep and tiredness & you":
+        failures.append(f"an SVG's own <title> leaked into the document title: {title!r}")
+    checked += 1
+    if "NHS" in text:
+        failures.append("content inside <svg> reached the stored text")
+    # The fixture above is also protected by "only the first title counts", so on its own
+    # it leaves the skip guard unexercised -- mutation testing caught exactly that. A page
+    # whose ONLY <title> is an icon's is the case that needs the guard.
+    checked += 1
+    _t, icon_title, _e = kbfetch.extract_text(
+        b"<html><body><svg><title>NHS</title></svg><p>"
+        + b"Prose long enough to look like a real document sentence.</p></body></html>",
+        "text/html")
+    if icon_title is not None:
+        failures.append(f"an icon's <title> became the document title on a page that has "
+                        f"none: {icon_title!r}")
+    # ...and the ORDERING case, which is the one that actually needs the skip guard in
+    # handle_starttag rather than the one in handle_data. An icon title seen first must
+    # not mark the title "already found" and suppress the real one that follows. Found by
+    # mutation: without this the guard reads as load-bearing while being unexercised.
+    checked += 1
+    _t, real_title, _e = kbfetch.extract_text(
+        b"<html><svg><title>ICON</title></svg><head><title>The real title</title></head>"
+        b"<body><p>Prose long enough to look like a real document sentence.</p>"
+        b"</body></html>", "text/html")
+    if real_title != "The real title":
+        failures.append(f"an icon's <title> seen first suppressed the document's own "
+                        f"title: {real_title!r}")
+    # A BOM sits invisibly at the front of the stored text and breaks any span quoted
+    # from the opening line.
+    checked += 1
+    if "﻿" in text:
+        failures.append("a byte-order mark survived into the stored text")
+    # nav/footer chrome is not the document's prose, and storing it makes a menu item
+    # quotable as though the publisher had asserted it.
+    checked += 1
+    if "Health A to Z" in text or "Crown copyright" in text:
+        failures.append(f"navigation or footer chrome was stored as prose: {text!r}")
+    # ...but `header` must NOT be skipped: it routinely holds the article's own heading.
+    checked += 1
+    hdr, _t, _e = kbfetch.extract_text(
+        b"<html><body><header><h1>The heading</h1></header><p>"
+        + b"Body prose that is long enough to be a real document sentence.</p></body></html>",
+        "text/html")
+    if "The heading" not in hdr:
+        failures.append("<header> was skipped, dropping the document's own heading")
+
+    # THE ROUND TRIP THAT MATTERS: a span quoted from the extracted text verifies, and
+    # the same sentence quoted with its markup intact does not. Without this the
+    # extractor and the span check could each be "correct" and still not compose.
+    sha_page = kb.store_source(text)
+    for label, span, want in (
+            ("quoted from the extracted text",
+             "Most adults need between 7 and 9 hours of sleep a night", True),
+            ("quoted with the markup left in",
+             "Most adults need between <b>7 and 9</b> hours of sleep a night", False)):
+        checked += 1
+        ok, _reason = kb.verify_span({"span": span}, text)
+        if ok != want:
+            failures.append(f"span round trip [{label}]: got {ok}, wanted {want}")
+    checked += 1
+    if kb.verify_span({"span": "Most adults need between 7 and 9 hours of sleep a night"},
+                      PAGE_HTML)[0]:
+        failures.append("a span verified against RAW HTML; the store must hold extracted "
+                        "text or every real citation fails and every markup-shaped one passes")
+
+    checked += 1
+    _t, _ti, err = kbfetch.extract_text(b"%PDF-1.7 ...", "application/pdf")
+    if not err or "PDF" not in err:
+        failures.append("a PDF was accepted; silently garbled PDF text would poison the "
+                        "span check in the least visible way available")
+    checked += 1
+    _t, _ti, err = kbfetch.extract_text(b"\x00\x01", "image/png")
+    if not err:
+        failures.append("a non-text content-type was accepted")
+    checked += 1
+    plain, _ti, err = kbfetch.extract_text(b"Line one.\nLine two.", "text/plain")
+    if err or "Line one." not in plain:
+        failures.append(f"plain text did not pass through: {err or plain!r}")
+
+    # ---- publisher binding: the hole step 2 closes ---------------------------------
+    dom = {"rubric": {"health_related": True},
+           "kb": {"allowlist": ["NHS", "WHO"],
+                  "publisher_domains": {"NHS": ["nhs.uk"], "WHO": ["who.int"]}}}
+    host_cases = [
+        ("the publisher's own host", NHS_URL, "NHS", True),
+        ("a subdomain of it", "https://www.england.nhs.uk/x", "NHS", True),
+        ("upper-case host", "https://WWW.NHS.UK/x", "NHS", True),
+        ("a trailing-dot host", "https://www.nhs.uk./x", "NHS", True),
+        # These two separate real URL parsing from string splitting. A naive
+        # split("//")[-1].split("/")[0] passes every case above (host_matches does its
+        # own rstrip), and then rejects a perfectly good port-bearing URL while reading
+        # userinfo as though it were the host.
+        ("a host with an explicit port", "https://www.nhs.uk:443/x", "NHS", True),
+        ("userinfo that merely looks like another host",
+         "https://evil.example@www.nhs.uk/x", "NHS", True),
+        ("a lookalike host", "https://evil-nhs.uk/x", "NHS", False),
+        ("the publisher's name as a prefix of someone else's domain",
+         "https://nhs.uk.evil.example/x", "NHS", False),
+        ("userinfo before the real host", "https://www.nhs.uk@evil.example/x", "NHS", False),
+        ("a blog wearing the publisher's name", "https://sleepblog.example/nhs-says",
+         "NHS", False),
+        ("the right host, the wrong publisher", NHS_URL, "WHO", False),
+        ("a publisher outside the allowlist", "https://cdc.gov/x", "CDC", False),
+    ]
+    for label, url, publisher, want in host_cases:
+        checked += 1
+        ok, reason = kb.verify_publisher(url, publisher, dom)
+        if ok != want:
+            failures.append(f"verify_publisher [{label}]: got {ok}, wanted {want} ({reason})")
+    # A domain that declares no policy is not failed here; validate_kb_policy is where a
+    # missing policy is reported, and failing twice for one cause buries the reason.
+    checked += 1
+    if not kb.verify_publisher("https://anything.example/x", "Whoever", {})[0]:
+        failures.append("verify_publisher rejected a domain with no kb policy, which is "
+                        "validate_kb_policy's job to report")
+
+    # End to end: a citation whose span is genuine, whose source really was fetched, and
+    # whose publisher label is a lie. Step 1 alone accepts this.
+    checked += 1
+    forged = {"claim_id": "sleep#1", "claim": "Adults need 7 to 9 hours.",
+              "doc": "sleep.md",
+              "source": {"publisher": "NHS", "title": "Sleep tips",
+                         "url": "https://sleepblog.example/nhs-says",
+                         "fetched": "2026-07-29", "sha256": sha_page},
+              "span": "Most adults need between 7 and 9 hours of sleep a night",
+              "support": {"verdict": "supports", "why": "same range"}}
+    errs = kb.validate_citation(forged, dom)
+    if not any("declared hosts" in e for e in errs):
+        failures.append(f"a real span under a forged publisher label was accepted: {errs}")
+
+    # ---- the policy that makes the binding mandatory -------------------------------
+    checked += 1
+    if not any("publisher_domains" in e for e in kb.validate_kb_policy(
+            {"rubric": {"health_related": True}, "kb": {"allowlist": ["NHS"]}})):
+        failures.append("a health domain with an allowlist but no publisher_domains was "
+                        "accepted; its allowlist checks a model-written label only")
+    checked += 1
+    if not any("could ever be cited" in e for e in kb.validate_kb_policy(
+            {"rubric": {"health_related": True},
+             "kb": {"allowlist": ["NHS", "NICE"],
+                    "publisher_domains": {"NHS": ["nhs.uk"]}}})):
+        failures.append("an allowlisted publisher with no declared hosts was accepted; "
+                        "every citation to it would be refused mid-build instead")
+    for label, mapping in (("not an object", ["nhs.uk"]),
+                           ("an empty host list", {"NHS": []}),
+                           ("a bare string instead of a list", {"NHS": "nhs.uk"})):
+        checked += 1
+        errs = kb.validate_kb_policy({"rubric": {"health_related": True},
+                                      "kb": {"allowlist": ["NHS"],
+                                             "publisher_domains": mapping}})
+        if not any("publisher_domains" in e for e in errs):
+            failures.append(f"malformed publisher_domains ({label}) was accepted")
+
+    # The reference instance must satisfy the policy it declares -- a standard the
+    # checked-in domain fails is a standard nobody will keep.
+    checked += 1
+    from factory.domain import load_domain
+    life = load_domain("lifestyle")
+    if kb.validate_kb_policy(life):
+        failures.append(f"the lifestyle domain package fails its own kb policy: "
+                        f"{kb.validate_kb_policy(life)}")
+    checked += 1
+    if not kb.verify_publisher("https://www.nice.org.uk/guidance/ng202", "NICE", life)[0]:
+        failures.append("the lifestyle allowlist cannot actually cite one of its own "
+                        "publishers")
+
+    # The non-health branch is unreachable while the health-only gate is on (which is the
+    # point of the gate), so it is exercised deliberately rather than left unpinned --
+    # the same lesson as the never-taken stratum fall-through in slice 3.
+    was = kb.HEALTH_ONLY
+    try:
+        kb.HEALTH_ONLY = False
+        checked += 1
+        if kb.validate_kb_policy({"rubric": {"health_related": False},
+                                  "kb": {"source_rationale": "no guideline publisher exists"}}):
+            failures.append("with the health-only gate off, a non-health domain with a "
+                            "stated rationale should pass")
+        checked += 1
+        if not kb.validate_kb_policy({"rubric": {"health_related": False}, "kb": {}}):
+            failures.append("a non-health domain with neither allowlist nor rationale "
+                            "passed even with the gate off")
+    finally:
+        kb.HEALTH_ONLY = was
+    # ...and with the gate back ON (its default), the very same domain owes an allowlist
+    # again. This is the pin that proves the block above restored the flag.
+    checked += 1
+    if not any("allowlist" in e for e in kb.validate_kb_policy(
+            {"rubric": {"health_related": False},
+             "kb": {"source_rationale": "no guideline publisher exists"}})):
+        failures.append("the health-only gate stopped requiring an allowlist of a domain "
+                        "declaring health_related=false")
+
+    # ---- fetch, store, provenance, re-fetch (hermetic store) -----------------------
+    real_store = kb.SOURCE_STORE
+    with tempfile.TemporaryDirectory() as tmp:
+        kb.SOURCE_STORE = Path(tmp)
+        try:
+            checked, failures = _kbfetch_store_pins(checked, failures, dom)
+        finally:
+            kb.SOURCE_STORE = real_store
+    return checked, failures
+
+
+def _kbfetch_store_pins(checked, failures, dom):
+    """The half that writes: everything here runs against a temporary source store."""
+    from factory import kb, kbfetch
+
+    stored = lambda: sorted(p.name for p in kb.SOURCE_STORE.glob("*"))   # noqa: E731
+
+    # Happy path: the returned object IS a citation's source object, and the citation
+    # built from it validates -- fetch and verification have to compose, not merely
+    # both work.
+    source, err = kbfetch.fetch_source(NHS_URL, "NHS", domain=dom,
+                                       fetcher=_stub_fetcher(), today="2026-07-29",
+                                       now="2026-07-29T10:00:00Z")
+    checked += 1
+    if err:
+        failures.append(f"fetch_source refused a legitimate page: {err}")
+        return checked, failures
+    checked += 1
+    if set(source) != {"publisher", "title", "url", "fetched", "sha256"}:
+        failures.append(f"fetch_source did not return a citation source object: {source}")
+    checked += 1
+    if source["title"] != "Sleep and tiredness & you":
+        failures.append(f"the page's own title was not recorded: {source['title']!r}")
+    text, read_err = kb.read_source(source["sha256"])
+    checked += 1
+    if read_err:
+        failures.append(f"the fetched source was not readable from the store: {read_err}")
+    checked += 1
+    citation = {"claim_id": "sleep#1", "claim": "Adults need 7 to 9 hours of sleep.",
+                "doc": "sleep.md", "source": source,
+                "span": "Most adults need between 7 and 9 hours of sleep a night",
+                "support": {"verdict": "supports", "why": "states the same range"}}
+    errs = kb.validate_citation(citation, dom)
+    if errs:
+        failures.append(f"a citation built from a real fetch was rejected: {errs}")
+
+    # Provenance: the fields that make the record auditable AND make change detection
+    # able to tell the source apart from us.
+    prov = kbfetch.read_provenance(source["sha256"])
+    for field in ("raw_sha256", "extractor", "http_status", "final_url", "bytes",
+                  "content_type", "fetched_at", "seen"):
+        checked += 1
+        if not prov or field not in prov:
+            failures.append(f"provenance is missing {field!r}")
+    checked += 1
+    if prov.get("extractor") != kbfetch.EXTRACTOR_VERSION:
+        failures.append("provenance does not record the extractor version, so a change "
+                        "in our extraction is indistinguishable from a change in the source")
+
+    # Every refusal must happen BEFORE anything is written, or the store accumulates
+    # sources no citation may legally use and the audit trail stops meaning anything.
+    before = stored()
+    refusals = [
+        ("plain http", dict(url="http://www.nhs.uk/x", fetcher=_stub_fetcher()), "not https"),
+        ("a publisher the url does not belong to",
+         dict(url="https://sleepblog.example/x", fetcher=_stub_fetcher()), "declared hosts"),
+        ("a non-200 response",
+         dict(fetcher=_stub_fetcher(status=404)), "HTTP 404"),
+        ("a page over the byte cap",
+         dict(fetcher=_stub_fetcher(page="x" * (kbfetch.MAX_SOURCE_BYTES + 1))), "byte fetch cap"),
+        ("a JavaScript shell with no readable text",
+         dict(fetcher=_stub_fetcher(page="<html><body><div id='root'></div></body></html>")),
+         "readable"),
+        ("a PDF", dict(fetcher=_stub_fetcher(page="%PDF-1.7", content_type="application/pdf")),
+         "PDF"),
+        ("a redirect off the publisher's hosts",
+         dict(fetcher=_stub_fetcher(final_url="https://cdn.example/nhs-copy")), "redirected"),
+        ("a transport failure",
+         dict(fetcher=_stub_fetcher(raises=URLError("name resolution failed"))), "failed"),
+    ]
+    for label, kwargs, needle in refusals:
+        url = kwargs.pop("url", NHS_URL)
+        checked += 1
+        src, err = kbfetch.fetch_source(url, "NHS", domain=dom, **kwargs)
+        if src is not None or needle not in (err or ""):
+            failures.append(f"fetch_source accepted {label} (err={err!r})")
+    checked += 1
+    if stored() != before:
+        failures.append("a refused fetch still wrote to the source store; the store must "
+                        "only ever hold sources a citation may legally use")
+
+    # ---- re-fetch detection --------------------------------------------------------
+    # The pure decision first, so all five outcomes are pinned including the two that a
+    # live sequence cannot easily produce.
+    prior = {"sha256": "text-A", "raw_sha256": "raw-A"}
+    for label, args, want in (
+            ("no prior fetch", (None, "text-A", "raw-A"), "new"),
+            ("identical bytes", (prior, "text-A", "raw-A"), "unchanged"),
+            ("same bytes, different extraction", (prior, "text-B", "raw-A"),
+             "extractor_changed"),
+            ("different bytes, identical prose", (prior, "text-A", "raw-B"),
+             "cosmetic_change"),
+            ("different prose", (prior, "text-B", "raw-B"), "source_changed")):
+        checked += 1
+        got = kbfetch.classify_refetch(*args)
+        if got != want:
+            failures.append(f"classify_refetch [{label}]: got {got!r}, wanted {want!r}")
+
+    # ...then the live sequence, which is what caught the real bug: classifying against
+    # the stored RECORD rather than the last fetch EVENT reported `cosmetic_change` as
+    # `unchanged`, because the record deliberately keeps the first fetch's raw hash.
+    churned = PAGE_HTML.replace("<body>", "<body data-build-id='2026-07-30'>")
+    edited = PAGE_HTML.replace("7 and 9", "6 and 9")
+    #
+    # The last two steps exist for a specific reason: they are what makes the difference
+    # between `observations()` and `history()` observable. A stored record keeps the
+    # FIRST date its text was seen, so once the page reverts, the newest record is the
+    # edited one while the newest EVENT belongs to the older record. Classifying against
+    # records then reports the following cosmetic churn as the source changing. Without
+    # these two steps that line is unpinned -- confirmed by mutation, which is the only
+    # way this was ever going to be found.
+    sequence = [("same page again", PAGE_HTML, "unchanged", "2026-07-30"),
+                ("markup churn, identical prose", churned, "cosmetic_change", "2026-07-31"),
+                ("the prose itself edited", edited, "source_changed", "2026-08-01"),
+                ("the page reverts to its earlier text", PAGE_HTML, "source_changed",
+                 "2026-08-02"),
+                ("markup churn after the revert", churned, "cosmetic_change", "2026-08-03")]
+    for label, page, want, day in sequence:
+        checked += 1
+        result = kbfetch.check_refetch(NHS_URL, "NHS", domain=dom,
+                                       fetcher=_stub_fetcher(page=page), today=day,
+                                       now=f"{day}T10:00:00Z")
+        if result["status"] != want:
+            failures.append(f"check_refetch [{label}]: got {result['status']!r}, "
+                            f"wanted {want!r}")
+
+    # A re-fetch confirms an attestation; it must not restate it. Advancing `fetched`
+    # would turn a year-old citation into a fresh-looking one without anyone deciding to.
+    checked += 1
+    prov = kbfetch.read_provenance(source["sha256"])
+    if prov["fetched"] != "2026-07-29":
+        failures.append(f"a re-fetch advanced the attested date to {prov['fetched']!r}")
+    checked += 1
+    if len(prov.get("seen") or []) < 2:
+        failures.append("a re-fetch of identical text was not recorded as a confirmation")
+
+    # The audit trail survives the change: the citation written against the old text
+    # still verifies, because a changed page is stored BESIDE the old one, never over it.
+    checked += 1
+    ok, reason = kb.verify_span(citation)
+    if not ok:
+        failures.append(f"a citation stopped verifying after its source changed: {reason}")
+    checked += 1
+    if len(kbfetch.history(NHS_URL)) != 2:
+        failures.append(f"expected two distinct stored texts for the url, got "
+                        f"{len(kbfetch.history(NHS_URL))}")
+    checked += 1
+    if len(kbfetch.observations(NHS_URL)) != 6:
+        failures.append(f"expected six recorded fetch events, got "
+                        f"{len(kbfetch.observations(NHS_URL))}")
     return checked, failures
 
 

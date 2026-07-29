@@ -61,6 +61,42 @@ append-only truth, `summary.json` the machine-readable result,
 `flight-report.md` the human story, `candidates/` and `outputs/` the prompts
 and agent outputs. Keep `runs/` locally; it is what `--resume` resumes from.
 
+## KB sources (build steps 1-2; there is no KB build command yet)
+
+`kb_sources/` is the content-addressed store of fetched sources, gitignored
+alongside `runs/` and `cache/` — publishing it would mean committing third-party
+source text, so the audit trail is local to the machine that ran the build. Each
+entry is `<sha256>.txt` (the EXTRACTED readable text, which is what a citation
+quotes) plus a `<sha256>.json` provenance sidecar (url, publisher, http status,
+raw byte hash, extractor version, first-fetched date, and every later
+confirmation).
+
+Nothing in the loop reads it yet. To fetch a source by hand:
+
+```sh
+.venv/bin/python3 -c "
+from factory import kbfetch
+from factory.domain import load_domain
+src, err = kbfetch.fetch_source('https://www.who.int/...', 'WHO',
+                                domain=load_domain('lifestyle'))
+print(err or src)"
+```
+
+Operator notes:
+
+- A fetch is REFUSED, before anything is stored, if the URL is not https, if the
+  publisher is not in the domain's `kb.allowlist`, if the URL's host is not one
+  the publisher declares in `kb.publisher_domains`, on a non-200, on a redirect
+  off the publisher's hosts, on a PDF (not parsed — cite the HTML rendering), or
+  if the page yields under 200 characters of readable text.
+- Re-fetching never overwrites. `kbfetch.check_refetch(url, publisher, domain=...)`
+  reports `new` / `unchanged` / `cosmetic_change` (markup churned, prose identical
+  — existing citations still verify) / `source_changed` (re-check any claim resting
+  on it) / `extractor_changed` (**our** change, not the publisher's).
+- Deleting `kb_sources/` does not lose a run, but it does lose the ability to
+  re-verify existing citations offline; they would have to be re-fetched, and the
+  page may have moved on.
+
 Running an A/B on a new lever: put the lever behind an env flag, list the runs
 in `ab_driver.sh` (n>=3 per arm, only the flag differing), then aggregate with
 `ab_aggregate.py`. Never conclude from a single run or a multi-variable

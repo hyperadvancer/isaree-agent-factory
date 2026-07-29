@@ -12,9 +12,64 @@ live-smoke-tested clean incl. an honest refusal). `golden_check.py` is 76/76.
 agent — a generated `rubric.json` for a NEW brief cannot be run through it yet. That
 generalisation (not a new lever, not a new twin mode) is the work in progress.
 **Contract: `docs/domain-package-contract.md` (2026-07-29) — ALL 4 SLICES BUILT, and the
-first non-lifestyle end-to-end run is GREEN (§13a).** `golden_check.py` is **495/495**.
+first non-lifestyle end-to-end run is GREEN (§13a).** `golden_check.py` is **615/615**.
 An arbitrary `rubric.json` is now RUNNABLE. NEXT item 1 is **DONE**; the queue moves to the
 KB builder (item 2) and the packet builder (item 3).
+
+**KB builder: build step 2 of 5 BUILT (2026-07-29) — the fetch-and-store layer.**
+`factory/kbfetch.py` + `kb.verify_publisher`; `golden_check.py` **534 -> 615**, still
+offline (stub fetcher) and still 0.5s. Contract §13b has the full log. **Resume at build
+step 3** (claim classifier + drafting pass), then 4 (judged support + the ladder applied),
+then 5 (a real build, non-health domain first).
+
+**The load-bearing change is a hole in §5 that step 1 could not see: the allowlist was
+checking a LABEL, not a source.** `source.publisher` is a string the drafting model writes,
+so `"publisher": "NHS"` over a URL on any host passed an allowlist made of publisher names,
+and the span check could not object because the span is genuine — it simply is not from who
+the record says. A domain now also declares `kb.publisher_domains` (publisher -> the hosts
+it actually publishes on, hand-authored like the allowlist), health domains owe it, and
+since a citation can only pass with a sha from a stored source, and stored sources come only
+through the fetch gate, the label is bound to the bytes. Host matching is by domain boundary
+(`evil-nhs.uk`, `nhs.uk.evil.example` rejected) and reads the host through a URL parser
+(`https://www.nhs.uk@evil.example/x` addresses evil.example). Contract §5 amended.
+
+**Three properties, and five re-fetch outcomes rather than two.** The store holds EXTRACTED
+text (that is what a citation quotes), so the extractor is part of the provenance and is
+versioned; every record carries the raw byte hash too, which is the only thing that lets
+"the page changed" be told apart from "our extractor changed". A changed page is stored
+BESIDE the old one, never over it, so an existing citation keeps verifying — it attests what
+the source said on the day it was fetched. `cosmetic_change` (markup churned, prose
+identical) and `extractor_changed` (us, not them) are distinct outcomes on purpose: reported
+as "the source changed", they would train a reader to ignore the alarm. A re-fetch of
+identical text CONFIRMS the record rather than restating it, so the attested `fetched` date
+never silently advances.
+
+**The live smoke test found three defects no stubbed page could have** — the §13a pattern
+again, every one a wrong ANSWER rather than a crash. Two real fetches (NHS, WHO) produced an
+SVG icon's `<title>` appended to the document title (`"Sleep and tiredness - NHSNHS"`), a
+byte-order mark invisibly leading the stored text where it breaks any span quoted from the
+first line, and `<nav>`/`<footer>` chrome stored as though the publisher had written it.
+Fixed, extractor bumped to v2, all three pinned — and the bump proved the mechanism live:
+re-fetching the same URLs reported `extractor_changed`, correctly blaming us rather than WHO.
+
+**Mutation-tested 19/19 — after fixing the HARNESS, which is the more useful finding.** Two
+mutations reported ESCAPED that the pins demonstrably caught when run by hand: CPython
+validates cached bytecode on `(mtime in whole SECONDS, size)`, and a mutation driver
+rewriting one file several times a second will silently run the previous mutation's `.pyc`.
+**A harness testing stale code reports exactly what a worthless pin reports**, which is the
+one distinction this practice exists to make. Any future driver must clear `__pycache__` and
+set `PYTHONDONTWRITEBYTECODE=1`. Two pins were also genuinely worthless first time (the
+record-vs-event distinction in re-fetch classification; the `<title>` skip guard, which needs
+an ORDERING fixture to be observable). **Running total: 6 of 12 new pin groups worthless on
+first attempt.**
+
+**Named limitations, so they are not discovered later as surprises:** PDFs are REFUSED, not
+parsed (much guideline material is PDF — a real gap, and a silently garbled PDF would poison
+the span check invisibly); the "no readable text" guard is weaker than it sounds, because a
+page's navigation alone clears the 200-character floor (one live fetch landed a hub page at
+224 chars and passed); and the allowlist ships with exactly the five publishers §5 names —
+**national equivalents (Sciensano, KCE) were deliberately NOT added on the builder's own
+initiative, because §12's "who curates the allowlist" is Bart's call.**
 
 **KB builder: contract locked, §2 DECIDED (Option A), build step 1 of 5 BUILT**
 (`docs/kb-builder-contract.md`, commits `a90c3de` + `48b8b93`). Run 1's KB stays
@@ -24,9 +79,7 @@ that finding will see it. **`factory/kb.py` carries the guarantee**: a citation 
 unless it quotes a span that literally appears in a really-fetched, content-addressed stored
 source, and the store is re-hashed on every read so a later edit is rejected rather than
 trusted. No model calls in the module; `golden_check.py` 495 -> 528, and all five mutations
-were caught first time. **Resume at build step 2** (the fetch-and-store layer), then 3
-(claim classifier + drafting), 4 (the judged support step and the ladder applied), 5 (a real
-build, non-health domain first).
+were caught first time. (Step 2 landed the same day — see the block above.)
 
 **Health-only gate (2026-07-29, commit `e8eedda`, Bart's call).** Every Isaree brief is
 clinician-facing, so `health_related: false` is not a product case. It relaxed TWO
@@ -733,7 +786,8 @@ it worse, and the ceiling is now precisely documented as product signal.
      multiple objective dimensions are not independently scored (§13a), and the
      op set returns scalars only, so list-returning derivations get an honest
      refusal (§4).
-   - **KB builder + citation-verification pass (design.md §13)** — not started.
+   - **KB builder + citation-verification pass (design.md §13)** — **steps 1 and 2
+     of 5 BUILT (2026-07-29); resume at step 3.**
      The LLM drafts KB docs, then a verification pass checks every load-bearing
      claim against authoritative sources and cites it in `kb/citations.md` before
      the doc enters the KB; a doc with an unverifiable claim is rewritten or the
@@ -751,8 +805,13 @@ it worse, and the ceiling is now precisely documented as product signal.
      failure ladder ending in refusal rather than a warning. **§9 is deliberately
      a list of what it does NOT promise**, including that verification establishes
      attribution and not truth, and that a perfectly cited KB may never be read
-     (the 0% tool-calling floor). **Status: awaiting Bart's sign-off, and §2 has a
-     decision that BLOCKS the build** — see the top summary.
+     (the 0% tool-calling floor). **Status: §2 DECIDED (Option A, run 1's KB stays
+     byte-identical and labelled unverified); step 1 (`factory/kb.py`, the
+     deterministic guarantee) and step 2 (`factory/kbfetch.py`, fetch-and-store +
+     the publisher/host binding that §5 was missing) are BUILT and pinned;
+     `golden_check.py` 495 -> 615. Steps 3-5 (claim classifier + drafting, the
+     judged support step and the ladder, then a real build on a non-health domain)
+     remain** — see the top summary and contract §13/§13b.
    - **Packet builder** — not started as a factory stage. `/build-isaree-agent`'s
      Step 4 already assembles a paste-ready packet by hand for the interview
      flow; a factory-driven packet builder needs to assemble the SAME shape from

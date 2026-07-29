@@ -160,6 +160,20 @@
     ]
   },
 
+  "_kb_note": "NOTE THE TWO 'kb' KEYS, WHICH MEAN DIFFERENT THINGS. assets.kb points at the KB DOCUMENTS this domain's agent reads (run 1's three hand-authored files, which per kb-builder-contract.md section 2 Option A stay byte-identical and uncited so all stored runs remain comparable). The top-level kb below is the KB PROVENANCE POLICY for NEWLY BUILT documents: which publishers may be cited, and which hosts each of them actually publishes on.",
+
+  "kb": {
+    "allowlist": ["WHO", "NICE", "NHS", "CDC", "Cochrane"],
+    "publisher_domains": {
+      "WHO": ["who.int"],
+      "NICE": ["nice.org.uk"],
+      "NHS": ["nhs.uk"],
+      "CDC": ["cdc.gov"],
+      "Cochrane": ["cochrane.org", "cochranelibrary.com"]
+    },
+    "_allowlist_note": "Hand-authored, never model-generated (contract section 5). These are exactly the five publishers the contract names; national equivalents (Sciensano, KCE, and any other guideline body relevant to a Belgian clinician-facing agent) are deliberately NOT added on the builder's own initiative -- who curates this list, and how often, is contract section 12's open question and Bart's call. publisher_domains is what makes the allowlist a check rather than a label: see factory/kb.verify_publisher."
+  },
+
   "_deferred_note": "strata, plants, stress_checks and render are DECLARED but not yet CONSUMED. Slice 1 gives them structural checks only; their semantics are pinned when slice 3 lands the generic datagen/generate. render is a builtin escape hatch until the template pin in contract section 6 is attempted.",
 
   "_strata_note": "STRATA ARE NOT RUBRIC DIMENSIONS. A stratum is a way to stress the agent when generating personas (generate.DIMENSION_SPEC); a rubric dimension is a way to score its output. The two axes overlap on 'tone' by coincidence of naming only: 'safety' is one scoring dimension but three separate strata (escalation, boundary, lane), because a small model fails those three in different ways and each needs its own planted setup. Keying plants by rubric dimension would silently collapse them.",

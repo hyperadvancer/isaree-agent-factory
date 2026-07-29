@@ -1,7 +1,7 @@
 # KB-Builder Contract (drafting a knowledge base you can stand behind)
 
-**Date:** 2026-07-29 | **Status:** LOCKED; §2 DECIDED (Option A); **build step 1 of 5
-BUILT** (§13) | **Implements:**
+**Date:** 2026-07-29 | **Status:** LOCKED; §2 DECIDED (Option A); **build steps 1 and 2 of
+5 BUILT** (§13, §13b) | **Implements:**
 `design.md` §13 (KB provenance, locked 2026-07-18) and §12 (budgets);
 `docs/CONTINUATION.md` NEXT item 2
 
@@ -133,6 +133,23 @@ nothing else.
   publishers: WHO, NICE, NHS, CDC, Cochrane, and named national equivalents. The allowlist
   lives in the domain package, is hand-authored, and is the one part of KB provenance that is
   never model-generated.
+
+  **Amended 2026-07-29 (build step 2): an allowlist of publisher NAMES is not a check, and a
+  health domain must now also declare `kb.publisher_domains`.** As specified, the allowlist
+  was compared against `source.publisher` — a string the DRAFTING MODEL writes. A model that
+  writes `"publisher": "NHS"` over a URL on any host it likes passes an allowlist made of
+  names, and the span check cannot object, because the span is genuine: it is simply not from
+  who the record says it is. The whole allowlist mechanism was therefore checking the label
+  rather than the source. So the domain also maps publisher -> the hosts that publisher
+  actually publishes on (`{"NHS": ["nhs.uk"], ...}`), hand-authored for the same reason the
+  allowlist is, and `kb.verify_publisher` binds the two. `validate_kb_policy` requires the map
+  of a health domain; `validate_citation` enforces it wherever it is declared, so a domain
+  package written before this existed validates exactly as it did. Because a citation can only
+  pass with a sha from a stored source, and stored sources come only through the fetch gate,
+  the label is now bound to the bytes. Host matching is by domain boundary rather than by
+  substring (`evil-nhs.uk` and `nhs.uk.evil.example` are both rejected) and reads the host
+  through a URL parser, so `https://www.nhs.uk@evil.example/x` is understood as addressing
+  evil.example.
 - **Non-health domains** relax the requirement but not the mechanism. **Amended 2026-07-29:
   reaching this branch now requires an explicit human override** (`FACTORY_ALLOW_NON_HEALTH=1`,
   see `factory/paths.py` HEALTH_ONLY). Isaree builds clinician-facing agents, so
@@ -309,9 +326,109 @@ recording the collision, it now asserts the warn threshold is strictly below the
 so the two can never silently converge again, and it exercises the case that was
 unreachable before (a 12,000-word document that warns without erroring).
 
-**Still to build:** step 2 (fetch-and-store layer), step 3 (claim classifier and drafting
-pass), step 4 (the judged support step and the ladder applied, with a build report that
-surfaces every `contradicts` and every removal), step 5 (a real build, non-health domain
+**Still to build** (as of step 1; step 2 landed the same day — see §13b): step 2
+(fetch-and-store layer), step 3 (claim classifier and drafting pass), step 4 (the judged
+support step and the ladder applied, with a build report that surfaces every `contradicts`
+and every removal), step 5 (a real build, non-health domain
 first). The source store is gitignored alongside `runs/` and `cache/`, so the audit trail
 is local to the machine that ran the build; publishing it would mean committing third-party
 source text.
+
+## 13b. Build step 2 log (2026-07-29) — the fetch-and-store layer is BUILT
+
+**Landed:** `factory/kbfetch.py` (fetch, extract, store, provenance, re-fetch detection),
+`kb.verify_publisher` + `kb.host_matches` (§5's amendment above), and a `kb` policy block in
+both checked-in domain packages. `golden_check.py`: 534 -> 615, still offline and still
+0.5s — every pin injects a stub fetcher, because a suite that needs the network is a suite
+that gets skipped.
+
+**Three properties the span check assumed but could not itself provide.**
+
+1. **The stored text is what a citation quotes.** A span is quoted from readable prose, not
+   from markup, so the store holds EXTRACTED text and the sha256 is over that. This makes
+   the extractor part of the provenance, so it is versioned (`EXTRACTOR_VERSION`) and every
+   record carries both the extracted hash and the RAW byte hash. Without the raw hash,
+   "the page changed" and "our extraction changed" are indistinguishable after the fact,
+   and only one of those is a finding about the publisher.
+2. **A changed source is detectable, and never overwrites.** The store is content-addressed,
+   so a changed page lands beside the old one: a citation written against the old text keeps
+   verifying, which is correct, because it attests what the source said on the day it was
+   fetched (§4, attribution not truth). `check_refetch` classifies into **five** outcomes
+   rather than changed/unchanged, and the middle three are the point — `cosmetic_change`
+   (markup churned, prose identical, every existing span still verifies) and
+   `extractor_changed` (us, not them) must never be reported as the source moving, or a
+   reader learns to ignore the alarm.
+3. **The publisher label is bound to the host** — §5's amendment.
+
+**A re-fetch confirms an attestation; it does not restate it.** Identical text is the same
+source, so the provenance record keeps the FIRST `fetched` date and appends the new
+observation to a `seen` list. Silently advancing the date would turn a year-old citation
+into a fresh-looking one with nobody deciding to.
+
+**Mutation-tested: 19 mutations, all 19 caught — but only after the harness itself was
+fixed, and that is the more useful finding.** Two mutations reported ESCAPED that the pins
+demonstrably did catch when run by hand. Cause: CPython validates cached bytecode on
+`(source mtime in WHOLE SECONDS, source size)`, and a mutation driver rewrites the same file
+several times per second — so a mutation whose text happens to match the previous one's
+length runs from the previous one's `.pyc`. **A mutation harness that silently tests stale
+code reports exactly the same thing as a worthless pin**, and this project's whole reason
+for mutation-testing is to tell those apart. Any future mutation driver must clear
+`__pycache__` and set `PYTHONDONTWRITEBYTECODE=1`.
+
+**Two pins were genuinely worthless first time round**, both for the familiar reason (the
+corpus never reached the path):
+
+- The re-fetch sequence could not distinguish classifying against stored RECORDS from
+  classifying against fetch EVENTS. A record keeps the first date its text was seen, so the
+  two only diverge once a page reverts to earlier text and the newest record is no longer
+  the newest event. Two extra steps in the sequence exercise it. (My own first
+  implementation had this bug, found by hand before the pin existed — and the pin as first
+  written would not have caught it.)
+- The skip guard on `<title>` looked redundant, since `handle_data` skips too. It is not: an
+  icon `<title>` seen BEFORE the document's own would otherwise mark the title already
+  found and suppress the real one. Only an ordering fixture shows it.
+
+**Running total across this contract and the last: 6 of 12 new pin groups worthless on
+first attempt.** The step is not ceremony.
+
+**The live smoke test found three defects no stubbed page could have**, which is the same
+pattern as §13a's first non-lifestyle run — every one a wrong ANSWER rather than a crash.
+Fetching two real pages (NHS, WHO) produced: an SVG icon's own `<title>` appended to the
+document title (`"Sleep and tiredness - NHSNHS"`); a byte-order mark sitting invisibly at
+the front of the stored text, where it breaks any span quoted from the opening line; and
+`<nav>`/`<footer>` chrome stored as though the publisher had written it as prose. Fixed,
+`EXTRACTOR_VERSION` bumped to 2, and all three are now in the pinned fixture. The bump was
+itself a live proof of mechanism 1: re-fetching the same two URLs reported
+`extractor_changed`, correctly attributing the difference to us rather than to WHO and the
+NHS. `<nav>` and `<footer>` are skipped because HTML5 defines them as not being the
+document's content — a specification, not a guess about layout — and `<header>` is
+deliberately NOT skipped, because it routinely holds the article's own heading.
+
+**End to end against a real page:** a claim about the 150-minutes-a-week activity target,
+cited to a really-fetched WHO fact sheet with a verbatim span, validates clean; changing one
+digit of the span, relabelling the publisher as NHS, and pointing at a never-fetched sha
+each fail with the reason naming the actual problem.
+
+**Named limitations, recorded rather than left to be discovered:**
+
+- **PDFs are refused, not parsed.** A large share of guideline-class material is published
+  as PDF, so this is a real gap and not a corner case: extracting it needs a dependency and
+  a second extractor version to track, and a silently garbled PDF would poison the span
+  check in the least visible way available. Cite the HTML rendering, or add a PDF extractor
+  as its own deliberate change.
+- **The "no readable text" guard is weaker than it looks.** It refuses a page yielding under
+  200 characters, aimed at JavaScript shells and block pages — but a page's navigation alone
+  clears that floor. One of the two live fetches landed on a hub page whose entire body was
+  224 characters after chrome removal, and it passed.
+- **Nothing here judges authority or currency.** Authority is the hand-authored allowlist;
+  currency is §12's open question, and the stored `fetched` date only makes staleness
+  visible to a human.
+- **The allowlist ships with exactly the five publishers §5 names.** National equivalents
+  (Sciensano, KCE, anything else relevant to a Belgian clinician-facing agent) were
+  deliberately NOT added on the builder's initiative — §12's "who curates the allowlist" is
+  Bart's call, and quietly widening it is the wrong way to answer that question.
+
+**One fix outside the step's scope, taken because it was a latent trap:** `kb.store_source`
+hashed utf-8 bytes but wrote and read with the platform default encoding, so on a machine
+whose locale is not utf-8 every stored source would fail to re-hash and be rejected as
+tampered. Now explicit on both sides; byte-identical here.
