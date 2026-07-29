@@ -570,6 +570,7 @@ def main():
     checked, failures = _kbfetch_pins(checked, failures)
     checked, failures = _kbdraft_pins(checked, failures)
     checked, failures = _kbverify_pins(checked, failures)
+    checked, failures = _spec_pins(checked, failures)
 
     print(f"golden_check: {checked} assertions, {len(failures)} failures")
     for f in failures:
@@ -2834,6 +2835,279 @@ def _extract_shape(prompt):
     can confirm it is structurally parseable rather than eyeballing a string."""
     start = prompt.rfind("{")
     return {"ok": start != -1 and prompt.rstrip().endswith("}")}
+
+
+
+
+# --- Pipeline ends, slice 1: the agent-spec schema -------------------------
+# docs/pipeline-ends-contract.md §12. Pure and offline: validate_spec reads no
+# files and calls no model, so every rule it enforces is pinned here. The one
+# vault read is reference_spec()'s canonical v2.1 prompt, which is the point --
+# the reference instance is the SHIPPED agent, not a fixture resembling it.
+def _spec_pins(checked, failures):
+    from datetime import date
+
+    from factory import isaree_facts as facts
+    from factory.spec import (MAX_KB_DOCS, headings, missing_components, reference_spec,
+                              spec_warnings, to_markdown, validate_spec)
+    from factory.paths import PROMPT_CHAR_BUDGET
+
+    REF = reference_spec()
+
+    def spec(**over):
+        """The reference spec with overrides; a key set to _DROP is removed, so a
+        pin can exercise a MISSING field as well as a wrong one."""
+        out = {**REF, **over}
+        return {k: v for k, v in out.items() if v is not _DROP}
+
+    def expect_ok(s, mode, what):
+        nonlocal checked
+        checked += 1
+        errs = validate_spec(s, mode)
+        if errs:
+            failures.append(f"spec: {what} should validate in {mode} mode, got {errs}")
+
+    def expect_err(s, mode, needle, what):
+        """A rejection pin names the SUBSTRING it expects in the error. Asserting
+        only 'some error' would stay green when a later rule starts rejecting the
+        same fixture for an unrelated reason, which is how a pin quietly stops
+        testing what it was written for."""
+        nonlocal checked
+        checked += 1
+        errs = validate_spec(s, mode)
+        if not any(needle in e for e in errs):
+            failures.append(f"spec: {what} should be rejected in {mode} mode with "
+                            f"{needle!r}, got {errs}")
+
+    # The reference instance validates clean in BOTH modes -- run 1's shipped agent
+    # is by definition shippable, so a schema that rejects it is wrong about the
+    # platform rather than strict.
+    expect_ok(REF, "draft", "REFERENCE_SPEC")
+    expect_ok(REF, "packet", "REFERENCE_SPEC")
+
+    # The five-component rule must be satisfiable by the one prompt known to have
+    # shipped. If v2.1 fails it, the rule is invented rather than derived from
+    # guides/create-a-system-prompt.
+    checked += 1
+    if missing_components(REF["system_prompt"]):
+        failures.append("spec: the canonical v2.1 prompt fails the five-component check "
+                        f"({missing_components(REF['system_prompt'])}) -- the rule does not "
+                        "describe the prompt that actually shipped")
+
+    # A component must have a SECTION, not a mention. This pin is the reason
+    # missing_components matches at heading position: written against the whole
+    # prompt it passed a v2.1 with its OUTPUT FORMAT section deleted, because the
+    # protocol above still says "(see OUTPUT FORMAT)".
+    checked += 1
+    if "output format" not in missing_components(
+            "# IDENTITY\n# OPERATIONAL PROTOCOL\nBuild it (see OUTPUT FORMAT).\n"
+            "# TOOL INTEGRATION\n# SAFETY\n"):
+        failures.append("spec: a cross-reference in the body counted as a section -- a "
+                        "prompt that merely MENTIONS a component would pass")
+    checked += 1
+    if headings("# Identity\n**Safety**\nOUTPUT FORMAT\nplain body line.\n") != [
+            "identity", "safety", "output format"]:
+        failures.append("spec: headings() must read ATX, bold and ALL-CAPS headings and "
+                        f"nothing else, got {headings(chr(10).join(['# Identity'])) }")
+    checked += 1
+    if headings("THIS IS A LONG SHOUTED SENTENCE THAT RUNS WELL PAST SIXTY CHARACTERS.\n"):
+        failures.append("spec: a shouted sentence is not a heading")
+
+    # §3a's asymmetry, the schema's only mode-dependent rule.
+    stripped = REF["system_prompt"].split("# OUTPUT FORMAT")[0]
+    expect_err(spec(system_prompt=stripped), "draft", "output format",
+               "a draft missing a prompt component")
+    expect_ok(spec(system_prompt=stripped), "packet",
+              "the same prompt in a packet (the optimiser may restructure)")
+    checked += 1
+    if validate_spec(spec(system_prompt=stripped), "packet"):
+        failures.append("spec: packet mode rejected a restructured prompt -- 13 runs of "
+                        "accepted candidates would be retroactively invalid")
+
+    # The prompt budget is a hard platform limit and applies in BOTH modes.
+    over_budget = "# identity\n# operational protocol\n# tool integration\n# safety\n"
+    over_budget += "# output format\n" + ("x" * PROMPT_CHAR_BUDGET)
+    for mode in ("draft", "packet"):
+        expect_err(spec(system_prompt=over_budget), mode, "Hub limit",
+                   "a system prompt over the 10,000-char budget")
+    # Exactly at the budget is legal: an off-by-one here silently rejects a valid spec.
+    at_budget = REF["system_prompt"] + "x" * (PROMPT_CHAR_BUDGET - len(REF["system_prompt"]))
+    checked += 1
+    if len(at_budget) != PROMPT_CHAR_BUDGET:
+        failures.append("spec: budget-boundary fixture is not exactly at the budget")
+    expect_ok(spec(system_prompt=at_budget), "draft", "a prompt exactly at the budget")
+    expect_err(spec(system_prompt=""), "draft", "non-empty", "an empty system prompt")
+
+    # Identity fields.
+    expect_err(spec(name=""), "draft", "name", "an empty name")
+    for bad in ("Lifestyle", "life--style", "life_style", "-lifestyle", ""):
+        expect_err(spec(slug=bad), "draft", "kebab-case", f"slug {bad!r}")
+    expect_ok(spec(slug="agenda-drafter"), "draft", "a multi-word kebab-case slug")
+
+    # Category and environment are closed sets from hub/build-agent; a near-miss
+    # (right value, wrong case) must fail, because the Hub form has no such option.
+    for bad in ("clinical", "Medical", None):
+        expect_err(spec(category=bad), "draft", "category", f"category {bad!r}")
+    expect_ok(spec(category="Admin"), "draft", "category Admin")
+    expect_err(spec(environment=[]), "draft", "non-empty", "an empty environment list")
+    expect_err(spec(environment="Patient Chat"), "draft", "non-empty",
+               "environment as a bare string")
+    expect_err(spec(environment=["Kitchen"]), "draft", "unknown environment",
+               "an unknown environment")
+    expect_err(spec(environment=["Workspace", "Workspace"]), "draft", "twice",
+               "a duplicated environment")
+    expect_ok(spec(environment=["Patient Chat", "Workspace"]), "draft", "both surfaces")
+
+    # The model table (design.md §3) decides the repo id.
+    expect_err(spec(device_class="smartwatch"), "draft", "device_class",
+               "an unknown device class")
+    expect_err(spec(model_repo="mlx-community/Qwen3-1.7B-4bit"), "draft", "disagrees",
+               "a sibling quant of the pinned repo")
+    expect_err(spec(model_repo=_DROP), "draft", "exact HuggingFace",
+               "a missing model_repo")
+    # An unpinned class is the interesting case: design.md §3 says "resolve + verify
+    # at spec time", which is an instruction to a PERSON, so the spec must carry a
+    # human's date rather than the model's confidence.
+    unpinned = spec(device_class="smartphone-mid", model_repo="mlx-community/Qwen3.5-2B-MLX-4bit")
+    expect_err(unpinned, "draft", "model_verified_at", "an unpinned class with no human date")
+    expect_ok({**unpinned, "model_verified_at": "2026-07-29"}, "draft",
+              "an unpinned class with a human verification date")
+    expect_err(spec(model_rationale=_DROP), "draft", "model_rationale",
+               "a model choice with no rationale")
+
+    # Generation settings.
+    for bad in (1.5, -0.1, "Fast", True, None):
+        expect_err(spec(generation={**REF["generation"], "temperature": bad}), "draft",
+                   "temperature", f"temperature {bad!r}")
+    for good in (0, 0.3, 1, "Balanced"):
+        expect_ok(spec(generation={**REF["generation"], "temperature": good}), "draft",
+                  f"temperature {good!r}")
+    for bad in (0, -1, "1200", 1200.5, True, None):
+        expect_err(spec(generation={**REF["generation"], "max_response_tokens": bad}),
+                   "draft", "max_response_tokens", f"max_response_tokens {bad!r}")
+    for bad in ("greedy", "Beam", None):
+        expect_err(spec(generation={**REF["generation"], "sampling": bad}), "draft",
+                   "sampling", f"sampling {bad!r}")
+    expect_err(spec(generation=None), "draft", "generation must be an object",
+               "a missing generation block")
+
+    # Slash commands, knowledge base, tools, scribe.
+    expect_ok(spec(slash_commands=[]), "draft", "no slash commands")
+    expect_err(spec(slash_commands={}), "draft", "must be a list", "slash_commands as an object")
+    expect_err(spec(slash_commands=[{"name": "x", "description": "y"}]), "draft",
+               "instruction", "a slash command with no instruction")
+    expect_ok(spec(slash_commands=[{"name": "x", "description": "y", "instruction": "z"}]),
+              "draft", "a complete slash command")
+    expect_ok(spec(knowledge_base=[f"doc {i}" for i in range(MAX_KB_DOCS)]), "draft",
+              f"exactly {MAX_KB_DOCS} KB documents")
+    expect_err(spec(knowledge_base=[f"doc {i}" for i in range(MAX_KB_DOCS + 1)]), "draft",
+               "Hub cap", f"{MAX_KB_DOCS + 1} KB documents")
+    expect_err(spec(knowledge_base=["a", "a"]), "draft", "duplicate titles",
+               "two KB documents sharing a title")
+    expect_err(spec(knowledge_base=[""]), "draft", "document titles", "an empty KB title")
+    expect_err(spec(tools="mcp"), "draft", "tools must be a list", "tools as a string")
+    expect_err(spec(scribe={}), "draft", "asr_model", "a scribe branch with no ASR model")
+    expect_ok(spec(scribe={"asr_model": "whisper-large-v3", "diarization": "pyannote"}),
+              "draft", "a complete scribe branch")
+
+    # The snapshot the spec was grounded in (§5).
+    expect_err(spec(facts_snapshot=_DROP), "draft", "facts_snapshot",
+               "a spec that records no platform snapshot")
+    expect_err(spec(facts_snapshot={"checked": "yesterday"}), "draft", "ISO date",
+               "a non-ISO snapshot date")
+    expect_err(spec(facts_snapshot={"checked": "2099-01-01"}), "draft", "newer than",
+               "a snapshot dated after the checked-in one")
+
+    # Refusal shape, and the mode guard.
+    expect_ok({"refused": True, "refusal_reason": "no plantable objective signal"},
+              "draft", "an honest refusal")
+    expect_err({"refused": True}, "draft", "refusal_reason", "a refusal with no reason")
+    checked += 1
+    if "mode must be one of" not in " ".join(validate_spec(REF, "strict")):
+        failures.append("spec: an unknown mode must be rejected, not silently treated "
+                        "as draft or packet")
+
+    # Snapshot ageing is a RETURNED value, not a comment (§5). Dates are passed in
+    # so both the fresh and the stale path are pinnable.
+    fresh = date.fromisoformat(facts.CHECKED)
+    checked += 1
+    if facts.snapshot_age_warning(fresh):
+        failures.append("spec: a same-day snapshot must not warn")
+    checked += 1
+    if facts.snapshot_age_days(date(2026, 7, 29), "2026-07-20") != 9:
+        failures.append("spec: snapshot_age_days miscounted a known 9-day gap")
+    stale = date.fromordinal(fresh.toordinal() + facts.STALE_AFTER_DAYS + 1)
+    checked += 1
+    if not any("stale after" in w for w in facts.snapshot_age_warning(stale)):
+        failures.append("spec: a snapshot past STALE_AFTER_DAYS must warn")
+    checked += 1
+    if facts.snapshot_age_warning(fresh, "not-a-date") == []:
+        failures.append("spec: an unparseable snapshot date must warn, not pass silently")
+    checked += 1
+    boundary = date.fromordinal(fresh.toordinal() + facts.STALE_AFTER_DAYS)
+    if facts.snapshot_age_warning(boundary):
+        failures.append("spec: exactly STALE_AFTER_DAYS old must not warn (off-by-one)")
+
+    # spec_warnings never blocks and never hides a refusal.
+    checked += 1
+    if spec_warnings(REF, fresh):
+        failures.append(f"spec: the reference spec should warn about nothing, got "
+                        f"{spec_warnings(REF, fresh)}")
+    checked += 1
+    warns = spec_warnings({**unpinned, "model_verified_at": "2026-07-29"}, fresh)
+    if not any("no pinned repo" in w for w in warns):
+        failures.append("spec: an unpinned device class must WARN even when it validates "
+                        f"-- the repo id rests on a human, not on this repo; got {warns}")
+    checked += 1
+    if spec_warnings({"refused": True, "refusal_reason": "x"}, fresh):
+        failures.append("spec: a refusal has nothing to warn about")
+
+    # The facts snapshot itself.
+    checked += 1
+    if facts.repo_for("smartphone-mid") is not None:
+        failures.append("spec: smartphone-mid must stay unpinned (design.md §3 says "
+                        "resolve + verify at spec time) -- a guessed repo id is the "
+                        "failure isaree_facts exists to prevent")
+    checked += 1
+    if facts.repo_for("smartphone-legacy") != REF["model_repo"]:
+        failures.append("spec: the pinned legacy repo drifted from the shipped model")
+    table = facts.device_table_block()
+    for cls in facts.DEVICE_CLASSES:
+        checked += 1
+        if cls not in table:
+            failures.append(f"spec: device_table_block omits {cls}")
+    checked += 1
+    if "no pinned repo" not in table:
+        failures.append("spec: device_table_block must tell the model that an unpinned "
+                        "class needs model_verified_at, or it will invent a repo id")
+
+    # The paste-ready rendering carries every field a human has to transcribe.
+    md = to_markdown(REF)
+    for needle in (REF["name"], REF["model_repo"], "## System Prompt",
+                   "## Generation Settings", "## Knowledge Base", "Greedy", "1200"):
+        checked += 1
+        if needle not in md:
+            failures.append(f"spec: to_markdown dropped {needle!r}")
+    checked += 1
+    if "## Scribe Settings" in md:
+        failures.append("spec: to_markdown emitted a scribe section for a non-scribe agent")
+    checked += 1
+    if "## Scribe Settings" not in to_markdown(
+            spec(scribe={"asr_model": "whisper-large-v3"})):
+        failures.append("spec: to_markdown dropped the scribe section for a scribe agent")
+    checked += 1
+    if "REFUSED" not in to_markdown({"refused": True, "refusal_reason": "no signal"}):
+        failures.append("spec: to_markdown must render a refusal as a refusal")
+
+    return checked, failures
+
+
+class _Drop:
+    def __repr__(self):
+        return "<drop>"
+
+
+_DROP = _Drop()
 
 
 if __name__ == "__main__":

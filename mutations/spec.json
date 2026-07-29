@@ -1,0 +1,158 @@
+[
+  {
+    "label": "prompt budget: > becomes >=",
+    "file": "factory/spec.py",
+    "old": "if len(prompt) > PROMPT_CHAR_BUDGET:",
+    "new": "if len(prompt) >= PROMPT_CHAR_BUDGET:"
+  },
+  {
+    "label": "prompt budget: never enforced",
+    "file": "factory/spec.py",
+    "old": "if len(prompt) > PROMPT_CHAR_BUDGET:",
+    "new": "if False and len(prompt) > PROMPT_CHAR_BUDGET:"
+  },
+  {
+    "label": "five-component rule applied in packet mode too",
+    "file": "factory/spec.py",
+    "old": "        if mode == \"draft\":\n            missing = missing_components(prompt)",
+    "new": "        if mode in MODES:\n            missing = missing_components(prompt)"
+  },
+  {
+    "label": "five-component rule dropped from draft mode",
+    "file": "factory/spec.py",
+    "old": "        if mode == \"draft\":\n            missing = missing_components(prompt)",
+    "new": "        if False:\n            missing = missing_components(prompt)"
+  },
+  {
+    "label": "components matched anywhere, not at heading position",
+    "file": "factory/spec.py",
+    "old": "    heads = headings(system_prompt)\n    return [c for c in facts.PROMPT_COMPONENTS if not any(c in h for h in heads)]",
+    "new": "    low = (system_prompt or \"\").lower()\n    return [c for c in facts.PROMPT_COMPONENTS if c not in low]"
+  },
+  {
+    "label": "headings: ALL-CAPS length guard removed",
+    "file": "factory/spec.py",
+    "old": "        elif s.isupper() and len(s) <= 60 and not s.endswith((\".\", \":\", \",\")):",
+    "new": "        elif s.isupper():"
+  },
+  {
+    "label": "model_repo may disagree with the pinned table",
+    "file": "factory/spec.py",
+    "old": "    if pinned and repo != pinned:",
+    "new": "    if pinned and repo is None:"
+  },
+  {
+    "label": "unpinned device class no longer needs a human date",
+    "file": "factory/spec.py",
+    "old": "    if not pinned and not spec.get(\"model_verified_at\"):",
+    "new": "    if pinned and not spec.get(\"model_verified_at\"):"
+  },
+  {
+    "label": "environment duplicates allowed",
+    "file": "factory/spec.py",
+    "old": "        elif len(set(env)) != len(env):",
+    "new": "        elif False:"
+  },
+  {
+    "label": "KB cap off by one",
+    "file": "factory/spec.py",
+    "old": "    if len(kb) > MAX_KB_DOCS:",
+    "new": "    if len(kb) > MAX_KB_DOCS + 1:"
+  },
+  {
+    "label": "KB duplicate titles allowed",
+    "file": "factory/spec.py",
+    "old": "    elif len(set(kb)) != len(kb):",
+    "new": "    elif False:"
+  },
+  {
+    "label": "temperature range unchecked",
+    "file": "factory/spec.py",
+    "old": "            or (isinstance(temp, (int, float)) and 0 <= temp <= 1)):",
+    "new": "            or isinstance(temp, (int, float))):"
+  },
+  {
+    "label": "max_response_tokens accepts a bool",
+    "file": "factory/spec.py",
+    "old": "    if isinstance(tokens, bool) or not isinstance(tokens, int) or tokens <= 0:",
+    "new": "    if not isinstance(tokens, int) or tokens <= 0:"
+  },
+  {
+    "label": "slash command instruction not required",
+    "file": "factory/spec.py",
+    "old": "        for field in (\"name\", \"description\", \"instruction\"):",
+    "new": "        for field in (\"name\", \"description\"):"
+  },
+  {
+    "label": "scribe branch accepts no ASR model",
+    "file": "factory/spec.py",
+    "old": "        elif not (scribe.get(\"asr_model\") and isinstance(scribe[\"asr_model\"], str)):",
+    "new": "        elif False:"
+  },
+  {
+    "label": "a future-dated facts snapshot is accepted",
+    "file": "factory/spec.py",
+    "old": "    if current and when > current:",
+    "new": "    if current and when is None:"
+  },
+  {
+    "label": "refusal needs no reason",
+    "file": "factory/spec.py",
+    "old": "        return [] if spec.get(\"refusal_reason\") else [\"refused spec must give a refusal_reason\"]",
+    "new": "        return []"
+  },
+  {
+    "label": "unknown mode silently treated as draft",
+    "file": "factory/spec.py",
+    "old": "    if mode not in MODES:\n        return [f\"mode must be one of {list(MODES)}, got {mode!r}\"]",
+    "new": "    if False:\n        return [f\"mode must be one of {list(MODES)}, got {mode!r}\"]"
+  },
+  {
+    "label": "slug regex allows any case",
+    "file": "factory/spec.py",
+    "old": "SLUG_RE = re.compile(r\"^[a-z0-9]+(-[a-z0-9]+)*$\")",
+    "new": "SLUG_RE = re.compile(r\"^[A-Za-z0-9-]+$\")"
+  },
+  {
+    "label": "snapshot staleness off by one",
+    "file": "factory/isaree_facts.py",
+    "old": "    if age > STALE_AFTER_DAYS:",
+    "new": "    if age > STALE_AFTER_DAYS + 5:"
+  },
+  {
+    "label": "an unparseable snapshot date warns about nothing",
+    "file": "factory/isaree_facts.py",
+    "old": "    if age is None:\n        return [f\"facts snapshot date {checked!r} is not an ISO date; treat every \"\n                \"platform fact in this spec as unverified\"]",
+    "new": "    if age is None:\n        return []"
+  },
+  {
+    "label": "smartphone-mid gets a guessed repo id",
+    "file": "factory/isaree_facts.py",
+    "old": "\"model\": \"Qwen3.5 2B (vision)\", \"repo\": None},",
+    "new": "\"model\": \"Qwen3.5 2B (vision)\", \"repo\": \"mlx-community/Qwen3.5-2B-MLX-4bit\"},"
+  },
+  {
+    "label": "device table stops telling the model about unpinned classes",
+    "file": "factory/isaree_facts.py",
+    "old": "        repo = spec[\"repo\"] or (\"<no pinned repo: you must resolve and verify one, and set \"\n                                \"model_verified_at to today's date>\")",
+    "new": "        repo = spec[\"repo\"] or \"<resolve one>\""
+  },
+  {
+    "label": "to_markdown drops the generation settings",
+    "file": "factory/spec.py",
+    "old": "           f\"- Max Response Tokens: {gen.get('max_response_tokens')}\",",
+    "new": "           \"\","
+  },
+  {
+    "label": "to_markdown renders a refusal as a normal spec",
+    "file": "factory/spec.py",
+    "old": "    if spec.get(\"refused\"):\n        return (f\"# Isaree Agent: REFUSED\\n\\n{spec.get('refusal_reason', '')}\\n\")",
+    "new": "    if False:\n        return (f\"# Isaree Agent: REFUSED\\n\\n{spec.get('refusal_reason', '')}\\n\")"
+  },
+  {
+    "label": "spec_warnings stays silent about an unpinned repo",
+    "file": "factory/spec.py",
+    "old": "    if cls in facts.DEVICE_CLASSES and not facts.repo_for(cls):",
+    "new": "    if cls in facts.DEVICE_CLASSES and facts.repo_for(cls) == \"never\":"
+  }
+]
