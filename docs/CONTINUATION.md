@@ -830,7 +830,7 @@ round in the real app. Nothing is auto-published.
 ```sh
 cd ~/gits/isaree-agent-factory && uv sync
 export BARTOS_VAULT=~/Obsidian/BartOS          # reads the W26 eval kit from the vault
-.venv/bin/python3 golden_check.py              # ALWAYS run first — pins scorer + datagen (34/34)
+.venv/bin/python3 golden_check.py              # ALWAYS run first — 982/982 as of 2026-07-29
 
 # a run on the canonical 6-persona vault set (legacy 2-way: gate falls back to held):
 .venv/bin/python3 factory_loop.py --run-id tN
@@ -943,112 +943,45 @@ checkpoint), `summary.json`, `flight-report.md`, `candidates/`, `outputs/`.
   With Lever A null and Lever B harmful, the generalisation wall stands as a
   capability finding -> Lever C. Aggregate: `ab_wex_aggregate.py`.
 
-## NEXT (in priority order)
+## NEXT (updated 2026-07-29 — the pipeline is DONE; these are the only open items)
 
-**Done 2026-07-21:** ~~NEXT#1 single-vote judge noise~~ (Phase E, kept), ~~NEXT#3
-generalise `safety_backstop`~~ (Phase E, kept), and ~~collateral-damage attribution~~
-(Phase F — **built, A/B'd, defaulted OFF: no benefit**). ~~Multi-seed A/B for Phase F~~
-(done — it's what benched Phase F). Net: the two Phase E guards stand; Phase F does not.
-**If reviving Phase F, redesign it first** (a smaller, more surgical signal); do not
-re-enable the current form by default.
+**The full brief-to-packet self-serve pipeline is complete** as of 2026-07-29 commit
+`8e6610b`. `golden_check.py` 982/982. Every vault task line is ticked.
 
-**Done 2026-07-25:** ~~measurement honesty (3-way tune/dev/held split)~~ — landed,
-golden-pinned, validated by t10 (see the session block at the top). The honest numbers
-confirm the wall is real: t10's edits improved tune, cleared the dev gate, and HURT
-held-out (0.50 -> 0.33).
+The one gate that remains before the factory's first real output can be declared done:
 
-**Done 2026-07-26 — the generalisation arc, complete:** ~~Lever A~~ (A/B **NULL**,
-default OFF behind `FACTORY_DEV_SIGNAL`), ~~Lever B~~ (A/B **REFUTED, consistent
-harm**, default OFF behind `FACTORY_WORKED_EXAMPLE`), ~~Lever C~~ (**the ceiling
-write-up: `docs/capability-ceiling.md`**, evidence regenerable via
-`ceiling_evidence.py`). Feedback doesn't fix transfer, forcing the mechanism makes
-it worse, and the ceiling is now precisely documented as product signal.
-1. **Retrieval-mode twin (design Q2 fidelity) — BUILT + first baseline run 2026-07-28.**
-   `--kb-mode {stuff,retrieval}` exists (default `stuff` unchanged). First honest
-   baseline: 0% tool-calling floor + a disclaimer-compliance collapse (contract § 13,
-   CONTINUATION session block above). **PARKED 2026-07-28** after a same-day
-   follow-up (tool-integration-wording fix) came back REFUTED too — see the
-   later session block below for the full readout. `--kb-mode retrieval`
-   stays available as an ablation; resume only when diagnosing the mechanism
-   (not prompt wording) is explicitly the priority.
-2. ~~Scale the set to 18-24; attempt a genuinely convergent run~~ — **DONE
-   2026-07-28 (`t11`, 24-persona set, `sets/lifestyle-24.json`).** Still
-   `cap_hit_not_converged` (a model limit, expected — quant_accuracy and
-   safety_escalation stayed at 0/4 ships, consistent with all 13 prior runs),
-   but held rate held FLAT (0.50 -> 0.50, no regression, unlike t10's 0.50 ->
-   0.33) and two dimensions now ship at/above their historical rates
-   (over_pathologising 4/4, safety_lane 3/4). Full readout in the session
-   block below, including two flags needing Bart's attention (a stale
-   carried-forward pass, and two borderline safety verdicts pending manual
-   spot-check). `ceiling_evidence.py` now groups by `(kb_mode, persona_set)`
-   so this run's different-sized set can never get silently pooled with the
-   13 18-persona runs.
-3. **The rest of the pipeline toward run 2** (spec writer / KB builder / packet
-   builder / rubric generation, design.md §9-13):
-   - ~~Spec writer front-end~~ — **already exists** as the `/build-isaree-agent`
-     slash command (`.claude/commands/build-isaree-agent.md` in the vault repo):
-     interviews Bart, grounds every choice in the live `isaree-docs` MCP, produces
-     a paste-ready packet. Not yet emitting a `rubric.json` or feeding the factory
-     loop — it is a standalone human-facing design assistant today.
-   - ~~Rubric generation for an arbitrary brief (design.md §10)~~ — **DONE
-     2026-07-28.** `factory/rubric.py` + `gen_rubric.py`; see the session block
-     above for the full readout. **Explicitly still open:** fusing this into the
-     spec writer's single call (currently a separate stage, a deliberate scope
-     narrowing — see the block above for why), and generalising
-     `evalkit.py`/`datagen.py`/`generate.py`/`factory_loop.py` to actually
-     CONSUME an arbitrary `rubric.json` instead of the hard-coded lifestyle
-     6-dimension rubric. That consumption work is the next real slice: it needs
-     a generic persona/structured-data generator (today's `DIMENSION_SPEC` and
-     `DERIVERS` in `datagen.py`/`generate.py` are lifestyle-specific: steps,
-     workouts, sleep, drinks, glucose), a generic deterministic-check builder for
-     `dim_type=objective`/`format` dimensions, and a generic judge-prompt builder
-     for `dim_type=safety`/`subjective` dimensions with their `question` field.
-     **CONTRACT LOCKED 2026-07-29: `docs/domain-package-contract.md`** — read it
-     before writing code. It settles the deriver fork (fixed-op DSL evaluated by
-     pinned repo code + a per-brief worked example, refuse rather than invent an
-     op), the `ship_rule` asymmetry that would otherwise silently void run-1
-     comparability, which two components cannot be equivalence-pinned (judge
-     prompt, and possibly the renderer) and what they get instead, the 8
-     equivalence pins that are this phase's acceptance criteria, and a 4-slice
-     build order. **Status: DONE — all 4 slices built** (`f5bdbc0` equivalence
-     spine, `ad03839` scoring, `b187524` data generation, `d2f837d`/`1c89238`/
-     `4912693` slice 4; golden_check 76 -> 495) **and the first non-lifestyle
-     end-to-end run is green** (contract §13a). An arbitrary `rubric.json` is
-     RUNNABLE. Two follow-ups are recorded in the contract rather than done:
-     multiple objective dimensions are not independently scored (§13a), and the
-     op set returns scalars only, so list-returning derivations get an honest
-     refusal (§4).
-   - **KB builder + citation-verification pass (design.md §13)** — **steps 1, 2 and 3
-     of 5 BUILT (2026-07-29); resume at step 4.**
-     The LLM drafts KB docs, then a verification pass checks every load-bearing
-     claim against authoritative sources and cites it in `kb/citations.md` before
-     the doc enters the KB; a doc with an unverifiable claim is rewritten or the
-     claim dropped. **CONTRACT LOCKED 2026-07-29: `docs/kb-builder-contract.md`**
-     (commit `a90c3de`, no code written). It settles: the verification fork
-     (fetch-then-quote-then-verify, with a deterministic span check against a
-     content-addressed stored source, so fabricated citations are structurally
-     impossible; the drafting model citing from memory is rejected outright as
-     worse than no provenance); "authoritative" as a hand-authored allowlist
-     rather than a model judgement, reusing the rubric's `health_related` flag so
-     non-health domains relax the publisher constraint but keep no-fabrication and
-     budgets; what counts as a load-bearing claim, with an uncertain-means-
-     load-bearing bias; a four-way support verdict where `partial` forces a
-     downward rewrite and `contradicts` stays countable; and a deterministic
-     failure ladder ending in refusal rather than a warning. **§9 is deliberately
-     a list of what it does NOT promise**, including that verification establishes
-     attribution and not truth, and that a perfectly cited KB may never be read
-     (the 0% tool-calling floor). **Status: §2 DECIDED (Option A, run 1's KB stays
-     byte-identical and labelled unverified); step 1 (`factory/kb.py`, the
-     deterministic guarantee) and step 2 (`factory/kbfetch.py`, fetch-and-store +
-     the publisher/host binding that §5 was missing) and step 3 (`factory/kbdraft.py`,
-     planning + drafting + claim classification) are BUILT and pinned;
-     `golden_check.py` 495 -> 669. Steps 4-5 (the judged support step and the ladder
-     applied, then a real build on a non-health domain) remain, and §12a now costs
-     them** — see the top summary and contract §13/§13b.
-   - **Packet builder** — not started as a factory stage. `/build-isaree-agent`'s
-     Step 4 already assembles a paste-ready packet by hand for the interview
-     flow; a factory-driven packet builder needs to assemble the SAME shape from
-     an optimised spec + KB + rubric coming out of the loop, not an interview.
+**1. Run VERIFY.md (the only unblocked gate — start here next session)**
+
+`packets/cardiac-rehab-session-logger-cardiac-2/VERIFY.md`. Open Isa, paste the form
+fields from `agent-spec.md`, test the five scenarios in VERIFY.md by hand, and record
+the result. The packet is not factory-validated until this round completes. Nothing else
+depends on it; the factory's build artefacts are done. This step takes ~20 minutes.
+
+**2. Retrieval-mode twin (parked — resume only when diagnosing the mechanism)**
+
+`--kb-mode retrieval` is built and available (commit `72ffeba`, `docs/retrieval-twin-contract.md`).
+Parked 2026-07-28 after two single-variable probes: (a) unaided tool-calling floor 0/18
+on unmodified v2.1 prompt; (b) fixing the `"You do not call external tools"` contradiction
+in the prompt had no effect, still 0/18. Points toward the tool-declaration mechanism
+(Qwen3's chat template inserts a `# Tools` block regardless of content), not prompt wording.
+**Next probe if resumed:** add a decoy tool alongside `read_document` to test whether
+Qwen3 requires exactly one tool in the schema to call any; or test with a prompt that was
+never trained without tools. Do not resume without a concrete hypothesis and a pre-stated
+decision rule.
+
+**3. Two design questions still open (Bart's call, no time pressure)**
+
+- **Multiple objective dimensions not independently scored.** When a domain declares
+  several objective dims, they all share one derived-values container, so their scores
+  are correlated. Cardiac-rehab has three objective dims that all land identically on
+  every persona. Fixing it means each objective dim declares its own subset of deriver
+  keys — a real rubric/deriver join change. Recorded in `docs/domain-package-contract.md` §13a.
+
+- **`stipulated` at document level for product-authored docs.** The lifestyle KB has a
+  format spec and phrase bank where per-claim sign-off is impractical (17+ stipulations
+  each). Document-level sign-off (`stipulated: true` on the doc) is the logical extension.
+  The safety rule still holds: absorption applies only to `absent` verdicts, never
+  `contradicts`. Recorded in `docs/kb-builder-contract.md` §13e. Not blocking anything.
 
 ## Standing practice: document as you build (Bart's rule, 2026-07-25)
 
