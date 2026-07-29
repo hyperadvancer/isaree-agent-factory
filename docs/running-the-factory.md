@@ -61,7 +61,7 @@ append-only truth, `summary.json` the machine-readable result,
 `flight-report.md` the human story, `candidates/` and `outputs/` the prompts
 and agent outputs. Keep `runs/` locally; it is what `--resume` resumes from.
 
-## KB sources (build steps 1-2; there is no KB build command yet)
+## KB sources (the content-addressed store behind every citation)
 
 `kb_sources/` is the content-addressed store of fetched sources, gitignored
 alongside `runs/` and `cache/` — publishing it would mean committing third-party
@@ -71,7 +71,7 @@ quotes) plus a `<sha256>.json` provenance sidecar (url, publisher, http status,
 raw byte hash, extractor version, first-fetched date, and every later
 confirmation).
 
-Nothing in the loop reads it yet. To fetch a source by hand:
+`verify_kb.py` fills it from the domain's curated `kb.sources`. To fetch one by hand:
 
 ```sh
 .venv/bin/python3 -c "
@@ -110,12 +110,36 @@ it is load-bearing.
 
 **Nothing here may enter a KB.** The load-bearing claims still have to be checked against
 really-fetched sources, and the ones that cannot be are rewritten down or removed (contract
-§7) — that is build step 4, which does not exist yet. Pointing an agent at this output is
+§7) — that is `verify_kb.py`, below. Pointing an agent at this output before running it is
 exactly the unverified LLM-written KB `design.md` §13 calls a liability.
 
 Cost: roughly 2 paid `claude -p` calls per document plus one to plan, so `--plan-only`
 (one call) and `--max-docs N` are the levers while iterating on a brief. Full estimate,
 including what step 4 will add: contract §12a.
+
+## Verifying a drafted KB (build step 4)
+
+```sh
+.venv/bin/python3 verify_kb.py --slug my-agent
+.venv/bin/python3 verify_kb.py --slug my-agent --doc safety-and-escalation.md
+KB_JUDGE_BACKEND=lmstudio .venv/bin/python3 verify_kb.py --slug my-agent   # free local judge
+```
+
+Writes `citations.json`, `stipulations.json` and `build-report.md` next to the drafts, and
+**exits non-zero when the build fails**, so it can gate a pipeline.
+
+Operator notes:
+
+- One judged call per unique load-bearing claim, plus one more for each `partial` that gets
+  rewritten. Sources are fetched from the domain's curated `kb.sources`, not searched, so
+  finding them is free.
+- A claim removed for `absent` usually means the corpus is too thin, not that the claim is
+  wrong. The fix is to add a source to `kb.sources` **by hand**, after checking it.
+- A claim the classifier flags as an operating decision needs a human: add it to
+  `kb.stipulations` with an owner, a date and a rationale. Until you do, the build fails
+  naming it — a model may propose a stipulation, only you may declare one.
+- The build report lists every contradiction, every removal and every stipulation awaiting
+  sign-off. Read it before touching the drafts.
 
 Running an A/B on a new lever: put the lever behind an env flag, list the runs
 in `ab_driver.sh` (n>=3 per arm, only the flag differing), then aggregate with

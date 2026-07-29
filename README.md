@@ -31,12 +31,14 @@ workflow, reading a flight report, env-var reference).
 - `factory_report.py` — flight report + integrity checks + post-run critic (the L1 evaluator)
 - `golden_check.py` — golden-file pin of the W26 scorer (run before any loop work)
 - `skeleton_run.py` — the original walking skeleton (single persona, single iteration)
-- `factory/kb.py`, `factory/kbfetch.py`, `factory/kbdraft.py` — KB provenance: the citation
+- `factory/kb.py`, `factory/kbfetch.py`, `factory/kbdraft.py`, `factory/kbverify.py` — KB provenance: the citation
   record and its deterministic checks (span, allowlist, publisher/host binding, budgets), the
   fetch-extract-store layer behind them, and the plan/draft/classify stages that produce the
   documents. See `docs/kb-builder-contract.md`
 - `gen_kb_draft.py` — plan a KB for a brief, draft it, classify its claims. Output is
-  UNVERIFIED prose in `kb_drafts/` — it is not a knowledge base until step 4 has sourced it
+  UNVERIFIED prose in `kb_drafts/` — not a knowledge base until `verify_kb.py` has sourced it
+- `verify_kb.py` — verify those claims against the domain's curated sources and decide whether
+  the KB ships; exits non-zero when the build fails, so it can gate a pipeline
 - `runs/`, `cache/`, `kb_sources/` — run artefacts, content-addressed generations, and
   fetched KB sources with their provenance sidecars, and unverified KB drafts (all gitignored)
 
@@ -103,7 +105,7 @@ hard-code the lifestyle rubric — that generalisation, plus the KB builder + ci
 and the packet builder, is the rest of the run-2 pipeline.
 
 **KB provenance (2026-07-29, design.md §13, `docs/kb-builder-contract.md`):** build steps
-1-3 of 5. A citation cannot be fabricated — it must quote a verbatim span that literally
+1-4 of 5. A citation cannot be fabricated — it must quote a verbatim span that literally
 appears in a really-fetched, content-addressed stored source, checked by string comparison
 rather than judgement, and the store is re-hashed on every read. Step 2 adds the
 fetch-extract-store layer, provenance sidecars, five-way re-fetch classification (a changed
@@ -111,8 +113,13 @@ page is stored beside the old one, so existing citations keep verifying), and th
 publisher/host binding that makes the source allowlist check the source rather than a label
 the drafting model wrote. Step 3 adds the plan/draft/classify stages: `load_bearing` is derived from a claim's kind by
 repo code rather than taken from the model, every claim must quote its document verbatim, every
-numeric sentence must be accounted for, and a draft may not cite from memory. Still to build:
-the judged support step and its ladder, and a first real build. **Verification establishes attribution,
+numeric sentence must be accounted for, and a draft may not cite from memory. Step 4 adds the judged support step and §7's ladder: exactly one step is judgement, and its
+span is re-checked against the stored source, so an invented quote is caught rather than
+believed. It fails closed — an unusable verdict becomes `absent`, a document that loses every
+load-bearing claim is refused, and a KB with a refused document fails rather than warning. A
+claim that is an operating decision rather than a fact (`stipulated`) is kept with a named human
+owner instead of a citation, and only a human may declare one. Still to build: a first real
+end-to-end build. **Verification establishes attribution,
 not truth** — and per the retrieval twin's 0% tool-calling floor, a perfectly cited KB may
 never be read by the shipped model.
 

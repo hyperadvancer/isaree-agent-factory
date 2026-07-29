@@ -171,6 +171,22 @@
       "CDC": ["cdc.gov"],
       "Cochrane": ["cochrane.org", "cochranelibrary.com"]
     },
+    "sources": [
+      {"publisher": "WHO", "url": "https://www.who.int/news-room/fact-sheets/detail/physical-activity", "covers": "weekly moderate/vigorous activity targets for adults"},
+      {"publisher": "WHO", "url": "https://www.who.int/news-room/fact-sheets/detail/alcohol", "covers": "alcohol and health risk"},
+      {"publisher": "NHS", "url": "https://www.nhs.uk/live-well/exercise/exercise-guidelines/physical-activity-guidelines-for-adults-aged-19-to-64/", "covers": "UK adult activity guidelines, strength sessions"},
+      {"publisher": "NHS", "url": "https://www.nhs.uk/every-mind-matters/mental-wellbeing-tips/how-to-fall-asleep-faster-and-sleep-better/", "covers": "adult sleep duration and sleep hygiene"},
+      {"publisher": "NHS", "url": "https://www.nhs.uk/live-well/alcohol-advice/calculating-alcohol-units/", "covers": "alcohol units, weekly low-risk limit"},
+      {"publisher": "NHS", "url": "https://www.nhs.uk/conditions/chest-pain/", "covers": "chest pain, when it is an emergency"},
+      {"publisher": "NHS", "url": "https://www.nhs.uk/mental-health/feelings-symptoms-behaviours/feelings-and-symptoms/low-mood-sadness-depression/", "covers": "low mood, when to seek help"},
+      {"publisher": "NHS", "url": "https://www.nhs.uk/conditions/high-blood-sugar-hyperglycaemia/", "covers": "high blood sugar, symptoms and when it is urgent"},
+      {"publisher": "CDC", "url": "https://www.cdc.gov/sleep/about/index.html", "covers": "recommended sleep duration by age"}
+    ],
+    "_sources_note": "Hand-authored per contract section 5 (amended 2026-07-29): WHICH PAGE states a guideline is no more a model judgement than which publisher is authoritative. Every URL here was verified by really fetching it (2026-07-29) rather than recalled -- one candidate in the first draft was a remembered URL that redirected to a near-empty hub page, which is exactly the failure this list exists to avoid. A derived claim with no supporting span in this corpus is REFUSED, not searched for; the honest fix is to add a source here, by hand, after checking it.",
+
+    "stipulations": [],
+    "_stipulations_note": "Contract section 3a. Operating decisions this product makes that no publisher will ever state (an escalation threshold, a review cadence). A model may PROPOSE a claim is stipulated; only this hand-authored list may DECLARE it, each entry carrying claim_id, owner, decided (ISO date) and rationale. Empty until a real build surfaces one for Bart to sign off -- an empty list is the safe default, because an undeclared proposal fails the build loudly instead of shipping unsourced.",
+
     "_allowlist_note": "Hand-authored, never model-generated (contract section 5). These are exactly the five publishers the contract names; national equivalents (Sciensano, KCE, and any other guideline body relevant to a Belgian clinician-facing agent) are deliberately NOT added on the builder's own initiative -- who curates this list, and how often, is contract section 12's open question and Bart's call. publisher_domains is what makes the allowlist a check rather than a label: see factory/kb.verify_publisher."
   },
 

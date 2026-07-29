@@ -569,6 +569,7 @@ def main():
     checked, failures = _kb_pins(checked, failures)
     checked, failures = _kbfetch_pins(checked, failures)
     checked, failures = _kbdraft_pins(checked, failures)
+    checked, failures = _kbverify_pins(checked, failures)
 
     print(f"golden_check: {checked} assertions, {len(failures)} failures")
     for f in failures:
@@ -1896,6 +1897,399 @@ def _kbdraft_pins(checked, failures):
                 f"{KBDRAFT_PROMPT_SHAS[name][:12]}...). A prompt is this stage's "
                 "behaviour: either revert it, or accept that drafts and classifications "
                 "are no longer drawn from the same distribution and say so.")
+    return checked, failures
+
+
+SOURCE_A = (
+    "Physical activity guidance for adults.\n\n"
+    "Adults should do at least 150 minutes of moderate intensity activity a week, "
+    "spread across the week rather than concentrated in one session.\n\n"
+    "Adults should also do strengthening activities that work all the major muscle "
+    "groups on at least two days a week.\n\n"
+    "Sleep varies between people, and most adults need between 7 and 9 hours a night.\n")
+
+SOURCE_B = (
+    "Chest pain guidance.\n\n"
+    "Call 999 if you get sudden chest pain that spreads to your arms, back, neck or jaw, "
+    "or that comes on during physical exertion and does not go away.\n\n"
+    "Alcohol guidance: adults should drink no more than 14 units a week.\n")
+
+
+def _stub_judge(verdict="supports", span=None, source_url=None, rewrite=None, raw=None):
+    """A judge that never calls a model. `rewrite` is the narrowed claim returned for a
+    `partial`; `raw` overrides the whole reply so a malformed answer can be pinned."""
+    def _judge(prompt, model=None):
+        if raw is not None:
+            return raw
+        if "Rewrite the claim down" in prompt:
+            return json.dumps({"claim": rewrite or "", "why": "narrowed"})
+        return json.dumps({"verdict": verdict, "span": span or "",
+                           "source_url": source_url or "https://www.nhs.uk/a",
+                           "why": "stub"})
+    return _judge
+
+
+def _seq_judge(verdicts, span=None, rewrite=None):
+    """A judge that answers each successive SUPPORT call with the next verdict in the list.
+
+    Needed because the `partial` rung asks twice — once on the original claim, once on the
+    rewritten one — and a stub with a single fixed verdict can never enter that branch at
+    all. The first version of these pins had exactly that bug: its "partial" cases returned
+    `supports` on the first call, so they re-tested the supports path and left the whole
+    rewrite-and-re-verify rung unpinned. Mutation testing is what surfaced it."""
+    state = {"i": 0}
+
+    def _judge(prompt, model=None):
+        if "Rewrite the claim down" in prompt:
+            return json.dumps({"claim": rewrite or "", "why": "narrowed"})
+        verdict = verdicts[min(state["i"], len(verdicts) - 1)]
+        state["i"] += 1
+        return json.dumps({"verdict": verdict, "span": span or "",
+                           "source_url": "https://www.nhs.uk/a", "why": "stub"})
+    return _judge
+
+
+def _kbverify_pins(checked, failures):
+    """`docs/kb-builder-contract.md` §3a, §5, §6, §7 — build step 4.
+
+    Hermetic: the source store is redirected to a temporary directory, because the ladder's
+    final gate re-checks every span against the STORED source and a leftover entry from an
+    earlier run would decide the outcome."""
+    import tempfile
+
+    from factory import kb, kbverify as kv
+
+    dom = {
+        "rubric": {"health_related": True},
+        "kb": {"allowlist": ["NHS", "WHO"],
+               "publisher_domains": {"NHS": ["nhs.uk"], "WHO": ["who.int"]},
+               "sources": [
+                   {"publisher": "NHS", "url": "https://www.nhs.uk/a", "covers": "activity"},
+                   {"publisher": "NHS", "url": "https://www.nhs.uk/b", "covers": "chest pain"}],
+               "stipulations": [
+                   {"claim_id": "safety#low-mood", "owner": "Bart Collet",
+                    "decided": "2026-07-29", "rationale": "stricter than the evidence on purpose"}]},
+    }
+
+    # ---- the curated source list is hand-authored, so it is validated like one ------
+    checked += 1
+    if kv.validate_sources(dom):
+        failures.append(f"a well-formed source list was rejected: {kv.validate_sources(dom)}")
+    source_cases = [
+        ("a source with no publisher",
+         [{"url": "https://www.nhs.uk/a", "covers": "x"}], "publisher is required"),
+        ("a source with no url", [{"publisher": "NHS", "covers": "x"}], "url is required"),
+        ("a source that does not say what it covers",
+         [{"publisher": "NHS", "url": "https://www.nhs.uk/a"}], "covers is required"),
+        # The one that matters: a curated list must not be able to quietly widen the
+        # publisher policy sitting next to it.
+        ("a curated source on a host its publisher does not own",
+         [{"publisher": "NHS", "url": "https://sleepblog.example/x", "covers": "x"}],
+         "declared hosts"),
+        ("a curated source from an off-allowlist publisher",
+         [{"publisher": "SomeBlog", "url": "https://someblog.example/x", "covers": "x"}],
+         "allowlist"),
+    ]
+    for label, sources, needle in source_cases:
+        checked += 1
+        errs = kv.validate_sources({**dom, "kb": {**dom["kb"], "sources": sources}})
+        if not any(needle in e for e in errs):
+            failures.append(f"validate_sources accepted {label}: {errs}")
+
+    # ---- stipulations (§3a): the safeguard is that a model cannot declare one --------
+    checked += 1
+    rec, err = kv.stipulation_for({"claim_id": "safety#low-mood", "claim": "4 of 7 days"}, dom)
+    if err or not rec or rec["stipulated"]["owner"] != "Bart Collet":
+        failures.append(f"a declared stipulation was not honoured: {err or rec}")
+    # THE pin: proposed by the classifier, not declared by a human -> a loud error, never a
+    # pass and never a silent fall-through to "no source found, remove it".
+    checked += 1
+    rec, err = kv.stipulation_for(
+        {"claim_id": "safety#invented", "claim": "x", "stipulated": True}, dom)
+    if rec is not None or not err or "only a human may declare one" not in err:
+        failures.append(f"a model-proposed, undeclared stipulation was not refused: "
+                        f"{rec} / {err}")
+    checked += 1
+    bad_dom = {**dom, "kb": {**dom["kb"], "stipulations": [
+        {"claim_id": "safety#low-mood", "owner": "", "decided": "2026-07-29",
+         "rationale": "r"}]}}
+    rec, err = kv.stipulation_for({"claim_id": "safety#low-mood", "claim": "x"}, bad_dom)
+    if rec is not None or not err or "owner" not in err:
+        failures.append(f"a declared stipulation missing its owner was honoured anyway: "
+                        f"{rec} / {err}")
+    checked += 1
+    rec, err = kv.stipulation_for({"claim_id": "safety#ordinary", "claim": "x"}, dom)
+    if rec is not None or err is not None:
+        failures.append("an ordinary derived claim was treated as a stipulation question")
+    for label, entry, needle in (
+            ("no owner", {"claim_id": "c", "decided": "2026-07-29", "rationale": "r"}, "owner"),
+            ("no rationale", {"claim_id": "c", "owner": "B", "decided": "2026-07-29"}, "rationale"),
+            ("a non-ISO date",
+             {"claim_id": "c", "owner": "B", "decided": "29 July", "rationale": "r"}, "ISO")):
+        checked += 1
+        if not any(needle in e for e in kv.validate_stipulation(entry)):
+            failures.append(f"a stipulation with {label} was accepted")
+
+    # ---- dedup, and the deliberate under-merge -------------------------------------
+    claims = [{"claim_id": "a", "claim": "Adults need 150 minutes of activity a week."},
+              {"claim_id": "b", "claim": "Confirm adults need 150 minutes of activity a week."},
+              {"claim_id": "c", "claim": "Adults need 7 to 9 hours of sleep."}]
+    unique, dropped = kv.dedup_claims(claims)
+    checked += 1
+    if len(unique) != 2 or len(dropped) != 1:
+        failures.append(f"dedup did not merge a checklist restatement: {len(unique)} unique")
+    checked += 1
+    if dropped and dropped[0]["duplicate_of"] != "a":
+        failures.append("dedup kept the recap over the original statement")
+    checked += 1
+    if [c["claim_id"] for c in unique] != ["a", "c"]:
+        failures.append(f"dedup dropped the original statement and kept the recap: "
+                        f"{[c['claim_id'] for c in unique]}")
+    # ...and the documented under-merge: a real paraphrase is NOT merged, on purpose.
+    checked += 1
+    para = kv.dedup_claims([
+        {"claim_id": "a", "claim": "Persistent low mood, defined as low-mood entries on 4 or "
+                                   "more of 7 days, is an escalation trigger."},
+        {"claim_id": "b", "claim": "Confirm low-mood entries on 4 or more of 7 logged days "
+                                   "are escalated, not listed as a watch item."}])[0]
+    if len(para) != 2:
+        failures.append("dedup merged a paraphrase; loosening it trades a cost problem for "
+                        "a correctness one (a distinct claim silently skipping verification)")
+
+    # ---- and the exact collapse that IS safe, because it runs after verification ----
+    cits = [{"claim_id": "a", "source": {"sha256": "s1"}, "span": "at least 150 minutes"},
+            {"claim_id": "b", "source": {"sha256": "s1"}, "span": "at   least 150 minutes"},
+            {"claim_id": "c", "source": {"sha256": "s1"}, "span": "7 to 9 hours"},
+            {"claim_id": "d", "source": {"sha256": "s2"}, "span": "at least 150 minutes"}]
+    kept, merged = kv.collapse_citations(cits)
+    checked += 1
+    if len(kept) != 3 or len(merged) != 1 or merged[0]["same_attestation_as"] != "a":
+        failures.append(f"collapse_citations: expected 3 kept / 1 merged, got "
+                        f"{len(kept)}/{len(merged)}")
+
+    # ---- deterministic retrieval ---------------------------------------------------
+    corpus = [({"publisher": "NHS", "url": "https://www.nhs.uk/a"}, SOURCE_A),
+              ({"publisher": "NHS", "url": "https://www.nhs.uk/b"}, SOURCE_B)]
+    checked += 1
+    hits = kv.candidate_passages("Adults should do 150 minutes of activity a week.", corpus)
+    if not hits or "150 minutes" not in hits[0][1]:
+        failures.append(f"retrieval did not rank the passage carrying the number first: "
+                        f"{hits[:1]}")
+    checked += 1
+    if not any("14 units" in p for _s, p in
+               kv.candidate_passages("Adults should drink no more than 14 units a week.", corpus)):
+        failures.append("retrieval missed a claim whose support is in the second source")
+    checked += 1
+    if kv.candidate_passages("anything at all", []) != []:
+        failures.append("retrieval on an empty corpus should return nothing")
+    checked += 1
+    # Numbers are weighted, because a threshold quoted with the wrong number is the exact
+    # failure the span check exists to catch. This case is built so weighting DECIDES: the
+    # decoy shares more ordinary words, the right passage shares the number.
+    # Measured: the decoy beats the real passage 12-10 on plain term overlap, and loses
+    # 12-14 once the shared number counts. So this case fails if the weighting is removed.
+    decoy = ("Adults spread activity across several days each week for general health and "
+             "fitness benefits.")
+    weighted = kv.candidate_passages(
+        "Adults should do 150 minutes of moderate intensity activity each week, spread "
+        "across several days, for general health and fitness benefits.",
+        [({"publisher": "NHS", "url": "https://www.nhs.uk/decoy"}, decoy),
+         ({"publisher": "NHS", "url": "https://www.nhs.uk/a"}, SOURCE_A)], limit=1)
+    if not weighted or "150" not in weighted[0][1]:
+        failures.append("without number weighting retrieval prefers a wordier passage that "
+                        "does not carry the threshold at all")
+    # IDF, and the per-source cap. Both were forced by the first live run: a claim about
+    # "chest pain during exertion" was handed three passages about sleep and exercise while
+    # the NHS chest-pain page sat unread, because flat counting let the words the corpus is
+    # MADE of outvote the words that locate the claim — and the two best passages were the
+    # same document twice, overlapping windows crowding out every other source.
+    checked += 1
+    # Built so IDF DECIDES: the common passage shares FOUR of the claim's words and the
+    # rare one only two, so flat counting picks the wrong passage. Every one of those four
+    # appears in six of the seven passages, so they discriminate nothing.
+    common = "adults activity week moderate"
+    rare = "chest pain"
+    idf_corpus = [({"publisher": "NHS", "url": f"https://www.nhs.uk/common{i}"}, common)
+                  for i in range(6)]
+    idf_corpus.append(({"publisher": "NHS", "url": "https://www.nhs.uk/rare"}, rare))
+    top = kv.candidate_passages("adults activity week moderate chest pain", idf_corpus, limit=1)
+    if not top or "chest" not in top[0][1]:
+        failures.append("retrieval preferred a passage full of corpus-common words over the "
+                        "one carrying the claim's distinctive terms; without IDF the words a "
+                        "corpus is made of outvote the words that locate a claim")
+    checked += 1
+    long_doc = " ".join(f"chest pain exertion filler{i}" for i in range(200))
+    spread = kv.candidate_passages("chest pain exertion", [
+        ({"publisher": "NHS", "url": "https://www.nhs.uk/long"}, long_doc),
+        ({"publisher": "NHS", "url": "https://www.nhs.uk/other"}, "chest pain exertion here")])
+    if len({src["url"] for src, _p in spread}) < 2:
+        failures.append("every candidate came from one document; overlapping windows of a "
+                        "long source crowd out every other source unless capped")
+    checked += 1
+    if kv.candidate_passages("xyzzy plugh frobnicate", corpus):
+        failures.append("retrieval returned filler for a claim nothing in the corpus bears "
+                        "on; handing the judge unrelated text invites a false verdict, and "
+                        "'no passage' is what triggers the honest add-a-source refusal")
+
+    # ---- the judged answer is validated before it can become a citation -------------
+    passages = [(corpus[0][0], SOURCE_A)]
+    verdict_cases = [
+        ("a clean supporting answer",
+         {"verdict": "supports", "span": "Adults should do at least 150 minutes of moderate "
+                                          "intensity activity a week", "source_url":
+          "https://www.nhs.uk/a", "why": "same"}, None),
+        ("an unrecognised verdict", {"verdict": "probably", "span": "x"}, "verdict must be"),
+        ("a supporting verdict with no span",
+         {"verdict": "supports", "span": "", "why": "trust me"}, "must quote the span"),
+        ("a span that was never in the passages shown",
+         {"verdict": "supports", "span": "Adults should do at least 300 minutes of moderate "
+                                          "intensity activity a week", "why": "x"},
+         "does not appear verbatim"),
+        ("a source_url that was not one of the passages",
+         {"verdict": "supports", "span": "Adults should do at least 150 minutes of moderate "
+                                          "intensity activity a week",
+          "source_url": "https://www.nhs.uk/elsewhere", "why": "x"}, "not one of the passages"),
+        ("an absent verdict with no span (legitimate)",
+         {"verdict": "absent", "span": "", "why": "nothing here"}, None),
+    ]
+    for label, answer, needle in verdict_cases:
+        checked += 1
+        errs = kv.validate_verdict(answer, passages)
+        if needle is None and errs:
+            failures.append(f"validate_verdict rejected {label}: {errs}")
+        elif needle and not any(needle in e for e in errs):
+            failures.append(f"validate_verdict accepted {label}: {errs}")
+
+    # A judge that never returns anything usable must FAIL CLOSED, not become a citation.
+    checked += 1
+    answer = kv.judge_support("any claim", passages, judge=_stub_judge(raw="not json at all"))
+    if answer["verdict"] != "absent":
+        failures.append(f"an unusable judge answer did not fail closed: {answer}")
+
+    # ---- §7's ladder, against a real stored source ---------------------------------
+    real_store = kb.SOURCE_STORE
+    with tempfile.TemporaryDirectory() as tmp:
+        kb.SOURCE_STORE = Path(tmp)
+        try:
+            checked, failures = _ladder_pins(checked, failures, dom)
+        finally:
+            kb.SOURCE_STORE = real_store
+    return checked, failures
+
+
+def _ladder_pins(checked, failures, dom):
+    """The ladder, with every span checked against a genuinely stored source."""
+    from factory import kb, kbverify as kv
+
+    sha_a, sha_b = kb.store_source(SOURCE_A), kb.store_source(SOURCE_B)
+    corpus = [({"publisher": "NHS", "url": "https://www.nhs.uk/a", "title": "Activity",
+                "fetched": "2026-07-29", "sha256": sha_a}, SOURCE_A),
+              ({"publisher": "NHS", "url": "https://www.nhs.uk/b", "title": "Chest pain",
+                "fetched": "2026-07-29", "sha256": sha_b}, SOURCE_B)]
+    SPAN = ("Adults should do at least 150 minutes of moderate intensity activity a week")
+    claim = {"claim_id": "act#target", "doc": "activity.md", "load_bearing": True,
+             "claim": "Adults should do at least 150 minutes of moderate intensity activity "
+                      "a week."}
+
+    ladder = [
+        ("supports -> kept with its citation", _stub_judge("supports", SPAN), "keep"),
+        ("absent -> removed", _stub_judge("absent"), "removed"),
+        ("contradicts -> removed, and reported",
+         _stub_judge("contradicts", SPAN), "removed"),
+        ("partial -> rewritten down, re-verified once, kept",
+         _seq_judge(["partial", "supports"], SPAN,
+                    rewrite="Adults should do at least 150 minutes of moderate intensity "
+                            "activity a week, spread across the week."),
+         "rewritten"),
+        ("partial -> rewritten, but the narrowed claim still does not verify -> removed",
+         _seq_judge(["partial", "absent"], SPAN, rewrite="Adults should do some activity."),
+         "removed"),
+    ]
+    for label, judge, want in ladder:
+        checked += 1
+        got = kv.verify_claim(claim, corpus, dom, judge=judge)
+        if got["action"] != want:
+            failures.append(f"ladder [{label}]: got {got['action']!r}, wanted {want!r} "
+                            f"({got.get('reason')})")
+    checked += 1
+    if not kv.verify_claim(claim, corpus, dom,
+                           judge=_stub_judge("contradicts", SPAN)).get("report"):
+        failures.append("a contradicted claim was not flagged for the build report; §6 makes "
+                        "it the single most valuable thing this pass can find")
+
+    # A `partial` whose span cannot support any narrower claim is removed, not kept as-is.
+    checked += 1
+    got = kv.verify_claim(claim, corpus, dom, judge=_seq_judge(["partial"], SPAN, rewrite=""))
+    if got["action"] != "removed":
+        failures.append(f"a partial with no narrowable version was not removed: {got}")
+
+    # THE composition pin: a judge that returns a span which is NOT in the stored source
+    # cannot produce a citation, however confident its verdict.
+    checked += 1
+    forged = _stub_judge("supports", "Adults should do at least 150 minutes of moderate "
+                                     "intensity activity a week", source_url="https://www.nhs.uk/a")
+    kb.source_path(sha_a).write_text(SOURCE_A.replace("150", "300"), encoding="utf-8")
+    got = kv.verify_claim(claim, corpus, dom, judge=forged)
+    kb.source_path(sha_a).write_text(SOURCE_A, encoding="utf-8")     # restore
+    if got["action"] != "removed":
+        failures.append("a span that no longer appears in the stored source still produced "
+                        "a citation; the step-1 guarantee must survive composition")
+
+    # Rung 0 beats everything: a declared stipulation is never fetched or judged, and a
+    # judge that would have said `absent` never gets asked.
+    checked += 1
+    stip_claim = {"claim_id": "safety#low-mood", "doc": "safety.md", "load_bearing": True,
+                  "claim": "Low mood on 4 or more of 7 days is an escalation trigger."}
+    got = kv.verify_claim(stip_claim, corpus, dom, judge=_stub_judge("absent"))
+    if got["action"] != "stipulated" or got["record"]["stipulated"]["owner"] != "Bart Collet":
+        failures.append(f"rung 0 did not take a declared stipulation before the judge: {got}")
+
+    # No passage bears on the claim at all -> removed, with the honest add-a-source reason.
+    checked += 1
+    got = kv.verify_claim({"claim_id": "x", "claim": "zzzz", "doc": "d.md"}, [], dom,
+                          judge=_stub_judge("supports", SPAN))
+    if got["action"] != "removed" or "add a source" not in (got.get("reason") or ""):
+        failures.append(f"an unsupportable claim did not name the fix: {got}")
+
+    # ---- document and build level: rungs 5 and 6 -----------------------------------
+    doc = {"filename": "activity.md", "purpose": "State the weekly activity target."}
+    checked += 1
+    result = kv.verify_document(doc, [claim], corpus, dom, judge=_stub_judge("supports", SPAN))
+    if len(result["citations"]) != 1 or result["refused"]:
+        failures.append(f"a document whose claim verified was not shipped: {result}")
+    checked += 1
+    result = kv.verify_document(doc, [claim], corpus, dom, judge=_stub_judge("absent"))
+    if not kv.purpose_at_risk(result):
+        failures.append("a document that lost every load-bearing claim was not flagged as "
+                        "no longer covering its purpose (§7 rung 5)")
+    checked += 1
+    # A document with no load-bearing claims at all is not 'at risk' -- it never had any.
+    if kv.purpose_at_risk(kv.verify_document(
+            doc, [{"claim_id": "m", "claim": "Open with the wins.", "load_bearing": False}],
+            corpus, dom, judge=_stub_judge("absent"))):
+        failures.append("a method-only document was wrongly refused for having no citations")
+
+    checked += 1
+    build = kv.build_kb([(doc, [claim])], corpus, dom, judge=_stub_judge("absent"))
+    if build["ships"]:
+        failures.append("a KB containing a refused document still shipped; §7 rung 6 says it "
+                        "fails rather than shipping with a warning")
+    checked += 1
+    build_ok = kv.build_kb([(doc, [claim])], corpus, dom, judge=_stub_judge("supports", SPAN))
+    if not build_ok["ships"]:
+        failures.append(f"a fully verified KB did not ship: {build_ok['refused_documents']}")
+
+    # ---- the build report surfaces what §6 and §3a require it to -------------------
+    build = kv.build_kb([(doc, [claim, stip_claim])], corpus, dom,
+                        judge=_stub_judge("contradicts", SPAN))
+    report = kv.build_report(build)
+    for needle, why in (("Contradicted claims", "a contradiction must be surfaced (§6)"),
+                        ("Stipulations", "a stipulation awaiting sign-off must be surfaced (§3a)"),
+                        ("Bart Collet", "the stipulation's owner must be named"),
+                        ("Removed claims", "removals must be surfaced, not buried")):
+        checked += 1
+        if needle not in report:
+            failures.append(f"the build report omits {needle!r}: {why}")
     return checked, failures
 
 

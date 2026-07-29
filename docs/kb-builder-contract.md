@@ -1,8 +1,9 @@
 # KB-Builder Contract (drafting a knowledge base you can stand behind)
 
-**Date:** 2026-07-29 | **Status:** LOCKED; §2 DECIDED (Option A); **build steps 1, 2 and 3 of
-5 BUILT** (§13, §13b, §13c); §12's cost question ANSWERED (§12a); **§3a (derived vs stipulated)
-and §5's curated `kb.sources` DECIDED 2026-07-29 — step 4 is now fully specified** | **Implements:**
+**Date:** 2026-07-29 | **Status:** LOCKED; §2 DECIDED (Option A); **build steps 1-4 of
+5 BUILT** (§13, §13b, §13c, §13d); §12's cost question ANSWERED (§12a); §3a (derived vs
+stipulated) and §5's curated `kb.sources` DECIDED 2026-07-29. **Only step 5 (a real
+end-to-end build) remains** | **Implements:**
 `design.md` §13 (KB provenance, locked 2026-07-18) and §12 (budgets);
 `docs/CONTINUATION.md` NEXT item 2
 
@@ -658,3 +659,56 @@ beats per-claim search — which answers §12a's uncosted line item and keeps st
 and claim dedup — with a build report surfacing every `contradicts`, every removal, and every
 stipulation awaiting sign-off) and step 5 (a real build, non-health domain first). §12a now answers §12's cost question, and names the one design decision that should be
 made before step 4 starts: **who chooses the source URL for a claim.**
+
+## 13d. Build step 4 log (2026-07-29) — the judged support step and the ladder
+
+**Landed:** `factory/kbverify.py` + `verify_kb.py`, and the lifestyle domain's curated
+`kb.sources` (9 pages across WHO, NHS and CDC, **every URL verified by really fetching it** —
+one candidate in the first draft was a remembered URL that redirected to a near-empty hub page,
+which is exactly what §5's curation is for). `golden_check.py`: 671 -> 722, **22/22 mutations
+caught**. The whole ladder is offline-pinned against a stub judge.
+
+**What is trusted, and what is not.** Dedup, retrieval, the span check and the ladder are
+deterministic; exactly one step is judgement (does this span support this claim), and the span
+it returns is re-checked against the stored source afterwards — so a judge that invents a
+supporting quote is caught by string comparison rather than believed. A pin exercises exactly
+that: editing the stored source after the judge answers turns a "supports" into a removal.
+
+**Failing closed, everywhere it matters.** An unusable judge answer becomes `absent`, not a
+citation. A claim with no candidate passage is removed with the honest reason ("add a source to
+kb.sources by hand"). A document that loses every load-bearing claim is refused (rung 5), and a
+KB with a refused document fails rather than shipping with a warning (rung 6).
+
+**Two live runs, and the first was a retrieval failure rather than a verdict failure.** Run 1
+returned `absent` on all 9 claims, and one verdict gave it away: *"None of the passages mention
+chest pain"* — while the NHS chest-pain page sat in the curated corpus, unread. Flat term
+counting let the words a lifestyle corpus is MADE of ("activity", "physical", "week", "adults")
+outvote the words that locate a claim ("chest", "pain"), and the two top passages were the same
+WHO page twice, adjacent overlapping windows crowding out every other source. Fixed with **IDF
+weighting** and a **per-source cap**, both pinned with fixtures built so the mechanism decides
+the outcome. Deliberately NOT fixed by tuning the scoring function against the failing example.
+
+**Run 2 confirms the fix and, more importantly, confirms §3a.** Same claims, same corpus,
+substantively different reasoning: *"The NHS passages describe general chest-pain warning signs
+requiring a 999 call, but none link chest pain specifically to exertion"*, and on glucose it
+found the real hyperglycaemia table ("Over 7 mmol/L" for morning readings) and declined to
+stretch it to the claimed 250 mg/dL. The judge is reading the right documents and still refusing
+— because **these claims are operating decisions, not statements any guideline makes**, which is
+precisely what §3a was added to handle. The build failed loudly and named every one of them.
+
+**The product finding worth carrying forward: a safety/escalation document is almost entirely
+STIPULATIONS.** Its content is where this product draws its lines, not what a publisher states,
+so the citation machinery mostly governs the *other* documents (reference ranges, targets) while
+the safety document is governed by sign-off. That is not a gap in the tool; it is the tool
+reporting the shape of the domain correctly, and it is why §7's original cite-or-remove ladder
+would have deleted a clinician-facing agent's escalation rules for lack of a citation.
+
+**Deliberately NOT done: declaring those stipulations.** §3a's entire safeguard is that only a
+human may declare one. The build names the candidates and stops; `kb.stipulations` stays empty
+until Bart signs them off with an owner, a date and a rationale. Faking that sign-off here would
+have made the demo pass and the control meaningless.
+
+**Still to build:** step 5 (a real end-to-end build, non-health domain first). The residual
+known weakness is retrieval recall on claims whose wording shares little with its source; it is
+a recall device by design, and a miss costs a loud false `absent` rather than a silent false
+`supports`.

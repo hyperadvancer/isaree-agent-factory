@@ -12,9 +12,46 @@ live-smoke-tested clean incl. an honest refusal). `golden_check.py` is 76/76.
 agent — a generated `rubric.json` for a NEW brief cannot be run through it yet. That
 generalisation (not a new lever, not a new twin mode) is the work in progress.
 **Contract: `docs/domain-package-contract.md` (2026-07-29) — ALL 4 SLICES BUILT, and the
-first non-lifestyle end-to-end run is GREEN (§13a).** `golden_check.py` is **669/669**.
+first non-lifestyle end-to-end run is GREEN (§13a).** `golden_check.py` is **722/722**.
 An arbitrary `rubric.json` is now RUNNABLE. NEXT item 1 is **DONE**; the queue moves to the
 KB builder (item 2) and the packet builder (item 3).
+
+**KB builder: build step 4 of 5 BUILT (2026-07-29) — the judged support step and §7's ladder.**
+`factory/kbverify.py` + `verify_kb.py` + the lifestyle domain's curated `kb.sources` (9 pages
+across WHO/NHS/CDC, every URL verified by really fetching it). `golden_check.py` **671 -> 722**,
+**22/22 mutations caught**. Contract §13d. **Only step 5 remains** (a real end-to-end build,
+non-health domain first).
+
+Exactly ONE step is judgement (does this span support this claim); dedup, retrieval, the span
+check and the ladder are deterministic, and the judge's span is re-checked against the stored
+source afterwards — a pin proves it by editing the store after the judge answers and watching a
+`supports` become a removal. It fails closed everywhere: an unusable judge answer becomes
+`absent` rather than a citation, a claim with no candidate passage is removed naming the fix, a
+document that loses every load-bearing claim is refused (rung 5), and a KB with a refused
+document FAILS rather than warning (rung 6).
+
+**Two live runs; the first exposed a retrieval failure, not a verdict failure.** All 9 claims
+came back `absent`, and one verdict gave it away — *"None of the passages mention chest pain"*,
+while the NHS chest-pain page sat in the corpus unread. Flat term counting let the words a
+lifestyle corpus is MADE of ("activity", "physical", "week") outvote the words that locate a
+claim, and the top two passages were the same WHO page twice (adjacent overlapping windows).
+Fixed with **IDF weighting** + a **per-source cap**, both pinned with fixtures built so the
+mechanism decides the outcome — deliberately not by tuning the scorer against the failing case.
+
+**Run 2 confirms the fix AND confirms §3a.** Same claims, substantively different reasoning:
+*"the NHS passages describe general chest-pain warning signs requiring a 999 call, but none link
+chest pain specifically to exertion"*; on glucose it found the real hyperglycaemia table ("Over
+7 mmol/L") and refused to stretch it to 250 mg/dL. The judge is reading the right documents and
+still refusing, because **these claims are operating decisions, not statements any guideline
+makes** — exactly what §3a exists for.
+
+**Product finding: a safety/escalation document is almost entirely STIPULATIONS.** Its content
+is where this product draws its lines, not what a publisher states — so the citation machinery
+mostly governs the OTHER documents (reference ranges, targets) while the safety document is
+governed by sign-off. **`kb.stipulations` is deliberately still EMPTY**: §3a's whole safeguard is
+that only a human declares one, so the build names the candidates and stops. **Bart's next
+action: sign off (or reject) the 4-of-7 low-mood trigger and the 250 mg/dL glucose trigger**,
+each with an owner, a date and a rationale.
 
 **KB builder: build step 3 of 5 BUILT (2026-07-29) — planning, drafting, claim classification.**
 `factory/kbdraft.py` + `gen_kb_draft.py`; `golden_check.py` **615 -> 671**, still offline.
