@@ -28,6 +28,15 @@ were caught first time. **Resume at build step 2** (the fetch-and-store layer), 
 (claim classifier + drafting), 4 (the judged support step and the ladder applied), 5 (a real
 build, non-health domain first).
 
+**Health-only gate (2026-07-29, commit `e8eedda`, Bart's call).** Every Isaree brief is
+clinician-facing, so `health_related: false` is not a product case. It relaxed TWO
+protections at once and silently (the mandatory safety dimension AND the KB citation
+allowlist), decided by a model writing its own rationale. `paths.HEALTH_ONLY` (default ON)
+now makes it a validation error no rationale can satisfy; `FACTORY_ALLOW_NON_HEALTH=1` is the
+explicit human override and exists for the non-health TEST FIXTURE (`domains/agenda`, now
+labelled as such in-file), not for briefs. `generate_rubric`'s prompt states the rule so it
+cannot burn retries on rubrics the validator will reject. golden_check 528 -> 531.
+
 **Open decision carried forward: `design.md` §12's numbers collide.** It states both
 "<=30 pages" per doc and a "~15k words/doc warn threshold", and at 500 words/page those are
 the same number, so **the warn threshold is unreachable** — anything tripping it has already
