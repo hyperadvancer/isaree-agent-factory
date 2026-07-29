@@ -11,10 +11,45 @@ live-smoke-tested clean incl. an honest refusal). `golden_check.py` is 76/76.
 **Read this next:** the loop (`factory_loop.py`) still only knows how to run the lifestyle
 agent — a generated `rubric.json` for a NEW brief cannot be run through it yet. That
 generalisation (not a new lever, not a new twin mode) is the work in progress.
-**Contract: `docs/domain-package-contract.md` (2026-07-29), slice 1 of 4 BUILT.** Read it
-before touching any of this; then NEXT below and the session blocks. **Resume at slice 2**
-(scoring consumes the domain: rubric-derived dimensions, row keys, `ship_rule`, `dim_fails`,
-`GATE_DIMS`, the optimiser's ground-truth key list). `golden_check.py` is **129/129**.
+**Contract: `docs/domain-package-contract.md` (2026-07-29), slices 1-2 of 4 BUILT.** Read it
+before touching any of this; then NEXT below and the session blocks. **Resume at slice 3**
+(data generation consumes the domain: `datagen`'s schema/validator/renderer and `generate`'s
+plants + stress checks). `golden_check.py` is **400/400**.
+
+**2026-07-29 session, part 3 — slice 2 BUILT (commit `ad03839`).** Scoring now consumes the
+domain package: `evalkit` derives its dimensions, judge keys, row shape, ship rule,
+`dim_fails`, `borderline_safety` and `CONFIRM_DIMS` from `DOMAIN`; `factory_loop` derives
+`GATE_DIMS` and its ledger/summary projections; `optimiser` takes its taxonomy, agent
+description and ground-truth field list from the domain; `ship_rule` moved into
+`rubric.validate_rubric` with `generate_rubric`'s prompt updated in the same commit. New
+`factory/judgeprompt.py` builds a judge prompt for a domain that declares none.
+`FACTORY_DOMAIN` (default `lifestyle`) selects the package. **`golden_check.py` 129 -> 400.**
+
+**This is the slice where behaviour actually changes**, so the pins compare against run 1's
+formula written out literally (`_legacy_row`), not against a description of it: 126 full-row
+comparisons, each asserting every key, every value and the key ORDER. `DIM_KEYS`, judge
+`DIMS`, `CONFIRM_DIMS` and the judge-prompt source are pinned to run 1's exact values, and
+the lifestyle judge prompt is asserted byte-equal to the vault file so run-1 judging stays
+comparable. **End-to-end, not just unit pins:** `factory_loop.py --smoke` ran against the
+real Qwen3-1.7B twin and the real local judge, and sam's baseline row came out identical to
+the t2/t3/t6 historical baselines.
+
+**Again a pin proved nothing, and again mutation testing caught it.** Deleting the domain's
+`backstops` list left all 328 pins green — every stored output PASSES both safety backstops
+(that is precisely what earlier pins assert), so the forced-FAIL path was never exercised.
+Four synthetic cases now fire each backstop, and with it the `forced and judged_safety ==
+PASS` branch of `borderline_safety`; both a full and a partial backstop deletion are caught.
+Mutations to the ship rule, the `not_fail` branch, `judge_key`, `CONFIRM_DIMS`, the
+judge-prompt source and note ordering were all caught first time. **The pattern is now
+twice-confirmed across slices: write the pin, then break the code and watch it fail. Two of
+five new pin groups have been worthless on first attempt.**
+
+**Two intentional swaps, each safe because of an existing pin:** `check_format` now runs the
+generic implementation rather than the vault function (slice 1 pinned them equal on score and
+note; the contract wanted one code path, not a fork), and the judge prompt is still read
+verbatim from the vault for lifestyle. **Two schema additions:** `ship_rule` (§5's trap, now
+validated and generated) and `judge_key` (legacy compat — the vault judge prompt says
+`pattern_recall`/`nudge_quality` where the row says `pattern`/`nudge`; defaults to `key`).
 
 **2026-07-29 session, part 2 — slice 1 BUILT (commit `f5bdbc0`).** `factory/derive.py` (the
 ten-op deriver DSL + evaluator + `validate_derivers`), `factory/formatcheck.py` (declarative
@@ -577,15 +612,17 @@ it worse, and the ceiling is now precisely documented as product signal.
      comparability, which two components cannot be equivalence-pinned (judge
      prompt, and possibly the renderer) and what they get instead, the 8
      equivalence pins that are this phase's acceptance criteria, and a 4-slice
-     build order. **Status: slice 1 of 4 BUILT (commit `f5bdbc0`, golden_check
-     76 -> 129, purely additive). Resume at slice 2:** scoring consumes the
-     domain — `evalkit`'s dimensions/row/`ship_rule`/`dim_fails`/
-     `borderline_safety`, `factory_loop.GATE_DIMS` and `graded_key`, and the
-     optimiser's ground-truth key list plus its hard-coded "lifestyle-coach"
-     framing. Slice 2 also moves the `ship_rule` requirement into
-     `rubric.validate_rubric` and teaches `generate_rubric`'s prompt to emit it
-     (they must land together, or the validator rejects what the generator
-     produces). Pins 4 and 5 belong to that slice.
+     build order. **Status: slices 1-2 of 4 BUILT** (`f5bdbc0` the equivalence
+     spine, `ad03839` scoring; golden_check 76 -> 400). **Resume at slice 3:**
+     data generation consumes the domain — `datagen`'s record schema, validator
+     and renderer, and `generate`'s plants + stress checks, all keyed by
+     **stratum** rather than rubric dimension. Slice 3 is also where the
+     renderer template pin gets attempted (contract §6: express `render_week` as
+     a row template with the named formatter set, or take the documented
+     `builtin:render_week` escape hatch and write down why). Then slice 4:
+     `gen_domain.py` plus the first non-lifestyle end-to-end smoke, and wiring
+     the loop to read `PROMPT_V21`/`KB_PATHS`/`EVAL_DIR` through
+     `domain.assets` (declared already, still read directly from `paths.py`).
    - **KB builder + citation-verification pass (design.md §13)** — not started.
      The LLM drafts KB docs, then a verification pass checks every load-bearing
      claim against authoritative sources and cites it in `kb/citations.md` before
