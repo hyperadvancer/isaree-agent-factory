@@ -1,7 +1,7 @@
 # Domain-Package Contract (making an arbitrary `rubric.json` runnable)
 
-**Date:** 2026-07-29 | **Status:** LOCKED; **slices 1-3 of 4 BUILT** (§10, §11, §12), slice 4
-pending | **Implements:** `docs/CONTINUATION.md` NEXT item 1; `design.md` §10's "also not yet
+**Date:** 2026-07-29 | **Status:** LOCKED; **ALL 4 SLICES BUILT** (§10-§13a), first
+non-lifestyle run green | **Implements:** `docs/CONTINUATION.md` NEXT item 1; `design.md` §10 "also not yet
 done" list
 
 `gen_rubric.py` derives a valid `rubric.json` from any brief (2026-07-28, golden-pinned).
@@ -570,3 +570,62 @@ different dimensions, different personas -- and a silent merge reads as agreemen
 `ceiling_evidence` also now reads dimension names per group from the runs' own rows, so a
 non-lifestyle run reports its own dimensions instead of empty lifestyle columns; it
 reproduces the identical historical numbers.
+
+### 13a. The first non-lifestyle end-to-end run (2026-07-29) — IT WORKS, with one real limit
+
+A generated rubric, a generated domain package, generated personas, the real twin and
+the real local judge, on a brief nobody wrote code for:
+
+```sh
+gen_rubric.py --brief "<meeting-agenda brief>" --out sets/agenda-rubric.json
+gen_domain.py --brief "..." --rubric sets/agenda-rubric.json --slug agenda \
+              --out domains/agenda/domain.json
+FACTORY_DOMAIN=agenda gen_personas.py --out sets/agenda-5.json --tune-per-dim 1 \
+              --dev-per-dim 0 --held-per-dim 0
+FACTORY_DOMAIN=agenda FACTORY_PERSONA_SET=sets/agenda-5.json factory_loop.py \
+              --rounds 0 --run-id agenda-baseline --prompt-override experiments/agenda-v1.txt
+```
+
+All five strata generated, the generic renderer produced a coherent agent-readable paste
+block, and the loop scored a baseline. **The result is diagnostically real, not just
+plumbing:** on `tight_budget_forces_cuts_1` the agent emitted a 60-minute agenda for a
+45-minute meeting and closed with "Total 60 minutes of 45 minutes", and
+`time_budget_compliance` FAILed it. 1 of 5 personas shipped. That is the whole point of
+the factory working on a domain it was not built for.
+
+**Three bugs the smoke found that nothing else could have.** Each was a wrong ANSWER or a
+silent stall, not a crash, and no offline pin would have caught any of them:
+
+1. **The derived-values container.** `generate_persona` stored derived values under the
+   FIRST objective dimension's `ground_truth_field`, while `stress.quant_ge` read
+   `"quant_facts"`. Lifestyle has one objective dimension whose field IS that container,
+   so the two agreed by coincidence for a year of runs. The agenda rubric has four
+   objective dimensions naming four different fields, so every `quant_ge` predicate read 0
+   and its strata became unsatisfiable: **nine minutes of silent retries with no error
+   anywhere.** Fixed with an explicit domain-level `quant_container` (default
+   `quant_facts`, so lifestyle is untouched), threaded through `stress.evaluate`,
+   `generate_persona` and `evalkit`. Persona generation went from never succeeding to ~13
+   seconds each.
+2. **`meta["name"]` is a lifestyle-ism.** A subject need not have a name; an agenda meeting
+   has a title and a team. It was indexed directly in `generate_set` and in
+   `gen_personas.py`'s summary printer.
+3. **`paste_block` gave `'NoneType' object has no attribute 'read_text'`** when a domain
+   with no `personas_note` ran without `FACTORY_PERSONA_SET`. Now a message that says what
+   to do.
+
+**The limit, stated plainly: multiple objective dimensions are not independently scored.**
+All derived values live in ONE container, and every objective dimension reads it, so the
+agenda run's four objective dimensions score identically on every persona (verified: yes,
+on all five). For lifestyle, with a single objective dimension, this is exactly right and
+nothing is lost. For a rubric with several, it means the factory reports one objective
+verdict wearing four names, which is weaker than it looks on the results table. Fixing it
+properly means letting each objective dimension declare its own subset of deriver keys and
+scoring each subset separately -- a real change to the rubric/deriver join, with its own
+before/after, deliberately NOT bolted on at the end of a slice. Until then, treat a
+multi-objective-dimension rubric as reporting one objective signal.
+
+**Also note what the package generator honestly refused.** Three values the agenda rubric
+wanted (lists of topic ids, an owner mapping) cannot be expressed by the closed op set,
+which returns scalars only. The model named the limitation in `refusals` instead of
+inventing an op — §4's discipline holding on a brief it was never designed around. A
+list-returning op class is the obvious next extension if a second domain wants it.

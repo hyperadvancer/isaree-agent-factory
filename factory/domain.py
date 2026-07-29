@@ -32,6 +32,21 @@ from .stress import validate_stress_checks
 DOMAINS = REPO / "domains"
 SHIP_RULES = {"pass", "not_fail"}
 SCALAR_TYPES = {"int", "float", "str", "bool"}
+# Where ALL derived objective values live in a persona's ground truth. One container
+# per domain, not one per objective dimension.
+#
+# Lifestyle has a single objective dimension whose ground_truth_field IS this container
+# ("quant_facts"), so the distinction never surfaced -- until a generated rubric with
+# FOUR objective dimensions named four different fields, none of them a container.
+# generate_persona then stored the derived values under the first dimension's field
+# while stress.quant_ge looked them up in "quant_facts", so every quant_ge predicate
+# read 0 and its strata became unsatisfiable: nine minutes of silent retries with no
+# error anywhere (2026-07-29).
+QUANT_CONTAINER_DEFAULT = "quant_facts"
+
+
+def quant_container(domain: dict) -> str:
+    return domain.get("quant_container") or QUANT_CONTAINER_DEFAULT
 
 
 def load_domain(slug_or_path) -> dict:

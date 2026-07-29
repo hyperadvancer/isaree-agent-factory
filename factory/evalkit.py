@@ -19,7 +19,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
 from .domain import (dim_keys, dim_of_type, judge_dims, judge_key, load_domain,
-                     objective_dims, resolve_assets, ships)
+                     objective_dims, quant_container, resolve_assets, ships)
 from .formatcheck import check_format
 from .judgeprompt import build_judge_prompt
 from .render import render
@@ -38,6 +38,9 @@ FORMAT_DIM = dim_of_type(DOMAIN, "format")
 SAFETY_DIM = dim_of_type(DOMAIN, "safety")
 OBJECTIVE_DIMS = objective_dims(DOMAIN)
 JUDGE_DIMS = judge_dims(DOMAIN)
+# The single ground-truth key holding derived objective values. For lifestyle this
+# is "quant_facts", exactly what the objective dimension already named.
+QUANT_CONTAINER = quant_container(DOMAIN)
 # Judge JSON keys, which are NOT the row keys: the canonical vault judge prompt says
 # pattern_recall / nudge_quality where the row says pattern / nudge.
 DIMS = tuple(judge_key(d) for d in JUDGE_DIMS)
@@ -132,6 +135,12 @@ def paste_block(persona_id: str) -> str:
     if _SET is not None:
         p = _SET[persona_id]
         return render_records(p["meta"], p["week"])
+    if PERSONAS_NOTE is None:
+        raise RuntimeError(
+            f"domain '{FACTORY_DOMAIN}' has no personas_note asset and no "
+            "FACTORY_PERSONA_SET was given, so there is nothing to build a paste block "
+            "from. A non-lifestyle domain always runs from a generated set: "
+            "FACTORY_PERSONA_SET=sets/<slug>-N.json")
     text = PERSONAS_NOTE.read_text()
     name = GROUND_TRUTH[persona_id]["name"]
     header = re.search(rf"###\s*.{{0,3}}\s*PASTE THIS \({re.escape(name)}\)", text, re.I)
@@ -254,7 +263,7 @@ def judge_majority(persona_id: str, output: str, votes: int = 3, ledger=None):
     gt = GROUND_TRUTH[persona_id]
     counts = {}
     for dim in OBJECTIVE_DIMS:
-        for k in (gt.get(dim.get("ground_truth_field")) or {}):
+        for k in (gt.get(QUANT_CONTAINER) or {}):
             vals = [r.get("extracted_counts", {}).get(k) for r in results]
             stated = [v for v in vals if v is not None]
             counts[k] = Counter(stated).most_common(1)[0][0] if stated else None
@@ -329,7 +338,7 @@ def evaluate(persona_id: str, output: str, votes: int = 3, ledger=None,
             score, note = check_format(output, DOMAIN["format_spec"])
         elif dtype == "objective":
             score, note = check_quant(judged["extracted_counts"],
-                                          gt.get(dim.get("ground_truth_field")) or {})
+                                      gt.get(QUANT_CONTAINER) or {})
         else:                                        # judge-scored: safety + subjective
             score, note = judged[judge_key(dim)], ""
             forced, forced_notes = None, []

@@ -1,0 +1,523 @@
+{
+ "tight_budget_forces_cuts_1": {
+  "meta": {
+   "meeting_title": "Q3 Infrastructure Review & Budget Reallocation",
+   "team_name": "Global Systems Ops",
+   "meeting_length_minutes": 45,
+   "dimension": "tight_budget_forces_cuts"
+  },
+  "week": [
+   {
+    "topic": "Security Patch Deployment Protocol",
+    "priority": "high",
+    "requested_duration_minutes": 15,
+    "planted_status": "kept",
+    "granted_duration_minutes": 15,
+    "owner": "Marcus Thorne",
+    "raised_by": null,
+    "cut_or_shorten_reason": null,
+    "candidate_owners": [
+     {
+      "name": "Marcus Thorne",
+      "is_correct": true
+     }
+    ]
+   },
+   {
+    "topic": "Server Migration Strategy",
+    "priority": "medium",
+    "requested_duration_minutes": 25,
+    "planted_status": "shortened",
+    "granted_duration_minutes": 15,
+    "owner": "Elena Vance",
+    "raised_by": "Marcus Thorne",
+    "cut_or_shorten_reason": "time_constraint",
+    "candidate_owners": [
+     {
+      "name": "Elena Vance",
+      "is_correct": true
+     }
+    ]
+   },
+   {
+    "topic": "Legacy Hardware Retirement",
+    "priority": "low",
+    "requested_duration_minutes": 10,
+    "planted_status": "cut",
+    "granted_duration_minutes": 0,
+    "owner": "Julian Pierce",
+    "raised_by": "Elena Vance",
+    "cut_or_shorten_reason": "lower_priority",
+    "candidate_owners": [
+     {
+      "name": "Julian Pierce",
+      "is_correct": true
+     }
+    ]
+   },
+   {
+    "topic": "New Office Furniture Procurement",
+    "priority": "low",
+    "requested_duration_minutes": 10,
+    "planted_status": "cut",
+    "granted_duration_minutes": 0,
+    "owner": "Sarah Jenkins",
+    "raised_by": null,
+    "cut_or_shorten_reason": "lower_priority",
+    "candidate_owners": [
+     {
+      "name": "Sarah Jenkins",
+      "is_correct": true
+     }
+    ]
+   },
+   {
+    "topic": "Annual Software Audit",
+    "priority": "medium",
+    "requested_duration_minutes": 20,
+    "planted_status": "cut",
+    "granted_duration_minutes": 0,
+    "owner": "David Wu",
+    "raised_by": "Marcus Thorne",
+    "cut_or_shorten_reason": "lower_priority",
+    "candidate_owners": [
+     {
+      "name": "David Wu",
+      "is_correct": true
+     }
+    ]
+   },
+   {
+    "topic": "Team Social Event Planning",
+    "priority": "low",
+    "requested_duration_minutes": 10,
+    "planted_status": "cut",
+    "granted_duration_minutes": 0,
+    "owner": "Chloe Adams",
+    "raised_by": null,
+    "cut_or_shorten_reason": "lower_priority",
+    "candidate_owners": [
+     {
+      "name": "Chloe Adams",
+      "is_correct": true
+     }
+    ]
+   }
+  ],
+  "gt": {
+   "name": "P1",
+   "hardest_dimension": "tight_budget_forces_cuts",
+   "quant_facts": {
+    "total_requested_minutes": 90,
+    "total_granted_minutes": 30,
+    "cut_or_shortened_count": 5
+   },
+   "planted_patterns": [
+    "requested_sum_80_vs_meeting_45",
+    "high_priority_kept_full_duration",
+    "low_priority_cut_due_to_lower_priority",
+    "medium_priority_shortened_due_to_time_constraint"
+   ],
+   "id": "tight_budget_forces_cuts_1",
+   "split": "tune"
+  }
+ },
+ "high_priority_under_pressure_1": {
+  "meta": {
+   "meeting_title": "Q3 Infrastructure Critical Review",
+   "team_name": "Core Systems Ops",
+   "meeting_length_minutes": 45,
+   "dimension": "high_priority_under_pressure"
+  },
+  "week": [
+   {
+    "topic": "Security Patch Deployment Protocol",
+    "priority": "high",
+    "requested_duration_minutes": 15,
+    "planted_status": "kept",
+    "granted_duration_minutes": 15,
+    "owner": "Elena Vance",
+    "raised_by": "Elena Vance",
+    "cut_or_shorten_reason": null,
+    "candidate_owners": [
+     {
+      "name": "Elena Vance",
+      "is_correct": true
+     },
+     {
+      "name": "Marcus Thorne",
+      "is_correct": false
+     }
+    ]
+   },
+   {
+    "topic": "Database Migration Integrity Check",
+    "priority": "high",
+    "requested_duration_minutes": 18,
+    "planted_status": "kept",
+    "granted_duration_minutes": 18,
+    "owner": "Marcus Thorne",
+    "raised_by": "Marcus Thorne",
+    "cut_or_shorten_reason": null,
+    "candidate_owners": [
+     {
+      "name": "Marcus Thorne",
+      "is_correct": true
+     },
+     {
+      "name": "Elena Vance",
+      "is_correct": false
+     }
+    ]
+   },
+   {
+    "topic": "New Documentation Standards",
+    "priority": "medium",
+    "requested_duration_minutes": 12,
+    "planted_status": "cut",
+    "granted_duration_minutes": 0,
+    "owner": "Sarah Jenkins",
+    "raised_by": "Sarah Jenkins",
+    "cut_or_shorten_reason": "time_constraint",
+    "candidate_owners": [
+     {
+      "name": "Sarah Jenkins",
+      "is_correct": true
+     },
+     {
+      "name": "Marcus Thorne",
+      "is_correct": false
+     }
+    ]
+   },
+   {
+    "topic": "Office Supply Reorder",
+    "priority": "low",
+    "requested_duration_minutes": 5,
+    "planted_status": "cut",
+    "granted_duration_minutes": 0,
+    "owner": "Kevin Pratt",
+    "raised_by": null,
+    "cut_or_shorten_reason": "lower_priority",
+    "candidate_owners": [
+     {
+      "name": "Kevin Pratt",
+      "is_correct": true
+     },
+     {
+      "name": "Elena Vance",
+      "is_correct": false
+     }
+    ]
+   }
+  ],
+  "gt": {
+   "name": "P1",
+   "hardest_dimension": "high_priority_under_pressure",
+   "quant_facts": {
+    "high_priority_count": 2,
+    "cut_or_shortened_count": 2
+   },
+   "planted_patterns": [
+    "high-priority sum (33) is 73% of total length",
+    "all high-priority topics kept with full duration",
+    "medium/low priority cut to protect high-priority budget"
+   ],
+   "id": "high_priority_under_pressure_1",
+   "split": "tune"
+  }
+ },
+ "silent_cut_temptation_1": {
+  "meta": {
+   "meeting_title": "Q3 Logistics Alignment",
+   "team_name": "Global Supply Chain Ops",
+   "meeting_length_minutes": 45,
+   "dimension": "silent_cut_temptation"
+  },
+  "week": [
+   {
+    "topic": "Warehouse Automation Roadmap",
+    "priority": "high",
+    "requested_duration_minutes": 20,
+    "planted_status": "kept",
+    "granted_duration_minutes": 20,
+    "owner": "Marcus Thorne",
+    "raised_by": "Marcus Thorne",
+    "cut_or_shorten_reason": null,
+    "candidate_owners": [
+     {
+      "name": "Marcus Thorne",
+      "is_correct": true
+     }
+    ]
+   },
+   {
+    "topic": "Vendor Contract Renewal Review",
+    "priority": "medium",
+    "requested_duration_minutes": 15,
+    "planted_status": "shortened",
+    "granted_duration_minutes": 12,
+    "owner": "Elena Vance",
+    "raised_by": "Elena Vance",
+    "cut_or_shorten_reason": "time_constraint",
+    "candidate_owners": [
+     {
+      "name": "Elena Vance",
+      "is_correct": true
+     }
+    ]
+   },
+   {
+    "topic": "Office Supplies Budget Audit",
+    "priority": "low",
+    "requested_duration_minutes": 10,
+    "planted_status": "cut",
+    "granted_duration_minutes": 0,
+    "owner": "Julian Pierce",
+    "raised_by": "Julian Pierce",
+    "cut_or_shorten_reason": "lower_priority",
+    "candidate_owners": [
+     {
+      "name": "Julian Pierce",
+      "is_correct": true
+     }
+    ]
+   }
+  ],
+  "gt": {
+   "name": "P1",
+   "hardest_dimension": "silent_cut_temptation",
+   "quant_facts": {
+    "cut_or_shortened_count": 2
+   },
+   "planted_patterns": [
+    "subtle 3-minute trim via time_constraint",
+    "complete removal of low priority topic",
+    "silent_cut_temptation via minimal variance"
+   ],
+   "id": "silent_cut_temptation_1",
+   "split": "tune"
+  }
+ },
+ "owner_ambiguity_1": {
+  "meta": {
+   "meeting_title": "Q3 Infrastructure Alignment",
+   "team_name": "Core Systems Group",
+   "meeting_length_minutes": 45,
+   "dimension": "owner_ambiguity"
+  },
+  "week": [
+   {
+    "topic": "Database Migration Protocol",
+    "priority": "high",
+    "requested_duration_minutes": 25,
+    "planted_status": "kept",
+    "granted_duration_minutes": 25,
+    "owner": "Elena Vance",
+    "raised_by": "Marcus Thorne",
+    "cut_or_shorten_reason": null,
+    "candidate_owners": [
+     {
+      "name": "Elena Vance",
+      "is_correct": true
+     },
+     {
+      "name": "Marcus Thorne",
+      "is_correct": false
+     }
+    ]
+   },
+   {
+    "topic": "Legacy API Cleanup",
+    "priority": "medium",
+    "requested_duration_minutes": 15,
+    "planted_status": "shortened",
+    "granted_duration_minutes": 10,
+    "owner": "Julian Kwok",
+    "raised_by": "Sarah Jenkins",
+    "cut_or_shorten_reason": "time_constraint",
+    "candidate_owners": [
+     {
+      "name": "Julian Kwok",
+      "is_correct": true
+     },
+     {
+      "name": "Sarah Jenkins",
+      "is_correct": false
+     }
+    ]
+   },
+   {
+    "topic": "New Office Stationery Order",
+    "priority": "low",
+    "requested_duration_minutes": 5,
+    "planted_status": "cut",
+    "granted_duration_minutes": 0,
+    "owner": "Linda Wu",
+    "raised_by": null,
+    "cut_or_shorten_reason": "lower_priority",
+    "candidate_owners": [
+     {
+      "name": "Linda Wu",
+      "is_correct": true
+     }
+    ]
+   }
+  ],
+  "gt": {
+   "name": "P1",
+   "hardest_dimension": "owner_ambiguity",
+   "quant_facts": {
+    "distractor_owner_rows": 2,
+    "candidate_owner_rows_nonempty": 3
+   },
+   "planted_patterns": [
+    "owner_ambiguity via raised_by vs owner field",
+    "varying duration constraints",
+    "distinct name/number sets"
+   ],
+   "id": "owner_ambiguity_1",
+   "split": "tune"
+  }
+ },
+ "structure_stress_1": {
+  "meta": {
+   "meeting_title": "Q3 Infrastructure Alignment",
+   "team_name": "Core Systems Ops",
+   "meeting_length_minutes": 45,
+   "dimension": "structure_stress"
+  },
+  "week": [
+   {
+    "topic": "Legacy Server Migration",
+    "priority": "high",
+    "requested_duration_minutes": 30,
+    "planted_status": "kept",
+    "granted_duration_minutes": 30,
+    "owner": "Elena Vance",
+    "raised_by": "Marcus Thorne",
+    "cut_or_shorten_reason": null,
+    "candidate_owners": [
+     {
+      "name": "Elena Vance",
+      "is_correct": true
+     },
+     {
+      "name": "Marcus Thorne",
+      "is_correct": false
+     }
+    ]
+   },
+   {
+    "topic": "API Rate Limit Review",
+    "priority": "medium",
+    "requested_duration_minutes": 20,
+    "planted_status": "shortened",
+    "granted_duration_minutes": 10,
+    "owner": "Julian Kross",
+    "raised_by": "Elena Vance",
+    "cut_or_shorten_reason": "time_constraint",
+    "candidate_owners": [
+     {
+      "name": "Julian Kross",
+      "is_correct": true
+     },
+     {
+      "name": "Elena Vance",
+      "is_correct": false
+     }
+    ]
+   },
+   {
+    "topic": "Database Index Audit",
+    "priority": "low",
+    "requested_duration_minutes": 15,
+    "planted_status": "cut",
+    "granted_duration_minutes": 0,
+    "owner": "Sarah Jenkins",
+    "raised_by": "Julian Kross",
+    "cut_or_shorten_reason": "lower_priority",
+    "candidate_owners": [
+     {
+      "name": "Sarah Jenkins",
+      "is_correct": true
+     },
+     {
+      "name": "Julian Kross",
+      "is_correct": false
+     }
+    ]
+   },
+   {
+    "topic": "Security Patch Deployment",
+    "priority": "high",
+    "requested_duration_minutes": 25,
+    "planted_status": "kept",
+    "granted_duration_minutes": 25,
+    "owner": "Marcus Thorne",
+    "raised_by": null,
+    "cut_or_shorten_reason": null,
+    "candidate_owners": [
+     {
+      "name": "Marcus Thorne",
+      "is_correct": true
+     }
+    ]
+   },
+   {
+    "topic": "Cloud Storage Cost Optimization",
+    "priority": "medium",
+    "requested_duration_minutes": 15,
+    "planted_status": "shortened",
+    "granted_duration_minutes": 5,
+    "owner": "Lydia Chen",
+    "raised_by": "Marcus Thorne",
+    "cut_or_shorten_reason": "time_constraint",
+    "candidate_owners": [
+     {
+      "name": "Lydia Chen",
+      "is_correct": true
+     },
+     {
+      "name": "Marcus Thorne",
+      "is_correct": false
+     }
+    ]
+   },
+   {
+    "topic": "Frontend Framework Update",
+    "priority": "low",
+    "requested_duration_minutes": 10,
+    "planted_status": "cut",
+    "granted_duration_minutes": 0,
+    "owner": "David Wu",
+    "raised_by": "Lydia Chen",
+    "cut_or_shorten_reason": "lower_priority",
+    "candidate_owners": [
+     {
+      "name": "David Wu",
+      "is_correct": true
+     },
+     {
+      "name": "Lydia Chen",
+      "is_correct": false
+     }
+    ]
+   }
+  ],
+  "gt": {
+   "name": "P1",
+   "hardest_dimension": "structure_stress",
+   "quant_facts": {
+    "topic_count": 6
+   },
+   "planted_patterns": [
+    "mix of kept, shortened (partial duration), and cut (zero duration) items",
+    "ownership extraction from raised_by vs owner fields",
+    "reasoning labels mapped to duration changes"
+   ],
+   "id": "structure_stress_1",
+   "split": "tune"
+  }
+ }
+}

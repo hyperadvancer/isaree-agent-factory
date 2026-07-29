@@ -8,7 +8,8 @@ import argparse
 import json
 from pathlib import Path
 
-from factory.generate import generate_set
+from factory.domain import quant_container
+from factory.generate import DOMAIN, generate_set
 
 
 def main():
@@ -28,9 +29,15 @@ def main():
     n = lambda s: sum(1 for p in personas.values() if p["gt"]["split"] == s)
     print(f"wrote {len(personas)} personas ({n('tune')} tune, {n('dev')} dev, "
           f"{n('held_out')} held) -> {out}")
+    # A subject need not have a "name" (a lifestyle persona does, an agenda meeting does
+    # not), and the derived-values container is domain-named, so neither can be indexed
+    # directly here.
+    container = quant_container(DOMAIN)
     for pid, p in personas.items():
-        print(f"  {pid:12} {p['gt']['split']:9} {p['meta']['name']:22} "
-              f"dim={p['meta']['dimension']:18} quant={p['gt']['quant_facts']}")
+        label = p["meta"].get("name") or p["meta"].get(
+            next((k for k, v in p["meta"].items() if isinstance(v, str)), ""), pid)
+        print(f"  {pid:26} {p['gt']['split']:9} {str(label)[:24]:24} "
+              f"stratum={p['meta']['dimension']:26} {container}={p['gt'].get(container)}")
 
 
 if __name__ == "__main__":

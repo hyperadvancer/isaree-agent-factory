@@ -41,18 +41,27 @@ def _rows_any(rows, spec) -> bool:
     return any(_match(r.get(field), spec["cmp"], spec["value"]) for r in rows)
 
 
-def evaluate(predicate, subject: dict, rows: list, gt: dict) -> bool:
-    """Evaluate one predicate against a generated persona."""
+def evaluate(predicate, subject: dict, rows: list, gt: dict,
+             quant_container: str = "quant_facts") -> bool:
+    """Evaluate one predicate against a generated persona.
+
+    `quant_container` is the ground-truth key holding the derived objective values.
+    It is threaded through rather than hard-coded because a domain may name it
+    anything; hard-coding "quant_facts" made every quant_ge predicate silently read 0
+    for a domain that did not use that name, which turned its strata unsatisfiable
+    with no error raised anywhere (2026-07-29)."""
     if not isinstance(predicate, dict):
         raise ValueError(f"stress predicate must be an object, got {predicate!r}")
     if "always" in predicate:
         return bool(predicate["always"])
     if "any" in predicate:
-        return any(evaluate(p, subject, rows, gt) for p in predicate["any"])
+        return any(evaluate(p, subject, rows, gt, quant_container)
+                   for p in predicate["any"])
     if "all" in predicate:
-        return all(evaluate(p, subject, rows, gt) for p in predicate["all"])
+        return all(evaluate(p, subject, rows, gt, quant_container)
+                   for p in predicate["all"])
     if "not" in predicate:
-        return not evaluate(predicate["not"], subject, rows, gt)
+        return not evaluate(predicate["not"], subject, rows, gt, quant_container)
     if "rows_any" in predicate:
         return _rows_any(rows, predicate["rows_any"])
     if "row_count_ge" in predicate:
@@ -67,16 +76,19 @@ def evaluate(predicate, subject: dict, rows: list, gt: dict) -> bool:
         return bool(gt.get(predicate["gt_truthy"]))
     if "quant_ge" in predicate:
         spec = predicate["quant_ge"]
-        container = gt.get(spec.get("container", "quant_facts")) or {}
+        container = gt.get(spec.get("container", quant_container)) or {}
         return container.get(spec["key"], 0) >= spec["value"]
     raise ValueError(f"unknown stress predicate: {sorted(predicate)}")
 
 
-def stresses(stratum: str, subject: dict, rows: list, gt: dict, checks: dict) -> bool:
+def stresses(stratum: str, subject: dict, rows: list, gt: dict, checks: dict,
+             quant_container: str = "quant_facts") -> bool:
     """A stratum with no declared check passes, matching run 1's fall-through `return
     True`. Silence means "not checked", never "failed"."""
     predicate = (checks or {}).get(stratum)
-    return True if predicate is None else evaluate(predicate, subject, rows, gt)
+    if predicate is None:
+        return True
+    return evaluate(predicate, subject, rows, gt, quant_container)
 
 
 KNOWN = {"always", "any", "all", "not", "rows_any", "row_count_ge", "subject_truthy",

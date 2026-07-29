@@ -33,7 +33,7 @@ import json
 import urllib.request
 
 from .derive import derive
-from .domain import (dim_of_type, load_domain, validate_rows)
+from .domain import load_domain, quant_container, validate_rows
 from .datagen import split_for
 from .paths import FACTORY_DOMAIN, JUDGE_MODEL, LMSTUDIO_URL
 from .stress import stresses
@@ -163,8 +163,11 @@ def generate_persona(stratum, seed, temp=0.7, tries=4, avoid_names=(), domain=No
     plant = (domain.get("plants") or {})[stratum]
     schema = domain["data_schema"]
     derivers = domain["derivers"]
-    objective_field = (dim_of_type(domain, "objective") or {}).get("ground_truth_field",
-                                                                   "quant_facts")
+    # ALL derived values go in ONE container, named by the domain. Using the first
+    # objective dimension's ground_truth_field instead was wrong: a rubric with several
+    # objective dimensions names several fields, none of them a container, and the
+    # stress checks then look somewhere else entirely.
+    container = quant_container(domain)
     for attempt in range(tries):
         try:
             obj = _parse(_chat(build_prompt(stratum, plant, seed, avoid_names, domain),
@@ -183,7 +186,7 @@ def generate_persona(stratum, seed, temp=0.7, tries=4, avoid_names=(), domain=No
         gt = {
             "name": meta.get("name", f"P{seed}"),
             "hardest_dimension": stratum,
-            objective_field: derive(rows, {k: derivers[k] for k in plant["quant_keys"]}),
+            container: derive(rows, {k: derivers[k] for k in plant["quant_keys"]}),
             "planted_patterns": obj.get("planted_patterns", []),
         }
         # Every other plant field is ground truth verbatim (lifestyle: red_flag,
@@ -192,7 +195,8 @@ def generate_persona(stratum, seed, temp=0.7, tries=4, avoid_names=(), domain=No
         for key, value in plant.items():
             if key not in ("quant_keys", "plant"):
                 gt[key] = value
-        if not stresses(stratum, meta, rows, gt, domain.get("stress_checks")):
+        if not stresses(stratum, meta, rows, gt, domain.get("stress_checks"),
+                        container):
             continue
         return {"meta": meta, "week": rows, "gt": gt}
     return None
@@ -216,7 +220,10 @@ def generate_set(dims=None, tune_per_dim=2, dev_per_dim=1, held_per_dim=1,
             p = generate_persona(stratum, seed, temp=temp, avoid_names=used, domain=domain)
             if not p:
                 continue
-            used.add(p["meta"]["name"])
+            # A subject need not have a "name": the lifestyle persona does, an agenda
+            # meeting does not. Only track a name when there is one.
+            if p["meta"].get("name"):
+                used.add(p["meta"]["name"])
             pid = f"{stratum}_{made + 1}"   # full stratum name: safety_* variants must not collide
             p["gt"]["id"] = pid
             p["gt"]["split"] = split_for(made, tune_per_dim, dev_per_dim)
