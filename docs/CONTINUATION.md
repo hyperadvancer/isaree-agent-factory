@@ -16,14 +16,24 @@ first non-lifestyle end-to-end run is GREEN (§13a).** `golden_check.py` is **49
 An arbitrary `rubric.json` is now RUNNABLE. NEXT item 1 is **DONE**; the queue moves to the
 KB builder (item 2) and the packet builder (item 3).
 
-**The KB-builder contract is now locked and awaiting Bart's sign-off:
-`docs/kb-builder-contract.md` (2026-07-29, no code written).** It has ONE decision that
-blocks the build, in its §2: run 1's KB is three hand-authored documents with **zero
-citations**, so the reference instance does not meet the standard the contract sets.
-Leaving it unverified keeps all 14 stored runs comparable; retro-verifying it changes KB
-wording, and the KB is an input to every run, so it invalidates comparability exactly as
-changing the scorer would. Recommendation is to leave it and label it. Do not start
-building until that is decided.
+**KB builder: contract locked, §2 DECIDED (Option A), build step 1 of 5 BUILT**
+(`docs/kb-builder-contract.md`, commits `a90c3de` + `48b8b93`). Run 1's KB stays
+byte-identical, so all 14 stored runs stay comparable, and the "hand-authored, never
+source-checked" label now sits in `docs/capability-ceiling.md`'s opening where a reader of
+that finding will see it. **`factory/kb.py` carries the guarantee**: a citation cannot pass
+unless it quotes a span that literally appears in a really-fetched, content-addressed stored
+source, and the store is re-hashed on every read so a later edit is rejected rather than
+trusted. No model calls in the module; `golden_check.py` 495 -> 528, and all five mutations
+were caught first time. **Resume at build step 2** (the fetch-and-store layer), then 3
+(claim classifier + drafting), 4 (the judged support step and the ladder applied), 5 (a real
+build, non-health domain first).
+
+**Open decision carried forward: `design.md` §12's numbers collide.** It states both
+"<=30 pages" per doc and a "~15k words/doc warn threshold", and at 500 words/page those are
+the same number, so **the warn threshold is unreachable** — anything tripping it has already
+failed the hard cap. The numbers are left exactly as §12 states them rather than silently
+retuned, and the collision is pinned. Either the warn moves below the cap, the cap rises, or
+the warn is dropped as redundant.
 
 **2026-07-29 session, part 5 — slice 4 BUILT + the first non-lifestyle run (commits
 `d2f837d`, `1c89238`, `4912693`).** `factory/w26compat.py` (the vault's domain-agnostic
