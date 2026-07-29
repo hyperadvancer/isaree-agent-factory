@@ -6,3 +6,8 @@ runs/
 cache/
 kb_sources/
 kb_drafts/
+
+packets/
+spec/*/
+!spec/.gitkeep
+kb/

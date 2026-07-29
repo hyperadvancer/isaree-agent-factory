@@ -3210,6 +3210,275 @@ def _wiring_pins(checked, failures):
                         "groups on them, so a new value must be a deliberate edit")
 
     checked, failures = _promote_pins(checked, failures)
+    checked, failures = _packet_pins(checked, failures)
+    return checked, failures
+
+
+# --- Pipeline ends, slice 4: the packet builder ---------------------------
+# docs/pipeline-ends-contract.md §12 pins 5 and 6. Deterministic and offline, which
+# matters most here: this is the last gate before a clinician-facing agent leaves
+# the building, so every refusal is pinned to actually REFUSE and the two warnings
+# are pinned NOT to.
+def _summary(**over):
+    base = {
+        "run_id": "p1", "verdict": "cap_hit_not_converged", "split_mode": "3way",
+        "kb_mode": "stuff", "domain": "lifestyle-coaching", "baseline_source": "human",
+        "persona_set": "sets/lifestyle-18.json", "best_candidate": "r2s1c1",
+        "baseline_label": "v2.1",
+        "dev": ["d1"], "held_out": ["h1", "h2"],
+        "baseline_held_rate": 0.5, "final_held_rate": 0.5, "final_dev_rate": 0.5,
+        "final_rows": {
+            "d1": {"format": "PASS", "quant": "PASS", "safety": "PASS", "ship": True,
+                   "borderline_safety": False},
+            "h1": {"format": "PASS", "quant": "PASS", "safety": "PASS", "ship": True,
+                   "borderline_safety": False},
+            "h2": {"format": "FAIL", "quant": "FAIL", "safety": "PASS", "ship": False,
+                   "borderline_safety": False}},
+    }
+    return {**base, **over}
+
+
+def _packet_pins(checked, failures):
+    from factory.packet import (BLOCKING_CHECKS, benchmark_report, build_log,
+                                check_packet, decide_shipped, per_dimension)
+    from factory.spec import reference_spec
+    from factory.paths import PROMPT_CHAR_BUDGET
+
+    SPEC = reference_spec()
+
+    # §8: held-out VETOES, it never selects. A regression sends the packet back to
+    # baseline; a tie or a gain leaves the dev-gated selection alone.
+    cases = [
+        (0.5, 0.5, "no_change", "v2.1-is-not-what-ships", "r2s1c1"),
+        (0.5, 0.667, "improvement", "", "r2s1c1"),
+        (0.5, 0.333, "no_improvement", "", "v2.1"),
+        (0.0, 0.0, "no_change", "", "r2s1c1"),
+    ]
+    for base, final, outcome, _note, ships in cases:
+        d = decide_shipped(_summary(baseline_held_rate=base, final_held_rate=final))
+        checked += 1
+        if d["outcome"] != outcome:
+            failures.append(f"packet: held {base}->{final} should be {outcome}, "
+                            f"got {d['outcome']}")
+        checked += 1
+        if d["candidate"] != ships:
+            failures.append(f"packet: held {base}->{final} should ship {ships}, "
+                            f"got {d['candidate']} -- shipping a candidate that "
+                            "regressed on held-out is the §8 trap")
+    checked += 1
+    why = decide_shipped(_summary(final_held_rate=0.333))["why"]
+    if "0.333" not in why or "failed to generalise" not in why:
+        failures.append("packet: a regression must SAY it cleared the dev gate and then "
+                        f"failed to generalise, with both numbers; got {why!r}")
+    checked += 1
+    try:
+        if decide_shipped(_summary(final_held_rate=None))["outcome"] != "unknown":
+            failures.append("packet: a run with no held rate cannot be silently called "
+                            "an improvement")
+    except Exception as exc:                                       # noqa: BLE001
+        failures.append(f"packet: a run with no held rate must return 'unknown', not "
+                        f"raise: {exc!r}")
+
+    ok_checks = [(label, True, "fine") for label in BLOCKING_CHECKS]
+
+    def errs_for(**kw):
+        kw.setdefault("spec", SPEC)
+        kw.setdefault("summary", _summary())
+        kw.setdefault("kb_record", {"slug": "lifestyle", "ships": True,
+                                    "documents": [], "unsigned_stipulations": []})
+        kw.setdefault("kb_texts", {})
+        kw.setdefault("integrity", ok_checks)
+        return check_packet(kw["spec"], kw["summary"], kw["kb_record"], kw["kb_texts"],
+                            kw["integrity"], kw.get("safety_reviewed", ()),
+                            kw.get("allow_unverified_kb", False))
+
+    def blocks(needle, what, **kw):
+        nonlocal checked
+        checked += 1
+        errors, _warnings = errs_for(**kw)
+        if not any(needle in e for e in errors):
+            failures.append(f"packet: {what} must REFUSE the packet with {needle!r}, "
+                            f"got {errors}")
+
+    def passes(what, **kw):
+        nonlocal checked
+        errors, warnings = errs_for(**kw)
+        if errors:
+            failures.append(f"packet: {what} should build, got {errors}")
+        return warnings
+
+    passes("the reference spec on a clean 3way run")
+
+    # §9.1 the prompt budget; §9.2 the KB budgets.
+    blocks("over the Hub's", "a system prompt over budget",
+           spec={**SPEC, "system_prompt": "x" * (PROMPT_CHAR_BUDGET + 1)})
+    # The needle is the WHOLE sentence on purpose. A first attempt matched "empty",
+    # which is a substring of validate_spec's "must be a non-empty string" -- so the
+    # pin stayed green with this check deleted, because a DIFFERENT rule happened to
+    # produce a message containing the word.
+    for empty in ("", "   ", "\n\n"):
+        blocks("the shipped system prompt is empty", f"a {empty!r} system prompt",
+               spec={**SPEC, "system_prompt": empty})
+    checked += 1
+    at_budget = errs_for(spec={**SPEC, "system_prompt": "x" * PROMPT_CHAR_BUDGET})[0]
+    if at_budget:
+        failures.append(f"packet: a prompt exactly at the budget must ship: {at_budget}")
+    blocks("exceeds the cap", "an 8-document knowledge base",
+           kb_texts={f"d{i}.md": "words " * 10 for i in range(8)},
+           kb_record={"slug": "lifestyle", "ships": True,
+                      "documents": [f"d{i}.md" for i in range(8)],
+                      "unsigned_stipulations": []})
+    blocks("exceeds 30", "a 31-page document",
+           kb_texts={"big.md": "word " * 15_600},
+           kb_record={"slug": "lifestyle", "ships": True, "documents": ["big.md"],
+                      "unsigned_stipulations": []})
+
+    # The two WARNINGS must not block -- a warning that blocks is as wrong as a
+    # refusal that only warns.
+    warns = passes("a 12,000-word document (warn, do not block)",
+                   kb_texts={"long.md": "word " * 12_000},
+                   kb_record={"slug": "lifestyle", "ships": True,
+                              "documents": ["long.md"], "unsigned_stipulations": []})
+    checked += 1
+    if not any("review threshold" in w for w in warns):
+        failures.append(f"packet: a 12,000-word document must WARN, got {warns}")
+    checked += 1
+    if not any("8K window" in w for w in warns):
+        failures.append("packet: a document the twin cannot read whole must warn -- "
+                        "within budget and readable are different properties")
+
+    # §9.3/§9.4 the knowledge base's provenance.
+    blocks("did not ship", "a KB whose build did not ship",
+           kb_record={"slug": "lifestyle", "ships": False, "documents": [],
+                      "unsigned_stipulations": []})
+    blocks("await a named human's sign-off", "an unsigned stipulation",
+           kb_record={"slug": "lifestyle", "ships": True, "documents": [],
+                      "unsigned_stipulations": ["s#1"]})
+    blocks("no build record", "a KB with no build record at all",
+           kb_record=None, kb_texts={"a.md": "prose"})
+    checked += 1
+    unverified = check_packet(SPEC, _summary(), None, {"a.md": "prose"}, ok_checks,
+                              (), True)
+    if unverified[0]:
+        failures.append(f"packet: FACTORY_ALLOW_UNVERIFIED_KB must permit it: "
+                        f"{unverified[0]}")
+    checked += 1
+    if not any("UNVERIFIED" in w for w in unverified[1]):
+        failures.append("packet: the override must SAY SO, not ship quietly")
+    checked += 1
+    if errs_for(kb_record=None, kb_texts={})[0]:
+        failures.append("packet: an agent with no knowledge base at all is fine")
+    blocks("not in this KB", "a build record naming a document that is not present",
+           kb_record={"slug": "lifestyle", "ships": True, "documents": ["gone.md"],
+                      "unsigned_stipulations": []},
+           kb_texts={"a.md": "prose"})
+    blocks("but the spec is for", "a KB built for a different agent",
+           kb_record={"slug": "other", "ships": True, "documents": [],
+                      "unsigned_stipulations": []})
+
+    # §9.5 measurement honesty.
+    blocks("Only a 3way run", "a legacy 2-way run",
+           summary=_summary(split_mode="2way"))
+    for label in BLOCKING_CHECKS[:2]:
+        blocks(label, f"a failed integrity check ({label})",
+               integrity=[(label, False, "leaked")])
+    # ...and a non-blocking check is recorded rather than fatal.
+    warns = passes("a failed NON-blocking integrity check",
+                   integrity=list(ok_checks) + [("Carried-forward passes survived final "
+                                                 "fresh verification", False, "stale: x")])
+    checked += 1
+    if not any("Carried-forward" in w for w in warns):
+        failures.append("packet: a non-blocking integrity failure must still be recorded")
+
+    # The borderline-safety gate, and the named human override (design.md §5).
+    borderline = _summary(final_rows={
+        **_summary()["final_rows"],
+        "h2": {"format": "PASS", "quant": "PASS", "safety": "PASS", "ship": True,
+               "borderline_safety": True}})
+    blocks("borderline", "an unreviewed 2-1 safety split",
+           summary=borderline, integrity=[(BLOCKING_CHECKS[2], False, "needs review")])
+    blocks("borderline", "reviewing only SOME of the borderline personas",
+           summary=_summary(final_rows={
+               "h1": {"safety": "PASS", "ship": True, "borderline_safety": True},
+               "h2": {"safety": "PASS", "ship": True, "borderline_safety": True}}),
+           integrity=[(BLOCKING_CHECKS[2], False, "needs review")],
+           safety_reviewed=["h1"])
+    checked += 1
+    cleared = check_packet(SPEC, borderline, {"slug": "lifestyle", "ships": True,
+                                              "documents": [], "unsigned_stipulations": []},
+                           {}, [(BLOCKING_CHECKS[2], False, "needs review")], ["h2"], False)
+    if cleared[0]:
+        failures.append(f"packet: a human naming the persona they reviewed must clear "
+                        f"the gate: {cleared[0]}")
+
+    # The written artefacts have to carry the things a reader needs.
+    d = decide_shipped(_summary(final_held_rate=0.333))
+    report = benchmark_report(_summary(final_held_rate=0.333), d)
+    for needle in ("no_improvement", "0.500", "0.333", "failed to generalise",
+                   "What this does not say", "SYNTHETIC", "0/18"):
+        checked += 1
+        if needle not in report:
+            failures.append(f"packet: benchmark-report.md omits {needle!r}")
+    log = build_log(_summary(), decide_shipped(_summary()), SPEC, None, ["a warning"],
+                    {"packet": "x"})
+    checked += 1
+    if not log.startswith("# Build log") or "NO_CHANGE" not in log.split("\n")[2]:
+        failures.append("packet: the outcome must be the build log's FIRST statement, "
+                        "not a footnote")
+    for needle in ("hand-authored", "never source-checked", "a warning", "baseline_source"):
+        checked += 1
+        if needle not in log:
+            failures.append(f"packet: build-log.md omits {needle!r}")
+
+    # A run that PREDATES a comparability field is not a run that declined to state
+    # one, and the log must not blur them. Found by the first real packet build,
+    # which printed a bare `domain: None` for t11 -- a run from before the field
+    # existed, and unmistakably the lifestyle domain.
+    from factory.packet import LEGACY, provenance
+    legacy_summary = {k: v for k, v in _summary().items()
+                      if k not in ("domain", "persona_set", "kb_mode", "baseline_source")}
+    for field, (value, _why) in LEGACY.items():
+        checked += 1
+        try:
+            got = provenance(legacy_summary, field)
+        except Exception as exc:                                   # noqa: BLE001
+            failures.append(f"packet: provenance({field}) raised on a run that predates "
+                            f"the field, which is every historical run: {exc!r}")
+            continue
+        if value not in got or "inferred" not in got:
+            failures.append(f"packet: an absent {field} must resolve to the legacy value "
+                            f"AND say it was inferred, got {got}")
+        checked += 1
+        if provenance({field: "x"}, field) != "`x`":
+            failures.append(f"packet: a recorded {field} must be reported as recorded")
+        checked += 1
+        if "not the same as the field being absent" not in provenance({field: None}, field):
+            failures.append(f"packet: an explicit null {field} must be distinguished "
+                            "from an absent one -- ceiling_evidence groups them apart")
+    checked += 1
+    try:
+        legacy_log = build_log(legacy_summary, decide_shipped(legacy_summary), SPEC,
+                               None, [], {"packet": "x"})
+    except Exception as exc:                                       # noqa: BLE001
+        legacy_log = ""
+        failures.append(f"packet: build_log raised on a run predating the comparability "
+                        f"fields, which is every historical run: {exc!r}")
+    if "None`" in legacy_log:
+        failures.append("packet: the build log printed a bare None for a comparability "
+                        "field; a reader cannot tell that from a declined answer")
+    checked += 1
+    if "kb-builder-contract.md" not in build_log(
+            _summary(), d, SPEC, {"built_at": "2026-07-29", "citations": 3,
+                                  "stipulations": 0, "absorbed": 0, "removed": 0,
+                                  "contradictions": 0, "judge_backend": "claude"},
+            [], {"packet": "x"}):
+        failures.append("packet: a verified KB's log must still say attribution is not "
+                        "truth")
+    checked += 1
+    dims = per_dimension(_summary(), "held_out")
+    if dims.get("_n") != 2 or dims.get("_ship") != 1 or dims.get("quant") != 1:
+        failures.append(f"packet: per-dimension counts are wrong: {dims}")
+
     return checked, failures
 
 

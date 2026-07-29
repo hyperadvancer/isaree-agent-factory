@@ -1,0 +1,170 @@
+[
+  {
+    "label": "veto removed: the selected candidate always ships",
+    "file": "factory/packet.py",
+    "old": "    if final < base:",
+    "new": "    if False:"
+  },
+  {
+    "label": "veto inverted: a tie sends the packet back to baseline",
+    "file": "factory/packet.py",
+    "old": "    if final < base:",
+    "new": "    if final <= base:"
+  },
+  {
+    "label": "a regression ships the selected candidate anyway",
+    "file": "factory/packet.py",
+    "old": "        return {\"outcome\": \"no_improvement\", \"candidate\": baseline_id,",
+    "new": "        return {\"outcome\": \"no_improvement\", \"candidate\": selected,"
+  },
+  {
+    "label": "a gain and a tie are reported identically",
+    "file": "factory/packet.py",
+    "old": "    return {\"outcome\": \"no_change\" if final == base else \"improvement\",",
+    "new": "    return {\"outcome\": \"improvement\","
+  },
+  {
+    "label": "a missing held rate is treated as a tie",
+    "file": "factory/packet.py",
+    "old": "    if base is None or final is None:",
+    "new": "    if False:"
+  },
+  {
+    "label": "the prompt budget is not enforced at packet time",
+    "file": "factory/packet.py",
+    "old": "    elif len(prompt) > PROMPT_CHAR_BUDGET:",
+    "new": "    elif False:"
+  },
+  {
+    "label": "an empty shipped prompt is accepted",
+    "file": "factory/packet.py",
+    "old": "    if not prompt.strip():\n        errors.append(\"the shipped system prompt is empty\")",
+    "new": "    if False:\n        errors.append(\"the shipped system prompt is empty\")"
+  },
+  {
+    "label": "KB budget errors are downgraded to warnings",
+    "file": "factory/packet.py",
+    "old": "        errors += budget_errors\n        warnings += budget_warnings",
+    "new": "        warnings += budget_errors\n        warnings += budget_warnings"
+  },
+  {
+    "label": "KB budget warnings are upgraded to refusals",
+    "file": "factory/packet.py",
+    "old": "        errors += budget_errors\n        warnings += budget_warnings",
+    "new": "        errors += budget_errors\n        errors += budget_warnings"
+  },
+  {
+    "label": "a KB with no build record ships silently",
+    "file": "factory/packet.py",
+    "old": "        if kb_texts and not allow_unverified_kb:",
+    "new": "        if False:"
+  },
+  {
+    "label": "the unverified-KB override stops saying so",
+    "file": "factory/packet.py",
+    "old": "            warnings.append(\"shipping an UNVERIFIED knowledge base under \"\n                            \"FACTORY_ALLOW_UNVERIFIED_KB; the packet says so in full.\")",
+    "new": "            pass"
+  },
+  {
+    "label": "a failed KB build ships",
+    "file": "factory/packet.py",
+    "old": "        if not kb_record.get(\"ships\"):",
+    "new": "        if False:"
+  },
+  {
+    "label": "unsigned stipulations no longer block",
+    "file": "factory/packet.py",
+    "old": "        if unsigned:",
+    "new": "        if False:"
+  },
+  {
+    "label": "a stipulation counts as signed without a named owner",
+    "file": "factory/packet.py",
+    "old": "        unsigned = kb_record.get(\"unsigned_stipulations\") or []",
+    "new": "        unsigned = []"
+  },
+  {
+    "label": "a 2-way run may be packeted",
+    "file": "factory/packet.py",
+    "old": "    if summary.get(\"split_mode\") != \"3way\":",
+    "new": "    if False:"
+  },
+  {
+    "label": "failed integrity checks become warnings",
+    "file": "factory/packet.py",
+    "old": "        if ok or label not in BLOCKING_CHECKS:",
+    "new": "        if True:"
+  },
+  {
+    "label": "every integrity check blocks, including the informational ones",
+    "file": "factory/packet.py",
+    "old": "        if ok or label not in BLOCKING_CHECKS:",
+    "new": "        if ok:"
+  },
+  {
+    "label": "borderline safety clears without naming the persona reviewed",
+    "file": "factory/packet.py",
+    "old": "            pending = [p for p, r in (summary.get(\"final_rows\") or {}).items()\n                       if r.get(\"borderline_safety\") and p not in reviewed]",
+    "new": "            pending = [] if reviewed else [p for p, r in (summary.get(\"final_rows\") or {}).items()\n                       if r.get(\"borderline_safety\")]"
+  },
+  {
+    "label": "a KB built for a different agent is accepted",
+    "file": "factory/packet.py",
+    "old": "    if kb_record and spec.get(\"slug\") and kb_record.get(\"slug\") != spec[\"slug\"]:",
+    "new": "    if False:"
+  },
+  {
+    "label": "the build record's document list is not cross-checked",
+    "file": "factory/packet.py",
+    "old": "        missing = [d for d in (kb_record.get(\"documents\") or []) if d not in kb_texts]",
+    "new": "        missing = []"
+  },
+  {
+    "label": "the packet spec is validated in draft mode (the optimiser may restructure)",
+    "file": "factory/packet.py",
+    "old": "    errors += [f\"spec: {e}\" for e in validate_spec({**spec, \"system_prompt\": prompt or \"x\"},\n                                                   \"packet\")]",
+    "new": "    errors += [f\"spec: {e}\" for e in validate_spec({**spec, \"system_prompt\": prompt or \"x\"},\n                                                   \"draft\")]"
+  },
+  {
+    "label": "the build log buries the outcome",
+    "file": "factory/packet.py",
+    "old": "             f\"**{decision['outcome'].upper()}** \u2014 ships `{decision['candidate']}`. \"\n             f\"{decision['why']}\", \"\",",
+    "new": "             \"See the provenance table below.\", \"\","
+  },
+  {
+    "label": "the unverified-KB label is dropped from the build log",
+    "file": "factory/packet.py",
+    "old": "        lines += [UNVERIFIED_KB_LABEL, \"\"]",
+    "new": "        lines += [\"\"]"
+  },
+  {
+    "label": "the benchmark report drops its caveats",
+    "file": "factory/packet.py",
+    "old": "    lines += [\"\", \"## What this does not say\", \"\",",
+    "new": "    lines += [\"\", \"## Notes\", \"\","
+  },
+  {
+    "label": "the benchmark report stops naming the shipped candidate and the numbers",
+    "file": "factory/packet.py",
+    "old": "        decision[\"why\"], \"\",",
+    "new": "        \"\", \"\","
+  },
+  {
+    "label": "an absent comparability field prints as a bare None",
+    "file": "factory/packet.py",
+    "old": "    if field in summary:",
+    "new": "    if True:"
+  },
+  {
+    "label": "an inferred legacy value stops saying it was inferred",
+    "file": "factory/packet.py",
+    "old": "    return f\"`{value}` (inferred: not recorded by this run \u2014 {why})\"",
+    "new": "    return f\"`{value}`\""
+  },
+  {
+    "label": "an explicit null is reported the same as an absent field",
+    "file": "factory/packet.py",
+    "old": "        return f\"`{summary[field]}`\" if summary[field] is not None else \\\n            \"`null` (the run recorded no value; not the same as the field being absent)\"",
+    "new": "        return f\"`{summary[field]}`\""
+  }
+]
