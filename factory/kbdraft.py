@@ -360,13 +360,31 @@ def classify_prompt(doc_text: str, doc: dict = None, prior_errors=None) -> str:
 
 # --- model calls --------------------------------------------------------------------
 
-def _claude(prompt: str, model=None, timeout: int = 300):
+BASE_TIMEOUT = 300
+MAX_TIMEOUT = 1200
+
+
+def _timeout_for(prompt: str) -> int:
+    """Scale the call timeout to the prompt, instead of the flat 300s the other stages use.
+
+    Found by the first live run, which timed out on a document that drafted and validated
+    cleanly. The other `claude -p` stages have roughly fixed-size output, so a flat timeout
+    fits them; CLASSIFICATION does not. Its output grows with the document, because every
+    claim carries a VERBATIM quote and every numeric sentence must be accounted for -- the
+    smoke-test document had 17 numeric sentences alone, so the model had to reproduce most
+    of the document inside a JSON structure. A timeout that fits a short document silently
+    becomes a wall for a longer one, and it fails AFTER the paid drafting call."""
+    return min(MAX_TIMEOUT, BASE_TIMEOUT + len(prompt) // 20)
+
+
+def _claude(prompt: str, model=None, timeout: int = None):
     """Same calling convention as optimiser.propose / generate_rubric, including the
     `--tools=` single-token form (see rubric.generate_rubric for why both the flag and
     its exact spelling matter)."""
     return subprocess.run(["claude", "-p", "--model", model or FACTORY_MODEL,
                            "--tools=", prompt],
-                          capture_output=True, text=True, timeout=timeout)
+                          capture_output=True, text=True,
+                          timeout=timeout or _timeout_for(prompt))
 
 
 def _generate(build_prompt, validate, parse, ledger=None, model=None, event="kb_stage"):
@@ -374,7 +392,16 @@ def _generate(build_prompt, validate, parse, ledger=None, model=None, event="kb_
     model, parse, validate, and on failure feed the model its own errors."""
     errors = None
     for attempt in range(1, MAX_ATTEMPTS + 1):
-        res = _claude(build_prompt(errors), model=model)
+        try:
+            res = _claude(build_prompt(errors), model=model)
+        except subprocess.TimeoutExpired:
+            # A timeout is a failed attempt, not a crash. Letting it propagate aborts the
+            # build AFTER earlier paid calls have already been made -- the first live run
+            # lost a whole document that way.
+            errors = ["previous attempt timed out; return the JSON and nothing else"]
+            if ledger:
+                ledger.log(event, attempt=attempt, ok=False, timeout=True)
+            continue
         parsed = parse(res.stdout) if res.returncode == 0 else None
         if parsed is None:
             errors = ["previous response could not be parsed"]

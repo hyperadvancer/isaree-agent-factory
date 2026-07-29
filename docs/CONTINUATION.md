@@ -17,7 +17,7 @@ An arbitrary `rubric.json` is now RUNNABLE. NEXT item 1 is **DONE**; the queue m
 KB builder (item 2) and the packet builder (item 3).
 
 **KB builder: build step 3 of 5 BUILT (2026-07-29) — planning, drafting, claim classification.**
-`factory/kbdraft.py` + `gen_kb_draft.py`; `golden_check.py` **615 -> 669**, still offline.
+`factory/kbdraft.py` + `gen_kb_draft.py`; `golden_check.py` **615 -> 671**, still offline.
 Contract §13c. **Resume at build step 4** (the judged support step + the ladder applied, with a
 build report surfacing every `contradicts` and every removal), then 5 (a real build).
 
@@ -47,6 +47,18 @@ marker was stripped. **Stated limitation:** the sweep is numeric-only — non-nu
 recommendations, named risks and causal statements have no deterministic backstop and are the
 classifier's job alone. Extending it to modal verbs was considered and rejected ("should" is
 just as often method).
+
+**Live smoke test (4 paid calls) found a defect no offline pin could have.** Plan and draft
+worked (4 planned docs, a 1,401-word safety doc that cited nothing and validated clean), then
+**classification timed out and aborted the build after the paid drafting call**: the flat 300s
+timeout copied from `rubric.py` fits fixed-size output, and classification's grows with the
+document — every claim carries a verbatim quote, and this one had 17 numeric sentences to
+account for. The real call took **434s**. Timeout now scales with the prompt (bounded, pinned),
+and a timeout is a retryable attempt rather than an exception discarding earlier paid work.
+**On real output the gates held: 52 claims, 9 load-bearing, `validate_claims` CLEAN** — every
+quote verbatim, every numeric sentence accounted for. The split is what §3 predicts (17 `scope`
++ 13 `tone` in a rules document, against the 4-of-7 low-mood threshold, the 250 mg/dL glucose
+trigger and the chest-pain rule that genuinely need sources).
 
 **§12's cost question is ANSWERED (contract §12a), as it asked, BEFORE step 4.** Step 3 is
 ~15 calls / ~$0.50 API-equivalent per 7-document KB — not the cost question. Step 4 is: ~70

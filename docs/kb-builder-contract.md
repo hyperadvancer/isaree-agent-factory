@@ -538,6 +538,26 @@ for them. Extending the sweep to modal verbs was considered and rejected: "shoul
 as often in method text ("the summary should open with the wins"), and a sweep with a high false
 positive rate stops being read.
 
+**Live smoke test (4 paid calls, the lifestyle brief, `--max-docs 2`): all three stages work,
+and it found a defect no offline pin could have.** The plan came back with 4 documents (under
+the cap), the drafted safety document was 1,401 words, cited nothing, and validated clean — and
+then **classification timed out**, aborting the build after the paid drafting call. Cause: the
+flat 300s timeout copied from `rubric.py` fits stages whose output is roughly fixed-size, and
+classification's is not — every claim carries a verbatim quote and every numeric sentence must
+be accounted for, so on a document with 17 numeric sentences the model has to reproduce most of
+the document inside a JSON structure. The real call took **434 seconds**. Two fixes: the timeout
+now scales with the prompt (bounded, pinned), and a timeout is a retryable attempt rather than
+an exception that discards earlier paid work.
+
+**The result on real model output is the part worth keeping.** 52 claims, **9 load-bearing**,
+and `validate_claims` came back CLEAN — every quote verbatim, every numeric sentence accounted
+for, no kind/flag contradictions. The split is what §3 predicts for a document of this kind: 17
+`scope` and 13 `tone` claims (a safety-boundaries document is mostly rules), against 5
+`threshold`, 3 `risk` and 1 `causal` that genuinely need a source — the 4-of-7 low-mood
+threshold, the 250 mg/dL glucose trigger, and the chest-pain-on-exertion rule among them. Those
+9 are exactly the sentences a clinician-facing agent could repeat as fact, which is the whole
+point of the classifier.
+
 **Still to build:** step 4 (the judged support step and the ladder applied, with a build report
 surfacing every `contradicts` and every removal) and step 5 (a real build, non-health domain
 first). §12a now answers §12's cost question, and names the one design decision that should be

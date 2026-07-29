@@ -1851,6 +1851,21 @@ def _kbdraft_pins(checked, failures):
     if kd.validate_claims(rewrapped, DOC):
         failures.append("a quote rewrapped across a line break was rejected")
 
+    # ---- call timeout scales with the prompt ---------------------------------------
+    # The first live run timed out classifying a document that had drafted and validated
+    # cleanly: classification output grows with the document (every claim carries a
+    # verbatim quote), so the flat 300s the other stages use is a wall for a long one --
+    # and it fails AFTER the paid drafting call.
+    checked += 1
+    short, long = kd._timeout_for("x" * 100), kd._timeout_for("x" * 40_000)
+    if not kd.BASE_TIMEOUT <= short < long <= kd.MAX_TIMEOUT:
+        failures.append(f"the call timeout does not scale with the prompt between its "
+                        f"bounds: {short}s for a short prompt, {long}s for a long one")
+    checked += 1
+    if kd._timeout_for("x" * 10_000_000) > kd.MAX_TIMEOUT:
+        failures.append("the call timeout is unbounded; a pathological prompt would hang "
+                        "the build instead of failing an attempt")
+
     # ---- the prompts ---------------------------------------------------------------
     # Structural first: these three sentences are the stage's actual policy, and a
     # reword that dropped one would leave a hash pin as the only signal.
