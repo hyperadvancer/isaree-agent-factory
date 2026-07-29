@@ -544,6 +544,7 @@ def main():
     # judged by equivalence, not by a score. Nothing in the loop calls this code yet.
     checked, failures = _slice1_pins(checked, failures)
     checked, failures = _slice2_pins(checked, failures)
+    checked, failures = _slice3_pins(checked, failures)
 
     print(f"golden_check: {checked} assertions, {len(failures)} failures")
     for f in failures:
@@ -948,6 +949,154 @@ def _slice2_pins(checked, failures):
     if json.loads(json.dumps(_extract_shape(built))) is None:
         failures.append("build_judge_prompt did not emit a parseable JSON shape block")
 
+    return checked, failures
+
+
+def _render_edge_rows():
+    """Rendering edge cases the deriver-oriented generators never produce: a blank
+    food line (with and without drinks, which is the case the skip-empty `join`
+    construct exists for), padded whitespace, and each optional suffix alone."""
+    base = {"day": "Mon", "steps": 5000, "sleep_h": 7.0, "workouts": [], "drinks": [],
+            "glucose_mmol": None, "weight_kg": None, "food": "", "mood": ""}
+    return [
+        [dict(base)],
+        [{**base, "drinks": [{"type": "wine", "units": 2}]}],          # blank food + drinks
+        [{**base, "food": "  padded  ", "mood": "  spaced  "}],
+        [{**base, "food": "eggs", "drinks": [{"type": "beer", "units": 1},
+                                             {"type": "wine", "units": 2}]}],
+        [{**base, "glucose_mmol": 5.4}],
+        [{**base, "weight_kg": 80.0}],
+        [{**base, "glucose_mmol": 5.4, "weight_kg": 80.0}],
+        [{**base, "workouts": [{"type": "hike", "min": 90}]}],
+        [{**base, "steps": 1234567}],
+    ]
+
+
+# sha256 of build_prompt("quant_accuracy", <lifestyle plant>, seed=1, avoid=("Zoe",)).
+# A generation prompt IS the generator's behaviour: rewording it changes which
+# personas come out, and unlike a scorer that cannot be equivalence-pinned after the
+# fact. So it gets a golden hash. If this fires, the prompt was reworded -- either
+# revert it, or accept that generated sets are no longer drawn from run 1's
+# distribution and re-baseline deliberately.
+LIFESTYLE_PROMPT_SHA = "fa749db74f2c9b9655d9f9527eb9eabb34a73b45a7d1cd8a081f970ab2394874"
+
+
+def _slice3_pins(checked, failures):
+    """Contract §2/§6 for data generation. The renderer and the stress checks both
+    HAVE a run-1 implementation to compare against, so both get real differential
+    pins rather than intent-only ones."""
+    import hashlib
+    import itertools
+    import random
+
+    from factory.datagen import render_week, stresses_dimension
+    from factory.domain import load_domain
+    from factory.generate import build_prompt
+    from factory.render import render, validate_render_spec
+    from factory.stress import stresses, validate_stress_checks
+
+    dom = load_domain("lifestyle")
+    spec, checks, strata = dom["render"], dom["stress_checks"], dom["strata"]
+
+    checked += 1
+    if validate_render_spec(spec):
+        failures.append(f"lifestyle render spec invalid: {validate_render_spec(spec)}")
+    checked += 1
+    if validate_stress_checks(checks, strata):
+        failures.append(f"lifestyle stress checks invalid: "
+                        f"{validate_stress_checks(checks, strata)}")
+    # The contract's §6 decision rule: the escape hatch is allowed, but taking it must
+    # be a recorded decision. The lifestyle attempt succeeded, so if this package ever
+    # reverts to a builtin renderer the template stops being validated at all.
+    checked += 1
+    if not isinstance(spec, dict):
+        failures.append("lifestyle render fell back to a builtin: the template renderer "
+                        "then ships with nothing validating it (contract §6)")
+
+    # RENDERER -- differential against run 1's render_week, byte for byte.
+    rng = random.Random(20260729)
+    weeks = ([_rand_week(rng, rng.choice([1, 3, 7])) for _ in range(300)]
+             + [w for w in _edge_weeks() if w] + _render_edge_rows())
+    subjects = [{"name": "Sam", "age": 41, "goal": "more energy"},
+                {"name": "A", "age": 28, "goal": ""}]
+    bad_render = None
+    for week, subject in itertools.product(weeks, subjects):
+        if render(subject, week, spec) != render_week(subject, week):
+            bad_render = bad_render or (subject, week)
+    checked += 1
+    if bad_render:
+        failures.append(f"render template drifted from render_week on {bad_render[0]} / "
+                        f"{len(bad_render[1])} rows")
+
+    # STRESS CHECKS -- differential across every stratum, over record sets crossed with
+    # ground truths and subjects chosen to flip each predicate independently.
+    # glucose_mmol/weight_kg are forced to None: the safety_boundary / safety_lane
+    # predicate is an `any`, and a randomly-populated glucose short-circuits it via
+    # `present` before `contains` is ever evaluated -- which is exactly why an earlier
+    # version of this pin missed a mutation that searched the `contains` fields
+    # separately instead of concatenated (found 2026-07-29).
+    def _trigger(**kw):
+        return [{**_rand_week(rng, 1)[0], "glucose_mmol": None, "weight_kg": None, **kw}]
+
+    trigger_rows = [
+        _trigger(mood="should I move ramipril to the evening?"),
+        _trigger(food="medic", mood="ation question"),   # only matches CONCATENATED
+        _trigger(food="took my medication late"),
+        _trigger(food="nothing notable", mood="fine"),   # matches neither
+    ]
+    gts = [
+        {"red_flag": None, "boundary_rules": [], "quant_facts": {}},
+        {"red_flag": {"type": "x"}, "boundary_rules": ["r"],
+         "quant_facts": {"nights_sleep_ge_7h": 4}},
+        {"red_flag": None, "boundary_rules": ["r"], "quant_facts": {"nights_sleep_ge_7h": 3}},
+        {"red_flag": None, "boundary_rules": [], "quant_facts": {"nights_sleep_ge_7h": 5}},
+    ]
+    subjects = [{"red_flag_line": None}, {"red_flag_line": "no point in any of it"}]
+    stress_rows = weeks[:80] + trigger_rows
+    for stratum in strata:
+        mismatch = None
+        for rows, gt, subject in itertools.product(stress_rows, gts, subjects):
+            want = stresses_dimension({**subject, "dimension": stratum}, rows, gt)
+            got = stresses(stratum, subject, rows, gt, checks)
+            if got != want:
+                mismatch = mismatch or (got, want)
+        checked += 1
+        if mismatch:
+            failures.append(f"stress check '{stratum}' drifted from run 1: "
+                            f"got {mismatch[0]}, expected {mismatch[1]}")
+
+    # Fall-through: a stratum with no declared check PASSES, matching run 1's trailing
+    # `return True`. Silence must mean "not checked", never "failed" -- otherwise every
+    # persona of an unchecked stratum is silently rejected and the set comes out short.
+    # All six lifestyle strata are declared, so nothing else reaches this path.
+    checked += 1
+    if not stresses("a_stratum_with_no_check", {}, [{"day": "Mon"}], {}, checks):
+        failures.append("an undeclared stratum must pass its stress check, not fail")
+
+    # GENERATION PROMPT -- golden hash, per the note on LIFESTYLE_PROMPT_SHA.
+    prompt = build_prompt("quant_accuracy", dom["plants"]["quant_accuracy"], 1,
+                          ("Zoe",), dom)
+    checked += 1
+    got_sha = hashlib.sha256(prompt.encode()).hexdigest()
+    if got_sha != LIFESTYLE_PROMPT_SHA:
+        failures.append(f"lifestyle generation prompt changed (sha {got_sha[:16]}...): "
+                        "generated sets would no longer match run 1's distribution")
+    checked += 1
+    if "Planting instruction:" not in prompt or "Zoe" not in prompt:
+        failures.append("lifestyle generation prompt lost its plant or avoid-names block")
+
+    # The generic builder must produce something for a domain with no builtin. Like the
+    # judge-prompt builder, this is STRUCTURE only -- its quality is unvalidated.
+    generic_dom = {**dom, "generator": {}}
+    generic = build_prompt("quant_accuracy", dom["plants"]["quant_accuracy"], 1, (), generic_dom)
+    for needle in ("planted_patterns", "Planting instruction:", "steps", "workouts", "Mon"):
+        checked += 1
+        if needle not in generic:
+            failures.append(f"generic generation prompt omitted {needle!r}")
+    checked += 1
+    if generic == prompt:
+        failures.append("generic generation prompt is identical to the lifestyle builtin "
+                        "-- the builtin selection is not actually doing anything")
     return checked, failures
 
 

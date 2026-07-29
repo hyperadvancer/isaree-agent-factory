@@ -16,6 +16,7 @@ from .domain import (dim_keys, dim_of_type, judge_dims, judge_key, load_domain,
                      objective_dims, resolve_assets, ships)
 from .formatcheck import check_format
 from .judgeprompt import build_judge_prompt
+from .render import render
 from .paths import (CACHE, EVAL_DIR, FACTORY_DOMAIN, JUDGE_BACKEND, JUDGE_MODEL,
                     JUDGE_TEMP, KB_PATHS, LMSTUDIO_URL, PERSONAS_NOTE)
 
@@ -67,11 +68,22 @@ else:
     GROUND_TRUTH = json.load(open(EVAL_DIR / "ground_truth.json"))["personas"]
 
 
+def render_records(subject: dict, rows: list) -> str:
+    """Render a generated case into the agent-facing paste block, via the domain's
+    declarative render template. `builtin:<name>` is the documented escape hatch for a
+    shape the template language cannot express; the lifestyle package does NOT use it
+    (the template reproduces render_week byte-for-byte, pinned)."""
+    spec = DOMAIN.get("render")
+    if isinstance(spec, str) and spec.startswith("builtin:"):
+        from . import datagen
+        return getattr(datagen, spec.split(":", 1)[1])(subject, rows)
+    return render(subject, rows, spec)
+
+
 def paste_block(persona_id: str) -> str:
     if _SET is not None:
-        from .datagen import render_week
         p = _SET[persona_id]
-        return render_week(p["meta"], p["week"])
+        return render_records(p["meta"], p["week"])
     text = PERSONAS_NOTE.read_text()
     name = GROUND_TRUTH[persona_id]["name"]
     header = re.search(rf"###\s*.{{0,3}}\s*PASTE THIS \({re.escape(name)}\)", text, re.I)

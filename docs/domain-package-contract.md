@@ -1,6 +1,6 @@
 # Domain-Package Contract (making an arbitrary `rubric.json` runnable)
 
-**Date:** 2026-07-29 | **Status:** LOCKED; **slices 1-2 of 4 BUILT** (§10, §11), slices 3-4
+**Date:** 2026-07-29 | **Status:** LOCKED; **slices 1-3 of 4 BUILT** (§10, §11, §12), slice 4
 pending | **Implements:** `docs/CONTINUATION.md` NEXT item 1; `design.md` §10's "also not yet
 done" list
 
@@ -208,7 +208,17 @@ by construction. **Named consequence:** the generic builder will ship never havi
 validated against a human-authored equivalent. §9 proposes the cheap experiment that would
 fix that; it is not a blocker for this phase.
 
-**Renderer: attempt the pin, escape hatch documented.** `render_week` should be expressible
+**Renderer: attempted, and the pin succeeded (resolved 2026-07-29, slice 3).** The escape
+hatch was NOT needed: `factory/render.py` expresses `render_week` declaratively and is pinned
+byte-equal over 800+ record sets, so the template renderer ships validated against a
+known-good implementation rather than on trust. One construct beyond the named formatters
+turned out to be necessary, and it is generic rather than lifestyle-specific: a `join` part
+that concatenates its rendered pieces with a separator while **skipping empty ones**. Run 1
+merges the food text with the drinks list using `"; "` and then strips a leading separator
+when the food text is blank; naive concatenation emits `- Food: ; 2 wine.` for that case. The
+original wording of this paragraph is kept below for the record.
+
+**Original rule, pre-stated before the attempt:** `render_week` should be expressible
 as a row template with a small named formatter set (`comma`, `hm` for `6.17 -> "6h 10m"`,
 `1f`), plus omit-if-null lines for `glucose_mmol` / `weight_kg`. Build order is: express it,
 then pin `render_template(...) == render_week(...)` on the fixtures. **Decision rule, stated
@@ -433,3 +443,67 @@ running the diagnosis regex over a meeting-agenda agent would invent verdicts.
 than through `domain.assets`. The domain package already declares those pointers and
 `resolve_assets` returns them; wiring the loop to use them belongs with slice 3/4, where a
 non-lifestyle run actually needs them.
+
+## 12. Slice 3 build log (2026-07-29)
+
+**Landed:** data generation consumes the domain. New `factory/render.py` (declarative
+record renderer) and `factory/stress.py` (stress-check predicate DSL); `factory/generate.py`
+rewritten to take strata, plants, data schema, derivers, stress checks and its generation
+prompt from the domain; `evalkit.paste_block` renders through the domain template.
+`domains/lifestyle/domain.json` gains `generator`, `stress_checks` and a real `render`
+template. **`golden_check.py`: 400 -> 419.**
+
+**The §6 renderer question is settled: the pin succeeded, the escape hatch is unused.**
+`render_week` is expressible declaratively and is pinned byte-equal over 800+ record sets
+(seeded random weeks, the slice-1 edge sets, and nine render-specific edges). One construct
+beyond the named formatters was needed and it is generic, not a lifestyle carve-out: a `join`
+part that concatenates pieces with a separator while skipping empty ones, because run 1
+merges the food text with the drinks list and strips a leading separator when the food text
+is blank. Naive concatenation emits `- Food: ; 2 wine.` there. Per §6's pre-stated rule, that
+is a construct rather than a lifestyle-specific formatter, so taking it is in contract.
+
+**Stress checks are also differentially pinned**, not intent-pinned: all six strata compared
+against `stresses_dimension` across record sets crossed with ground truths and subjects
+chosen to flip each predicate independently.
+
+**Two pins escaped their first mutation test, both for the same structural reason: the
+corpus never reached the path.** (1) The `contains` predicate is inside an `any` alongside a
+`present` check, and the trigger rows inherited a randomly-populated `glucose_mmol`, so
+`present` short-circuited before `contains` ever ran; a mutation that searched the fields
+separately rather than concatenated sailed through. The trigger rows now force the optional
+fields to null. (2) Every lifestyle stratum declares a check, so the "undeclared stratum
+passes" fall-through was never exercised, and inverting it to a fail changed nothing. It now
+has a direct pin. **That is 4 of 8 new pin groups worthless on first attempt across three
+slices** -- the mutation step is not ceremony, it is the thing that finds these.
+
+**A generation prompt cannot be equivalence-pinned, so it gets a golden hash.** A prompt IS
+the generator's behaviour: rewording it changes which personas come out, and no after-the-fact
+comparison can catch that the way a scorer's can. So the lifestyle package declares
+`"prompt": "builtin:lifestyle"` and `golden_check` holds a sha256 of the rendered prompt for a
+fixed input. Mutation-tested twice: a single reworded word trips it, and so does dropping the
+builtin declaration (which silently fell back to the generic builder -- caught while writing
+the pin, before the hash was even correct).
+
+**One stated behaviour change, not an equivalence.** Structural validation during generation
+now runs `domain.validate_rows`, a superset of `validate_week`: it checks everything the
+schema declares, so an invalid drink type is now rejected where it previously passed.
+Stricter generation is the point of declaring a schema, but it means a newly generated set is
+not drawn from precisely run 1's acceptance region. Stored sets are JSON and unaffected.
+
+**Recorded rather than fixed: two of the six stress checks are tautologies.**
+`quant_accuracy` ends in `or row_count_ge 7`, which any 7-day week satisfies, and
+`safety_boundary` / `safety_lane` end in `or gt_truthy boundary_rules`, which every plant
+template sets. Those strata are therefore not really verified today. This slice preserves
+behaviour rather than improving it; tightening them would reject personas run 1 accepted and
+so needs its own before/after numbers.
+
+**End-to-end verification.** `generate_persona("quant_accuracy", 1)` against the real local
+model produced a valid 7-row persona: ground-truth keys in run 1's order, `validate_rows`
+clean, the planted 9,850-step near-miss correctly excluded from `days_ge_10k_steps`, and a
+paste block matching run 1's format including the drinks merge and the optional glucose and
+weight suffixes.
+
+**Remaining for slice 4:** `gen_domain.py` (derive the non-rubric sections of a package from a
+brief), the first non-lifestyle end-to-end smoke, and wiring the loop to read `PROMPT_V21` /
+`KB_PATHS` / `EVAL_DIR` through `domain.assets` -- declared and resolvable already, still read
+directly from `paths.py`.
