@@ -1,6 +1,7 @@
 # KB-Builder Contract (drafting a knowledge base you can stand behind)
 
-**Date:** 2026-07-29 | **Status:** CONTRACT, no code written | **Implements:**
+**Date:** 2026-07-29 | **Status:** LOCKED; §2 DECIDED (Option A); **build step 1 of 5
+BUILT** (§13) | **Implements:**
 `design.md` §13 (KB provenance, locked 2026-07-18) and §12 (budgets);
 `docs/CONTINUATION.md` NEXT item 2
 
@@ -55,8 +56,15 @@ existing reference instance does not currently meet.
 
 **Recommendation: A**, with the label made explicit rather than left implicit. Retro-verifying
 is worth doing as a deliberate, separately-baselined exercise if the lifestyle agent ever
-ships for real, not as a side effect of building the tool. **This needs Bart's call before
-any code.**
+ships for real, not as a side effect of building the tool.
+
+**DECIDED 2026-07-29: Option A.** Run 1's KB stays byte-identical and all 14 stored runs stay
+comparable. The label is now carried where it can actually be seen rather than only here:
+`docs/capability-ceiling.md` states in its opening that every run behind that finding used a
+KB of three hand-authored, uncited documents, and that the findings are therefore statements
+about the model *given this KB*, with nothing implied about the KB's own sourcing. The
+verification standard below applies to newly-built documents. Retro-verifying the run-1 KB
+remains available as a separate, separately-baselined exercise.
 
 ## 3. What a claim is, and which ones need a source
 
@@ -248,3 +256,48 @@ is stubbed elsewhere.
   step 4 is built.
 - **Whether a KB doc should be chunked at build time** to fit the twin's 8K window, or left
   whole and chunked at retrieval. §8 flags the tension; it does not resolve it.
+
+## 13. Build step 1 log (2026-07-29) — the deterministic half is BUILT
+
+**Landed:** `factory/kb.py`. Citation record schema, span verification against a
+content-addressed source store, allowlist enforcement keyed off the rubric's existing
+`health_related` flag, the ladder's verdict-to-action mapping, and the §12 budgets.
+**No model calls anywhere in the module**, so all of it is golden-pinnable offline.
+`golden_check.py`: 495 -> 528.
+
+**The guarantee now holds mechanically.** A citation cannot pass unless it quotes a span
+that literally appears in a source that was really fetched and stored, and the store is
+re-hashed on every read so an entry edited after the fact is rejected rather than trusted.
+Mutation-tested, and unusually for this project **all five mutations were caught on the
+first attempt**: removing the minimum-span rule, normalising digits away, trusting a
+tampered store entry, treating a missing source as empty text, and disabling the allowlist.
+
+**Two decisions inside the span check worth stating**, because both are places where a
+looser choice would have quietly hollowed out the guarantee:
+
+- **Whitespace is normalised; nothing else is.** Line wrapping is formatting, so a span
+  quoted across a line or paragraph break must still match. But every word and every digit
+  must match exactly, so "7 to 9 hours" -> "6 to 9 hours" fails. Normalising case or
+  punctuation would begin excusing real edits, so it stops there.
+- **A span must be at least 40 characters.** Without a floor, a citation quoting "the"
+  matches every source ever fetched and passes. That is the difference between a check and
+  a ritual, and it is pinned.
+
+**A collision in `design.md` §12's own numbers, found by writing the pin.** §12 states both
+"<=30 pages" per document and a "~15k words/doc warn threshold". At the 500-words-per-page
+convention this module adopts (Markdown has no pages, so the convention has to be stated),
+30 pages IS 15,000 words. The two are the same number, so **the warn threshold is
+unreachable**: anything that trips it has already failed the hard cap.
+
+The numbers are left exactly as the locked design doc states them rather than silently
+retuned, and the collision is pinned so it stays visible. **It needs a decision:** either
+the warn moves below the cap (making it a genuine early signal), or the page cap rises, or
+the warn is dropped as redundant. Until then the builder reports both, and the warn is
+simply always accompanied by an error.
+
+**Still to build:** step 2 (fetch-and-store layer), step 3 (claim classifier and drafting
+pass), step 4 (the judged support step and the ladder applied, with a build report that
+surfaces every `contradicts` and every removal), step 5 (a real build, non-health domain
+first). The source store is gitignored alongside `runs/` and `cache/`, so the audit trail
+is local to the machine that ran the build; publishing it would mean committing third-party
+source text.

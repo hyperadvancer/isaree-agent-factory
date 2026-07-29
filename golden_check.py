@@ -546,6 +546,7 @@ def main():
     checked, failures = _slice2_pins(checked, failures)
     checked, failures = _slice3_pins(checked, failures)
     checked, failures = _slice4_pins(checked, failures)
+    checked, failures = _kb_pins(checked, failures)
 
     print(f"golden_check: {checked} assertions, {len(failures)} failures")
     for f in failures:
@@ -950,6 +951,172 @@ def _slice2_pins(checked, failures):
     if json.loads(json.dumps(_extract_shape(built))) is None:
         failures.append("build_judge_prompt did not emit a parseable JSON shape block")
 
+    return checked, failures
+
+
+SOURCE_TEXT = (
+    "Adults should aim for 7 to 9 hours of sleep a night for good health.\n"
+    "Regular physical activity of at least 150 minutes a week is recommended\n"
+    "for adults, spread across the week.\n\n"
+    "Persistent low mood lasting more than two weeks should be discussed with\n"
+    "a health professional.\n")
+
+
+def _citation(**kw):
+    base = {
+        "claim_id": "doc#claim", "claim": "Adults should aim for 7 to 9 hours of sleep.",
+        "doc": "sleep.md",
+        "source": {"publisher": "NHS", "title": "Sleep guidance",
+                   "url": "https://example.invalid/sleep", "fetched": "2026-07-29",
+                   "sha256": "PLACEHOLDER"},
+        "span": "Adults should aim for 7 to 9 hours of sleep a night for good health.",
+        "support": {"verdict": "supports", "why": "states the same range"},
+    }
+    source = {**base["source"], **kw.pop("source", {})}
+    base.update(kw)
+    base["source"] = source
+    return base
+
+
+def _kb_pins(checked, failures):
+    """`docs/kb-builder-contract.md` §10, build step 1. Everything here is offline and
+    deterministic: this is the half of KB verification that carries the guarantee, so
+    none of it may depend on a model call."""
+    from factory import kb
+
+    sha = kb.store_source(SOURCE_TEXT)
+    dom_health = {"rubric": {"health_related": True},
+                  "kb": {"allowlist": ["NHS", "NICE", "WHO"]}}
+    dom_other = {"rubric": {"health_related": False},
+                 "kb": {"source_rationale": "scheduling agent; no guideline publisher exists"}}
+
+    # PIN 1 -- the span check, including every near-miss the contract names.
+    span_cases = [
+        ("verbatim span", {}, True),
+        ("span across a line break",
+         {"span": "Regular physical activity of at least 150 minutes a week is "
+                  "recommended for adults"}, True),
+        ("span with collapsed whitespace",
+         {"span": "Adults should aim   for 7 to 9    hours of sleep a night for good health."},
+         True),
+        ("a changed digit",
+         {"span": "Adults should aim for 6 to 9 hours of sleep a night for good health."},
+         False),
+        ("a plausible sentence that is not in the source",
+         {"span": "Adults should aim for eight hours of sleep every single night, ideally."},
+         False),
+        ("a span too short to be specific", {"span": "for adults"}, False),
+        ("no span at all", {"span": ""}, False),
+    ]
+    for label, override, want_ok in span_cases:
+        c = _citation(source={"sha256": sha}, **override)
+        ok, reason = kb.verify_span(c)
+        checked += 1
+        if ok != want_ok:
+            failures.append(f"kb.verify_span [{label}]: got {ok}, expected {want_ok} ({reason})")
+
+    # PIN 6 -- fabrication is impossible by construction: a plausible span plus a source
+    # that was never fetched cannot pass, however convincing the record looks.
+    checked += 1
+    ok, reason = kb.verify_span(_citation(source={"sha256": "0" * 64}))
+    if ok or "nothing was fetched" not in reason:
+        failures.append(f"a citation to an unfetched source passed: {reason}")
+    # ...and a store entry edited after the fact is detected rather than trusted.
+    tampered = kb.source_path(sha).read_text() + " (quietly appended later)"
+    kb.source_path(sha).write_text(tampered)
+    checked += 1
+    text, err = kb.read_source(sha)
+    if text is not None or "does not match its own hash" not in (err or ""):
+        failures.append("an edited source-store entry was trusted instead of rejected")
+    kb.source_path(sha).write_text(SOURCE_TEXT)          # restore
+
+    # PIN 2 -- allowlist and the health/non-health split.
+    checked += 1
+    if kb.validate_kb_policy(dom_health):
+        failures.append(f"a health domain with an allowlist was rejected: "
+                        f"{kb.validate_kb_policy(dom_health)}")
+    checked += 1
+    if not any("allowlist" in e for e in
+               kb.validate_kb_policy({"rubric": {"health_related": True}, "kb": {}})):
+        failures.append("a health-related domain with no allowlist was accepted")
+    checked += 1
+    if kb.validate_kb_policy(dom_other):
+        failures.append("a non-health domain with a stated rationale was rejected")
+    checked += 1
+    if not any("source_rationale" in e for e in
+               kb.validate_kb_policy({"rubric": {"health_related": False}, "kb": {}})):
+        failures.append("a non-health domain with neither allowlist nor rationale was accepted")
+    checked += 1
+    off = kb.validate_citation(_citation(source={"sha256": sha, "publisher": "SomeBlog"}),
+                               dom_health)
+    if not any("allowlist" in e for e in off):
+        failures.append(f"a citation to an off-allowlist publisher was accepted: {off}")
+
+    # Record schema: every required field, and the ISO-date rule.
+    for missing in ("claim_id", "claim", "doc", "span"):
+        checked += 1
+        c = _citation(source={"sha256": sha}); c[missing] = ""
+        if not any(missing in e for e in kb.validate_citation(c, dom_health)):
+            failures.append(f"a citation missing {missing} was accepted")
+    checked += 1
+    if not any("ISO date" in e for e in kb.validate_citation(
+            _citation(source={"sha256": sha, "fetched": "29 July 2026"}), dom_health)):
+        failures.append("a non-ISO fetched date was accepted")
+    checked += 1
+    if not any("verdict" in e for e in kb.validate_citation(
+            _citation(source={"sha256": sha}, support={"verdict": "probably"}), dom_health)):
+        failures.append("an unrecognised support verdict was accepted")
+    checked += 1
+    dupes = kb.validate_citations([_citation(source={"sha256": sha}),
+                                   _citation(source={"sha256": sha})], dom_health)
+    if not any("duplicate" in e for e in dupes):
+        failures.append("duplicate claim_ids were accepted")
+
+    # PIN 3 (the pure half) -- the ladder's verdict -> action mapping. Applying it is
+    # build step 4; the mapping is pure, so it is pinned now.
+    for verdict, want in (("supports", "keep"), ("partial", "rewrite_down"),
+                          ("contradicts", "remove_and_report"), ("absent", "remove"),
+                          ("nonsense", "remove")):
+        checked += 1
+        if kb.action_for(verdict) != want:
+            failures.append(f"action_for({verdict!r}) = {kb.action_for(verdict)!r}, want {want!r}")
+
+    # PIN 5 -- budgets (design.md §12), errors vs warnings kept distinct.
+    word = "word "
+    checked += 1
+    errs, _ = kb.check_budgets({f"d{i}.md": "x" for i in range(8)})
+    if not any("exceeds the cap" in e for e in errs):
+        failures.append("8 KB documents did not fail the 7-document cap")
+    checked += 1
+    errs, _ = kb.check_budgets({"big.md": word * (31 * kb.WORDS_PER_PAGE)})
+    if not any("exceeds 30" in e for e in errs):
+        failures.append("a 31-page document did not fail the page cap")
+    # design.md §12 states BOTH "<=30 pages" and a "~15k words/doc warn threshold". At the
+    # stated 500 words/page those are the same number (30 x 500 = 15,000), so the warn
+    # threshold is UNREACHABLE: anything that trips it has already tripped the hard cap.
+    # Found 2026-07-29 writing this pin. The numbers are left exactly as the locked design
+    # doc states them rather than silently retuned, and the collision is pinned here so it
+    # stays visible until Bart decides which number moves.
+    checked += 1
+    if kb.MAX_PAGES_PER_DOC * kb.WORDS_PER_PAGE != kb.WORD_WARN_THRESHOLD:
+        failures.append("the page cap and the word-warn threshold have been changed "
+                        "independently; re-check docs/kb-builder-contract.md §8 and "
+                        "design.md §12 before assuming the warn can now fire")
+    checked += 1
+    errs, warns = kb.check_budgets({"at_cap.md": word * 16_000})
+    if not any("exceeds 30" in e for e in errs):
+        failures.append(f"a 16k-word document should fail the page cap: {errs}")
+    checked += 1
+    if not any("review threshold" in w for w in warns):
+        failures.append("the word warn should still be reported alongside the cap error")
+    checked += 1
+    errs, warns = kb.check_budgets({"unreadable.md": word * 6_000})
+    if errs or not any("8K window" in w for w in warns):
+        failures.append("a document too large for the twin's context did not warn")
+    checked += 1
+    errs, warns = kb.check_budgets({"ok.md": word * 800})
+    if errs or warns:
+        failures.append(f"a small, in-budget document produced output: {errs} / {warns}")
     return checked, failures
 
 

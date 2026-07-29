@@ -9,6 +9,19 @@ accordingly. It is a finding about the *model*, not a defect in the factory —
 and it is the factory's own measurement discipline that makes the claim
 trustworthy.
 
+**Provenance caveat on the knowledge base (added 2026-07-29, decision A of
+`docs/kb-builder-contract.md` §2).** Every run behind this finding used a KB of
+three **hand-authored documents carrying no citations**: no URL, no DOI, no named
+guideline publisher. They were never checked against authoritative sources,
+because the verification pass that would do so (`design.md` §13) did not exist
+until the KB-builder contract was written. That is a deliberate, recorded state,
+not an oversight: re-verifying those documents would change their wording, and
+the KB is an input to every run, so it would invalidate comparability across all
+14 runs exactly as changing the scorer would. The findings below are therefore
+statements about what the 1.7B model can do **given this KB**, and they stand on
+their own; but nothing here should be read as evidence that the KB's content is
+itself sourced. Any real deployment needs that pass run first.
+
 ## The claim
 
 For a weekly lifestyle-review agent of the kind specified in the W26 brief,
