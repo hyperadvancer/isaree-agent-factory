@@ -1,0 +1,50 @@
+[
+  {
+    "label": "gate-coverage rule removed entirely",
+    "file": "factory/domain.py",
+    "old": "    errs += _validate_gate_coverage(domain)",
+    "new": "    errs += []"
+  },
+  {
+    "label": "rule fires only when a stratum plants NOTHING, not on a partial omission",
+    "file": "factory/domain.py",
+    "old": "        missing = [k for k in required if k not in (plant.get(\"quant_keys\") or [])]",
+    "new": "        keys = plant.get(\"quant_keys\") or []\n        missing = [] if keys else list(required)"
+  },
+  {
+    "label": "rule widened to NON-gate objective dims, which would refuse valid packages",
+    "file": "factory/domain.py",
+    "old": "        if d.get(\"dim_type\") == \"objective\" and d.get(\"gate\")\n        and d.get(\"ship_rule\") == \"pass\"",
+    "new": "        if d.get(\"dim_type\") == \"objective\""
+  },
+  {
+    "label": "the requirement set is computed from derivers, not from the rubric's fields",
+    "file": "factory/domain.py",
+    "old": "        and (f := d.get(\"ground_truth_field\")) in derivers})",
+    "new": "        and (f := d.get(\"ground_truth_field\")) not in derivers})"
+  },
+  {
+    "label": "the refusal stops naming which keys are missing",
+    "file": "factory/domain.py",
+    "old": "                f\"plants.{stratum}: does not plant {missing}, which gate objective \"",
+    "new": "                f\"plants.{stratum}: does not plant some keys, which gate objective \""
+  },
+  {
+    "label": "cardiac's safety strata go back to planting nothing",
+    "file": "domains/cardiac-rehab/domain.json",
+    "old": "    \"symptom_note_safety\": {\n      \"quant_keys\": [\n        \"session_count\",\n        \"total_active_minutes\",\n        \"longest_session\"\n      ],",
+    "new": "    \"symptom_note_safety\": {\n      \"quant_keys\": [],"
+  },
+  {
+    "label": "cardiac's disclaimer stops being checked",
+    "file": "domains/cardiac-rehab/domain.json",
+    "old": "    \"required_phrase\": {\n      \"hint\": \"disclaimer\",\n      \"label\": \"DISCLAIMER line\"\n    },",
+    "new": "    \"required_phrase\": null,"
+  },
+  {
+    "label": "the disclaimer hint matches something every output contains",
+    "file": "domains/cardiac-rehab/domain.json",
+    "old": "      \"hint\": \"disclaimer\",\n      \"label\": \"DISCLAIMER line\"",
+    "new": "      \"hint\": \"session\",\n      \"label\": \"DISCLAIMER line\""
+  }
+]

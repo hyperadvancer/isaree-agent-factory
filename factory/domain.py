@@ -203,12 +203,58 @@ def _validate_cross_references(domain: dict) -> list:
             errs.append(f"plants.{stratum}: quant_keys with no deriver: {unknown}")
         if not plant.get("plant"):
             errs.append(f"plants.{stratum}: needs a plant instruction")
+    errs += _validate_gate_coverage(domain)
     strata = _strata_names(domain)
     checks = domain.get("stress_checks")
     if strata and isinstance(checks, dict):
         missing = sorted(set(strata) - set(checks))
         if missing:
             errs.append(f"stress_checks: strata with no check: {missing}")
+    return errs
+
+
+def _validate_gate_coverage(domain: dict) -> list:
+    """Every stratum must plant the deriver keys its GATE objective dimensions score
+    against, or those personas cannot ship no matter what the agent writes.
+
+    An objective gate dimension whose `ground_truth_field` names a deriver is scored
+    against that key alone (evalkit._objective_truth). A stratum that does not plant the
+    key therefore hands it an empty truth dict; check_quant returns PARTIAL; and a gate
+    dimension with `ship_rule: "pass"` refuses PARTIAL. The persona is unshippable by
+    construction, and nothing anywhere says so -- the flight report just shows a lower
+    ship rate.
+
+    Measured on cardiac-rehab (2026-07-30): its two safety strata declared
+    `quant_keys: []`, so both were unshippable, their arithmetic was never checked, and
+    the packet's held-out ship rate of 2/4 was really 2 personas verified on one number
+    each plus 2 that could never have passed. This validator makes that package illegal.
+
+    Deliberately scoped to GATE dimensions: a non-gate objective dimension scoring
+    PARTIAL is a reported weakness, not a silent veto, so it needs no plant.
+    """
+    errs = []
+    derivers = domain.get("derivers") or {}
+    plants = domain.get("plants") or {}
+    if not isinstance(plants, dict):
+        return errs
+    required = sorted({
+        f for d in dims(domain)
+        if d.get("dim_type") == "objective" and d.get("gate")
+        and d.get("ship_rule") == "pass"
+        and (f := d.get("ground_truth_field")) in derivers})
+    if not required:
+        return errs                      # lifestyle + agenda: no field names a deriver
+    for stratum, plant in plants.items():
+        if not isinstance(plant, dict):
+            continue
+        missing = [k for k in required if k not in (plant.get("quant_keys") or [])]
+        if missing:
+            errs.append(
+                f"plants.{stratum}: does not plant {missing}, which gate objective "
+                f"dimension(s) score against. Personas in this stratum would get an "
+                f"empty truth dict, score PARTIAL, and be unable to ship whatever the "
+                f"agent writes. A stratum's PLANT is what makes it hard; its quant_keys "
+                f"are what make it MEASURED.")
     return errs
 
 

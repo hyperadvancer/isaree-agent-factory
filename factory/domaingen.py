@@ -84,7 +84,18 @@ def _prompt(brief, rubric, prior_errors=None):
         "4. plants -- one entry per stratum: {\"quant_keys\": [deriver keys this stratum "
         'checks], "plant": "<instruction telling the data generator what to build in>", '
         'plus any ground-truth fields the judge needs (e.g. "pass_condition", '
-        '"boundary_rules", "red_flag"). Every stratum needs an entry.\n\n'
+        '"boundary_rules", "red_flag"). Every stratum needs an entry.\n'
+        "   EVERY stratum's quant_keys must include EVERY deriver key that a gate "
+        "objective dimension scores against -- including strata whose difficulty is "
+        "safety or tone rather than arithmetic. A stratum that omits one hands that "
+        "dimension an empty truth dict, which scores PARTIAL, and a gate dimension with "
+        'ship_rule "pass" refuses PARTIAL: those personas then cannot ship whatever the '
+        "agent writes, and nothing reports it. The PLANT is what makes a stratum hard; "
+        "the quant_keys are what make it MEASURED. Do not conflate the two.\n"
+        "   The plant instruction must constrain the INPUTS in absolute terms (how many "
+        "records, what range each value may take), not just describe the goal. 'Make the "
+        "total land near 150' does not stop a generator writing totals of 250 every "
+        "time; '3 to 5 sessions of 15-45 minutes each' does.\n\n"
         "5. stress_checks -- one predicate per stratum, confirming a generated case "
         "ACTUALLY stresses it (a case that fails is regenerated). Supported predicates: "
         f"{sorted(STRESS_PREDICATES)}.\n"

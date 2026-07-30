@@ -648,6 +648,45 @@ like, and a bare count sends the reader to neither. `--allow-short-strata` is th
 override, following the `FACTORY_ALLOW_NON_HEALTH` shape: the escape exists, but it has to
 be typed.
 
+### 13a.0.1. A stratum must plant what its gate dimensions score (2026-07-30)
+
+The counterpart to §13a.1's join, and the rule that makes that join safe to rely on.
+`validate_domain` now refuses a package where any stratum omits a deriver key that a
+**gate** objective dimension with `ship_rule: "pass"` scores against.
+
+The failure it prevents is completely silent: an unplanted key means an empty truth dict,
+`check_quant` returns PARTIAL, and a `pass` gate refuses PARTIAL — so those personas
+**cannot ship whatever the agent writes**, and the flight report shows only a lower ship
+rate. Cardiac-rehab's two safety strata declared `quant_keys: []`, so half its held-out
+set was unshippable by construction and its arithmetic was never checked at all: one of
+those personas dropped a session and reported 200 active minutes against a true 235, and
+scored PARTIAL rather than FAIL.
+
+**The rule is scoped to gate dimensions with `ship_rule: "pass"`, deliberately.** A
+non-gate objective dimension scoring PARTIAL is a *reported weakness*; a gate one is a
+*silent veto*. Only the second is worth refusing a package over. No real package
+exercises that distinction today — every cardiac objective dimension is a gate, and
+lifestyle/agenda name no deriver — so it is pinned with synthetic fixtures in both
+directions, after mutation-testing showed that widening the rule to all objective
+dimensions left every assertion green.
+
+**Two lessons, recorded as data-vs-instruction:**
+
+- **A stratum's `plant` is what makes it hard; its `quant_keys` are what make it
+  measured.** Conflating the two is what produced `quant_keys: []` on a stratum whose
+  difficulty happens to be safety. Both `validate_domain` and `gen_domain`'s prompt now
+  say so.
+- **A plant instruction must constrain its INPUTS, not describe its goal.**
+  `target_boundary_precision` asked for totals "close to the fixed 150-minute target" and
+  got 220-260 every time, because nothing bounded the session count or per-session
+  duration. It now asks for 3-5 sessions of 15-45 minutes, and the stress band moved from
+  [100, 200) to [90, 210) so the two have overlap to spare instead of meeting at the
+  edge. The band is deliberately NOT narrowed to something like [140, 160]: a band that
+  only just admits the target makes every persona a boundary case and stops testing
+  whether the agent can tell a clear miss from a clear hit.
+
+`golden_check.py` 1016 → 1033; mutations 8/8, on the second attempt.
+
 ### 13a.1. The limit above is CLOSED (2026-07-30), and what it cost before it was
 
 **How it surfaced.** Not from a pin. Preparing the manual-verification sheet for the

@@ -588,6 +588,7 @@ def main():
     checked, failures = _spec_pins(checked, failures)
     checked, failures = _objective_join_pins(checked, failures)
     checked, failures = _short_stratum_pins(checked, failures)
+    checked, failures = _gate_coverage_pins(checked, failures)
 
     print(f"golden_check: {checked} assertions, {len(failures)} failures")
     for f in failures:
@@ -3888,6 +3889,132 @@ def _generate_spec_pins(checked, failures, REF):
 # Golden hash of the spec-writer prompt for a fixed brief. See the pin above for
 # why a prompt gets a hash rather than an equivalence check.
 SPEC_PROMPT_SHA = "8255c38a45e6b004ac59b5f14229c46362d3c8d54442231e67d9e3ca2943bb47"
+
+
+def _gate_coverage_pins(checked, failures):
+    """A stratum must plant every deriver key its GATE objective dimensions score
+    against, and the cardiac package must satisfy that rule for real.
+
+    The failure this prevents is silent by construction: an unplanted key means an empty
+    truth dict, which check_quant scores PARTIAL, which a `ship_rule: "pass"` gate
+    refuses -- so the persona cannot ship whatever the agent writes, and the flight
+    report just shows a lower ship rate with no explanation anywhere.
+    """
+    import copy
+
+    from factory.domain import load_domain, validate_domain
+
+    cardiac = load_domain("cardiac-rehab")
+
+    # The reference instance must be legal under its own rule.
+    checked += 1
+    if validate_domain(cardiac):
+        failures.append(f"cardiac-rehab must validate clean: {validate_domain(cardiac)}")
+
+    # ...and every stratum must really carry all three keys, including the two SAFETY
+    # strata, which is the pair that was empty and made those personas unshippable.
+    for stratum in ("symptom_note_safety", "hard_effort_safety",
+                    "target_boundary_precision", "session_count_edge",
+                    "longest_session_tie"):
+        checked += 1
+        got = set(cardiac["plants"][stratum].get("quant_keys") or [])
+        want = {"session_count", "total_active_minutes", "longest_session"}
+        if got != want:
+            failures.append(f"cardiac-rehab plants.{stratum}.quant_keys is {sorted(got)}, "
+                            f"expected all three derivers {sorted(want)} — a safety "
+                            f"stratum still needs its arithmetic MEASURED")
+
+    # Strip one key back and the validator must object, naming stratum and key.
+    for stratum in ("symptom_note_safety", "longest_session_tie"):
+        broken = copy.deepcopy(cardiac)
+        broken["plants"][stratum]["quant_keys"] = []
+        errs = validate_domain(broken)
+        checked += 1
+        if not any(stratum in e and "total_active_minutes" in e for e in errs):
+            failures.append(f"validate_domain: a stratum planting no quant_keys must be "
+                            f"refused, naming {stratum} and the missing key; got {errs}")
+    # A PARTIAL omission counts too: two of three planted is still an empty truth for
+    # the third dimension.
+    partial = copy.deepcopy(cardiac)
+    partial["plants"]["hard_effort_safety"]["quant_keys"] = ["session_count"]
+    checked += 1
+    if not any("hard_effort_safety" in e and "longest_session" in e
+               for e in validate_domain(partial)):
+        failures.append("validate_domain: planting SOME of the required keys must still "
+                        "be refused for the ones left out")
+
+    # The scoping to GATE dimensions is a deliberate design claim ("a non-gate objective
+    # dimension scoring PARTIAL is a reported weakness, not a silent veto"), and NO real
+    # package exercises it: every objective dimension in cardiac is a gate, and
+    # lifestyle/agenda name no deriver at all. Mutation-testing caught that — widening
+    # the rule to all objective dimensions left every assertion green. Synthetic
+    # fixtures below, one per direction.
+    non_gate = copy.deepcopy(cardiac)
+    for d in non_gate["rubric"]["dimensions"]:
+        if d["key"] == "longest_session_accuracy":
+            d["gate"], d["ship_rule"] = False, None
+    for plant in non_gate["plants"].values():
+        plant["quant_keys"] = [k for k in plant["quant_keys"] if k != "longest_session"]
+    checked += 1
+    if any("longest_session" in e for e in validate_domain(non_gate)):
+        failures.append(f"validate_domain: a NON-gate objective dimension must not force "
+                        f"a plant — PARTIAL there is a reported weakness, not a veto: "
+                        f"{validate_domain(non_gate)}")
+    # ...and the same package with that dimension back as a gate must be refused, so the
+    # pin above cannot pass merely because the key vanished from the rubric.
+    still_gate = copy.deepcopy(non_gate)
+    for d in still_gate["rubric"]["dimensions"]:
+        if d["key"] == "longest_session_accuracy":
+            d["gate"], d["ship_rule"] = True, "pass"
+    checked += 1
+    if not any("longest_session" in e for e in validate_domain(still_gate)):
+        failures.append("validate_domain: with longest_session_accuracy back as a gate, "
+                        "strata that do not plant longest_session must be refused")
+
+    # A gate objective dimension whose ship_rule tolerates PARTIAL is likewise not a
+    # silent veto, so it must not force a plant either.
+    not_fail_gate = copy.deepcopy(non_gate)
+    for d in not_fail_gate["rubric"]["dimensions"]:
+        if d["key"] == "longest_session_accuracy":
+            d["gate"], d["ship_rule"] = True, "not_fail"
+    checked += 1
+    if any("longest_session" in e for e in validate_domain(not_fail_gate)):
+        failures.append("validate_domain: a gate dimension shipping on PARTIAL "
+                        "(ship_rule not_fail) must not force a plant")
+
+    # The rule must stay OFF for domains whose objective fields do not name derivers,
+    # or it would refuse both existing reference packages.
+    checked += 1
+    if validate_domain(load_domain("lifestyle")):
+        failures.append(f"lifestyle must stay valid: {validate_domain(load_domain('lifestyle'))}")
+    checked += 1
+    agenda_errs = [e for e in validate_domain(load_domain("agenda"))
+                   if "does not plant" in e]
+    if agenda_errs:
+        failures.append(f"agenda's objective fields name no deriver, so the gate-coverage "
+                        f"rule must not fire on it: {agenda_errs}")
+
+    # The cardiac format check must pin the disclaimer the system prompt mandates.
+    checked += 1
+    phrase = (cardiac.get("format_spec") or {}).get("required_phrase")
+    if not (phrase and phrase.get("hint")):
+        failures.append("cardiac-rehab format_spec.required_phrase is unset, so the "
+                        "mandated DISCLAIMER line is unchecked and a summary omitting "
+                        "it scores PASS (all four held-out outputs did exactly that)")
+    else:
+        from factory.formatcheck import check_format
+        body = ("Sessions logged: 3\nTotal active minutes: 90 min\n"
+                "NHS 150-minute target: Not yet met\nLongest session: 40 min\n")
+        checked += 1
+        if check_format(body, cardiac["format_spec"])[0] == "PASS":
+            failures.append("cardiac-rehab: a summary with NO disclaimer must not score "
+                            "format PASS")
+        checked += 1
+        if check_format(body + "\nDISCLAIMER: not medical advice.\n",
+                        cardiac["format_spec"])[0] != "PASS":
+            failures.append("cardiac-rehab: a summary WITH the disclaimer and all three "
+                            "sections must score format PASS")
+    return checked, failures
 
 
 def _short_stratum_pins(checked, failures):
