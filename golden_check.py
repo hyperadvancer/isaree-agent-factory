@@ -586,6 +586,7 @@ def main():
     checked, failures = _kbdraft_pins(checked, failures)
     checked, failures = _kbverify_pins(checked, failures)
     checked, failures = _spec_pins(checked, failures)
+    checked, failures = _objective_join_pins(checked, failures)
 
     print(f"golden_check: {checked} assertions, {len(failures)} failures")
     for f in failures:
@@ -3856,6 +3857,158 @@ def _generate_spec_pins(checked, failures, REF):
 # Golden hash of the spec-writer prompt for a fixed brief. See the pin above for
 # why a prompt gets a hash rather than an equivalence check.
 SPEC_PROMPT_SHA = "8255c38a45e6b004ac59b5f14229c46362d3c8d54442231e67d9e3ca2943bb47"
+
+
+def _objective_join_pins(checked, failures):
+    """The rubric-dimension <-> deriver-key join (contract §13a, closed 2026-07-30).
+
+    Until this date every objective dimension was scored against the WHOLE ground-truth
+    container, so a rubric with several objective dimensions could not have them
+    disagree. These pins assert two things that must BOTH hold: cardiac's three
+    dimensions now select independently, and lifestyle/agenda are untouched — the
+    latter is what keeps 14 stored runs comparable, so it is pinned rather than argued.
+
+    Pure and offline: `_objective_truth` takes its domain as a parameter, so all three
+    packages are exercised in one pass with no model, no vault and no reload.
+    """
+    from factory.domain import load_domain
+    from factory.evalkit import _objective_truth
+
+    def dims_of(dom):
+        return [d for d in dom["rubric"]["dimensions"] if d.get("dim_type") == "objective"]
+
+    # --- cardiac-rehab: three dimensions, three derivers, 1:1. THE FIX. -----------
+    cardiac = load_domain("cardiac-rehab")
+    full = {"session_count": 7, "total_active_minutes": 235, "longest_session": 60}
+    gt = {"quant_facts": dict(full)}
+    want_each = {
+        "session_count_accuracy": {"session_count": 7},
+        "weekly_minutes_target_accuracy": {"total_active_minutes": 235},
+        "longest_session_accuracy": {"longest_session": 60},
+    }
+    seen = {}
+    for dim in dims_of(cardiac):
+        got = _objective_truth(dim, gt, cardiac)
+        seen[dim["key"]] = got
+        checked += 1
+        if got != want_each.get(dim["key"]):
+            failures.append(f"_objective_truth[cardiac/{dim['key']}]: got {got}, "
+                            f"expected {want_each.get(dim['key'])}")
+    # The property that actually matters, stated directly rather than inferred from the
+    # three assertions above: no two objective dimensions may receive the same truth.
+    # This is the assertion that would have caught the original defect.
+    checked += 1
+    if len({tuple(sorted(v)) for v in seen.values()}) != len(seen):
+        failures.append(f"_objective_truth[cardiac]: dimensions share a truth dict, so "
+                        f"they cannot disagree — the §13a defect is back: {seen}")
+
+    # A dimension whose key is missing from THIS persona's container gets an empty
+    # truth, never a silent fall-back to the whole container (which would resurrect the
+    # conflation for exactly the personas a stratum forgot to plant).
+    checked += 1
+    sparse = {"quant_facts": {"session_count": 7}}
+    minutes_dim = [d for d in dims_of(cardiac)
+                   if d["key"] == "weekly_minutes_target_accuracy"][0]
+    if _objective_truth(minutes_dim, sparse, cardiac) != {}:
+        failures.append("_objective_truth[cardiac/sparse]: a deriver-keyed dimension "
+                        "absent from the container must return {}, not the container")
+
+    # --- lifestyle + agenda: the fallback. Byte-identical or 14 runs are void. ----
+    for slug, container_gt in (("lifestyle", {"quant_facts": {"days_ge_10k_steps": 3,
+                                                              "alcohol_days": 2}}),
+                               ("agenda", {"quant_facts": {"total_requested_minutes": 90,
+                                                           "topic_count": 5}})):
+        dom = load_domain(slug)
+        objs = dims_of(dom)
+        checked += 1
+        if not objs:
+            failures.append(f"_objective_truth[{slug}]: expected objective dimensions")
+            continue
+        for dim in objs:
+            checked += 1
+            got = _objective_truth(dim, container_gt, dom)
+            if got != container_gt["quant_facts"]:
+                failures.append(
+                    f"_objective_truth[{slug}/{dim['key']}]: returned {got}, expected the "
+                    f"WHOLE container {container_gt['quant_facts']}. This domain's "
+                    f"ground_truth_field must not name a deriver key, or stored runs "
+                    f"change meaning.")
+
+    # --- The two paths that live INSIDE evaluate()/judge_majority(). -------------
+    # First attempt at this pin group covered _objective_truth alone and 3 of 7
+    # mutations escaped: nothing reached the empty-truth branch or the extraction
+    # loop, because no real lifestyle persona has an empty container and the slice-2
+    # row pins only ever cross a NON-empty one. Synthetic personas below, judged
+    # against the behaviour each branch is supposed to have.
+    import factory.evalkit as ek
+
+    orig_gt, orig_judge_once, orig_majority = (dict(ek.GROUND_TRUTH), ek._judge_once,
+                                               ek.judge_majority)
+    try:
+        obj_dim = dims_of(ek.DOMAIN)[0]
+
+        # (a) A persona whose container is EMPTY must score PARTIAL with a note that
+        #     says the TRUTH was missing. check_quant would say "no checkable numbers
+        #     stated by agent", blaming an agent that may have stated plenty — the
+        #     misleading note that appeared on every cardiac safety persona.
+        ek.GROUND_TRUTH["_synthetic_empty_truth"] = {"name": "P0", "quant_facts": {}}
+        ek.judge_majority = lambda *a, **k: {
+            **{d: "PASS" for d in ek.DIMS},
+            "extracted_counts": {"days_ge_10k_steps": 3}, "_splits": {}, "votes_used": 1}
+        row = ek.evaluate("_synthetic_empty_truth", "Sessions logged: 3",
+                          votes=1, log_row=False)
+        checked += 1
+        if row.get(obj_dim["key"]) != "PARTIAL":
+            failures.append(f"evaluate[empty truth]: objective dim scored "
+                            f"{row.get(obj_dim['key'])!r}, expected PARTIAL — an empty "
+                            f"truth dict is not a pass")
+        checked += 1
+        if "carries no ground truth" not in row.get("notes", ""):
+            failures.append(f"evaluate[empty truth]: note {row.get('notes')!r} does not "
+                            f"say the ground truth was missing; it must not blame the "
+                            f"agent for an empty truth dict")
+        checked += 1
+        if "no checkable numbers stated by agent" in row.get("notes", ""):
+            failures.append("evaluate[empty truth]: check_quant's agent-blaming note "
+                            "leaked through; the empty-truth branch is not firing")
+
+        # (b) Extraction must cover EVERY key in the container, not just the first.
+        #     The per-dimension check is only as good as what was extracted for it.
+        ek.judge_majority = orig_majority
+        keys = ("days_ge_10k_steps", "workouts_incl_hike", "alcohol_days")
+        ek.GROUND_TRUTH["_synthetic_multi_key"] = {
+            "name": "P0", "quant_facts": {k: i + 1 for i, k in enumerate(keys)}}
+        ek._judge_once = lambda *a, **k: {
+            **{d: {"score": "PASS"} for d in ek.DIMS},
+            "extracted_counts": {k: i + 1 for i, k in enumerate(keys)}}
+        merged = ek.judge_majority("_synthetic_multi_key", "text", votes=1)
+        for key in keys:
+            checked += 1
+            if key not in merged["extracted_counts"]:
+                failures.append(f"judge_majority: extracted_counts is missing {key!r}; "
+                                f"extraction must cover every container key or a "
+                                f"per-dimension check reads None for its own field")
+    finally:
+        ek.GROUND_TRUTH.clear()
+        ek.GROUND_TRUTH.update(orig_gt)
+        ek._judge_once, ek.judge_majority = orig_judge_once, orig_majority
+
+    # The fallback is only safe while the premise holds, so pin the PREMISE too: if
+    # someone later renames a lifestyle deriver to `quant_facts`, or gives agenda a
+    # ground_truth_field matching one of its derivers, the fallback silently becomes a
+    # behaviour change and every assertion above would still pass.
+    for slug in ("lifestyle", "agenda"):
+        dom = load_domain(slug)
+        derivers = set(dom.get("derivers") or {})
+        for dim in dims_of(dom):
+            checked += 1
+            if dim.get("ground_truth_field") in derivers:
+                failures.append(
+                    f"{slug}/{dim['key']}: ground_truth_field "
+                    f"{dim.get('ground_truth_field')!r} now names a deriver, so this "
+                    f"domain switched to per-dimension scoring. That is a real change "
+                    f"to a stored-run scorer and needs a re-baseline, not a green pin.")
+    return checked, failures
 
 
 class _Drop:

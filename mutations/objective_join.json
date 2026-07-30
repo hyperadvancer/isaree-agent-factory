@@ -1,0 +1,44 @@
+[
+  {
+    "label": "the §13a defect restored: every objective dim gets the whole container",
+    "file": "factory/evalkit.py",
+    "old": "    if field in (domain.get(\"derivers\") or {}):\n        return {field: container[field]} if field in container else {}\n    return container",
+    "new": "    return container"
+  },
+  {
+    "label": "per-dimension selection inverted: deriver-keyed dims fall back instead",
+    "file": "factory/evalkit.py",
+    "old": "    if field in (domain.get(\"derivers\") or {}):\n        return {field: container[field]} if field in container else {}\n    return container",
+    "new": "    if field not in (domain.get(\"derivers\") or {}):\n        return {field: container.get(field)} if field else {}\n    return container"
+  },
+  {
+    "label": "a deriver-keyed dim absent from the container silently gets the whole container",
+    "file": "factory/evalkit.py",
+    "old": "        return {field: container[field]} if field in container else {}",
+    "new": "        return {field: container[field]} if field in container else container"
+  },
+  {
+    "label": "the join keys off the dimension KEY instead of ground_truth_field",
+    "file": "factory/evalkit.py",
+    "old": "    field = dim.get(\"ground_truth_field\")",
+    "new": "    field = dim.get(\"key\")"
+  },
+  {
+    "label": "empty truth scored as a PASS instead of PARTIAL",
+    "file": "factory/evalkit.py",
+    "old": "                score, note = \"PARTIAL\", (\n                    f\"{key}: this persona carries no ground truth for \"\n                    f\"{dim.get('ground_truth_field')!r}, so nothing was checked\")",
+    "new": "                score, note = \"PASS\", \"\""
+  },
+  {
+    "label": "empty-truth branch removed: check_quant blames the agent again",
+    "file": "factory/evalkit.py",
+    "old": "            truth = _objective_truth(dim, gt)\n            if truth:\n                score, note = check_quant(judged[\"extracted_counts\"], truth)",
+    "new": "            truth = _objective_truth(dim, gt)\n            if True:\n                score, note = check_quant(judged[\"extracted_counts\"], truth)"
+  },
+  {
+    "label": "extraction narrowed to one key, starving the per-dimension check",
+    "file": "factory/evalkit.py",
+    "old": "    for k in (gt.get(QUANT_CONTAINER) or {}):\n        vals = [r.get(\"extracted_counts\", {}).get(k) for r in results]",
+    "new": "    for k in list(gt.get(QUANT_CONTAINER) or {})[:1]:\n        vals = [r.get(\"extracted_counts\", {}).get(k) for r in results]"
+  }
+]

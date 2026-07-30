@@ -624,6 +624,55 @@ scoring each subset separately -- a real change to the rubric/deriver join, with
 before/after, deliberately NOT bolted on at the end of a slice. Until then, treat a
 multi-objective-dimension rubric as reporting one objective signal.
 
+### 13a.1. The limit above is CLOSED (2026-07-30), and what it cost before it was
+
+**How it surfaced.** Not from a pin. Preparing the manual-verification sheet for the
+cardiac-rehab packet meant recomputing its held-out expectations from the pinned derivers
+and reading the four stored twin outputs line by line. The benchmark report's three
+objective rows all read 2/4 — because they *were the same number*, printed three times,
+exactly as this section predicted. What the section did not predict is how much the
+conflation hid: each cardiac persona's `quant_facts` carried only its OWN stratum's
+number, so the two personas that shipped were each verified on exactly one value while
+their other stated numbers went unchecked (one reported 202 active minutes against a true
+222 and shipped), and the two safety strata carried `quant_keys: []`, so `check_quant`
+compared against an empty dict, returned PARTIAL, and made those personas
+**structurally unshippable whatever the agent wrote** — while labelling the result "no
+checkable numbers stated by agent", which blames an agent that had stated plenty.
+
+**The join.** An objective dimension whose `ground_truth_field` names a key in the
+domain's `derivers` is scored against **that key alone**. Anything else falls back to the
+whole container, which is precisely the old behaviour. `factory.evalkit._objective_truth`
+is the whole of it; it takes its domain as a parameter so it is pure and pinnable offline
+for every package at once.
+
+**Why this did not re-baseline 14 stored runs**, verified per package rather than argued:
+
+| domain | objective dims | `ground_truth_field`s | effect |
+|---|---|---|---|
+| lifestyle | 1 (`quant`) | `quant_facts` — the container's own name, never a deriver | falls back; byte-identical |
+| agenda | 4 | none names a deriver (they are §4's honestly-refused list-returning values) | falls back; byte-identical |
+| cardiac-rehab | 3 | map 1:1 onto its three derivers | scored independently |
+
+The fallback is safe only while that premise holds, so **the premise is pinned too**: if a
+lifestyle or agenda `ground_truth_field` ever comes to name a deriver key, the suite fails
+with a message saying the domain has switched to per-dimension scoring and needs a
+re-baseline. A green pin that silently stops applying is the failure mode this project has
+hit four times.
+
+**An empty truth is now a stated condition, not an accusation.** When a dimension's key is
+absent from a persona's container, `evaluate` scores PARTIAL with a note naming the
+missing field, instead of letting `check_quant` describe it as the agent saying nothing.
+The underlying data fault (a stratum planting no `quant_keys`) is fixed separately in the
+cardiac package; this is the part that makes it *legible* when it recurs.
+
+**Pins: `golden_check.py` 982 → 1005. Mutation-tested 7/7 — but only on the second
+attempt.** The first pin group covered `_objective_truth` in isolation and 3 of 7
+mutations escaped, because nothing reached the empty-truth branch or the extraction loop:
+no real lifestyle persona has an empty container, and the slice-2 row pins only ever cross
+a non-empty one. Synthetic personas now exercise both. **Running total: 7 of 15 new pin
+groups worthless on first attempt.** The lesson has not changed and keeps needing
+re-learning: write the pin, then break the code and watch it fail.
+
 **Also note what the package generator honestly refused.** Three values the agenda rubric
 wanted (lists of topic ids, an owner mapping) cannot be expressed by the closed op set,
 which returns scalars only. The model named the limitation in `refusals` instead of

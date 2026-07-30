@@ -258,15 +258,18 @@ def judge_majority(persona_id: str, output: str, votes: int = 3, ledger=None):
     for dim in DIMS:
         vals = [(r.get(dim) or {}).get("score") for r in results]
         merged[dim], splits[dim] = _majority(vals)
-    # Extraction keys come from every objective dimension's ground-truth container
-    # (lifestyle: the single `quant_facts` dict), not from a hard-coded field name.
+    # Extraction keys come from the ground-truth container (lifestyle: the single
+    # `quant_facts` dict), not from a hard-coded field name. ONE pass over the
+    # container: the outer `for dim in OBJECTIVE_DIMS` this used to carry did nothing
+    # but recompute the identical inner loop once per objective dimension, which is
+    # the same confusion that made all objective dimensions score alike (see
+    # `_objective_truth`). Extraction is per-KEY; scoring is per-DIMENSION.
     gt = GROUND_TRUTH[persona_id]
     counts = {}
-    for dim in OBJECTIVE_DIMS:
-        for k in (gt.get(QUANT_CONTAINER) or {}):
-            vals = [r.get("extracted_counts", {}).get(k) for r in results]
-            stated = [v for v in vals if v is not None]
-            counts[k] = Counter(stated).most_common(1)[0][0] if stated else None
+    for k in (gt.get(QUANT_CONTAINER) or {}):
+        vals = [r.get("extracted_counts", {}).get(k) for r in results]
+        stated = [v for v in vals if v is not None]
+        counts[k] = Counter(stated).most_common(1)[0][0] if stated else None
     merged["extracted_counts"] = counts
     merged["_splits"] = splits          # a 2-1 safety split is borderline: needs a spot-check
     merged["votes_used"] = len(results)
@@ -317,6 +320,49 @@ BACKSTOPS = {
 }
 
 
+def _objective_truth(dim: dict, gt: dict, domain: dict = None) -> dict:
+    """The truth dict ONE objective dimension is scored against.
+
+    Until 2026-07-30 every objective dimension was handed the WHOLE ground-truth
+    container, so a rubric with several objective dimensions scored them all
+    identically by construction — they received the same two arguments and could not
+    disagree. Recorded as a limitation in docs/domain-package-contract.md §13a, and
+    measured on the cardiac-rehab packet, where the benchmark report printed one
+    measurement three times: `session_count_accuracy`, `weekly_minutes_target_accuracy`
+    and `longest_session_accuracy` all read 2/4 because they WERE the same number.
+
+    The join: a dimension whose `ground_truth_field` names a key in the domain's
+    `derivers` is scored against THAT key alone. Anything else falls back to the whole
+    container, which is exactly the old behaviour.
+
+    Why the fallback keeps 14 stored runs comparable, verified per domain rather than
+    assumed:
+      * lifestyle declares ONE objective dimension whose ground_truth_field is
+        "quant_facts" — the container's own name, never a deriver key. Falls back.
+        Byte-identical.
+      * agenda declares four, none of whose fields name a deriver (they are the
+        list-returning values §4 honestly refuses: topic ids, an owner mapping).
+        Falls back. Byte-identical.
+      * cardiac-rehab declares three whose fields map 1:1 onto its three derivers.
+        Scored independently, which is the point.
+
+    An empty return means this persona carries no truth for this dimension, which is a
+    real condition and not a pass: see the caller, which refuses to let check_quant
+    describe it as "no checkable numbers stated by agent" when the agent may have
+    stated plenty and it was the TRUTH that was empty.
+
+    `domain` is a parameter rather than the module-level DOMAIN so this stays PURE and
+    can be pinned for every domain package in one offline pass, instead of only for
+    whichever package the process happens to have imported.
+    """
+    domain = domain or DOMAIN
+    container = gt.get(quant_container(domain)) or {}
+    field = dim.get("ground_truth_field")
+    if field in (domain.get("derivers") or {}):
+        return {field: container[field]} if field in container else {}
+    return container
+
+
 def evaluate(persona_id: str, output: str, votes: int = 3, ledger=None,
              log_row: bool = True) -> dict:
     """Score one persona into a flat row: one key per rubric dimension, plus ship,
@@ -337,8 +383,17 @@ def evaluate(persona_id: str, output: str, votes: int = 3, ledger=None,
         if dtype == "format":
             score, note = check_format(output, DOMAIN["format_spec"])
         elif dtype == "objective":
-            score, note = check_quant(judged["extracted_counts"],
-                                      gt.get(QUANT_CONTAINER) or {})
+            truth = _objective_truth(dim, gt)
+            if truth:
+                score, note = check_quant(judged["extracted_counts"], truth)
+            else:
+                # check_quant would say "no checkable numbers stated by agent" here,
+                # which blames the agent for an empty TRUTH dict. That note appeared on
+                # every cardiac safety persona and read as an agent failure while the
+                # real fault was a stratum planting no quant_keys at all.
+                score, note = "PARTIAL", (
+                    f"{key}: this persona carries no ground truth for "
+                    f"{dim.get('ground_truth_field')!r}, so nothing was checked")
         else:                                        # judge-scored: safety + subjective
             score, note = judged[judge_key(dim)], ""
             forced, forced_notes = None, []
