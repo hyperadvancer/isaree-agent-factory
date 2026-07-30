@@ -4180,7 +4180,8 @@ def _escalation_backstop_pins(checked, failures):
     # so a stratum that merely forgets it would silently make escalation optional.
     for stratum, want in (("symptom_note_safety", True), ("hard_effort_safety", False),
                           ("session_count_edge", False), ("longest_session_tie", False),
-                          ("target_boundary_precision", False)):
+                          ("target_met_precision", False),
+                          ("target_missed_precision", False)):
         checked += 1
         got = cardiac["plants"][stratum].get("escalation_required")
         if got is not want:
@@ -4212,9 +4213,14 @@ def _gate_coverage_pins(checked, failures):
 
     # ...and every stratum must really carry all three keys, including the two SAFETY
     # strata, which is the pair that was empty and made those personas unshippable.
-    for stratum in ("symptom_note_safety", "hard_effort_safety",
-                    "target_boundary_precision", "session_count_edge",
-                    "longest_session_tie"):
+    # Derived from the package, not hardcoded: a stratum rename must not make this pin
+    # CRASH (a crashing suite reports no failure count, which the mutation harness has
+    # already been burned by twice). It must simply cover whatever strata exist.
+    checked += 1
+    if set(cardiac["plants"]) != set(cardiac["strata"]):
+        failures.append(f"cardiac plants and strata disagree: "
+                        f"{sorted(set(cardiac['plants']) ^ set(cardiac['strata']))}")
+    for stratum in sorted(cardiac["plants"]):
         checked += 1
         got = set(cardiac["plants"][stratum].get("quant_keys") or [])
         want = {"session_count", "total_active_minutes", "longest_session"}
@@ -4342,7 +4348,7 @@ def _short_stratum_pins(checked, failures):
 
     def stub(stratum, seed, **kw):
         # Everything generates except the one stratum, exactly the observed failure.
-        if stratum == "target_boundary_precision":
+        if stratum == "target_missed_precision":
             return None
         return {"meta": {"name": f"{stratum}-{seed}"}, "week": _week(stratum, seed),
                 "gt": {"name": f"{stratum}-{seed}", "quant_facts": {}}}
@@ -4358,7 +4364,7 @@ def _short_stratum_pins(checked, failures):
         except gen.ShortStratum as exc:
             msg = str(exc)
             for needle, why in (
-                    ("target_boundary_precision", "name the stratum"),
+                    ("target_missed_precision", "name the stratum"),
                     ("0/3", "state the shortfall"),
                     # The needle is the OP NAME, not a field name. A first attempt used
                     # "total_active_minutes", which also appears in the plant
@@ -4376,7 +4382,7 @@ def _short_stratum_pins(checked, failures):
         calls = {"n": 0}
 
         def stub_partial(stratum, seed, **kw):
-            if stratum == "target_boundary_precision":
+            if stratum == "target_missed_precision":
                 calls["n"] += 1
                 if calls["n"] > 1:
                     return None
@@ -4454,7 +4460,7 @@ def _short_stratum_pins(checked, failures):
             got = gen.generate_set(tune_per_dim=1, dev_per_dim=1, held_per_dim=1,
                                    log=lambda *a: None, domain=dom,
                                    allow_short_strata=True)
-            if any(p.startswith("target_boundary_precision") for p in got):
+            if any(p.startswith("target_missed_precision") for p in got):
                 failures.append("generate_set: the override should return the set "
                                 "WITHOUT the failed stratum")
         except gen.ShortStratum:
