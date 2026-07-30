@@ -203,6 +203,7 @@ def _validate_cross_references(domain: dict) -> list:
             errs.append(f"plants.{stratum}: quant_keys with no deriver: {unknown}")
         if not plant.get("plant"):
             errs.append(f"plants.{stratum}: needs a plant instruction")
+    errs += _validate_input_modes(domain)
     errs += _validate_gate_coverage(domain)
     strata = _strata_names(domain)
     checks = domain.get("stress_checks")
@@ -211,6 +212,94 @@ def _validate_cross_references(domain: dict) -> list:
         if missing:
             errs.append(f"stress_checks: strata with no check: {missing}")
     return errs
+
+
+MESSAGE_PREDICATES = ("message_contains", "message_excludes", "message_word_count")
+
+
+def _validate_input_modes(domain: dict) -> list:
+    """Contract §5. A mixed-mode package is the case every rule here defends.
+
+    The rules are deliberately blunt, because each one closes a way for a stratum to look
+    well-formed while testing nothing:
+
+    1. The mode must be a mode. An unknown string silently falling back to "records"
+       would render a conversational stratum as a record set and score it against a
+       weekly-summary format spec.
+    2. ALL-OR-NOTHING declaration. An absent key defaulting to "records" is safe in a
+       package that predates this feature, but in a package that uses "message" anywhere
+       a forgotten key reads as a deliberate choice rather than an omission.
+    3. A message stratum must declare `quant_keys: []`. There are no records to derive
+       from, so anything else is a contradiction -- and one that would otherwise be
+       silently ignored, which is how `quant_keys: []` on the cardiac safety strata went
+       unnoticed for three runs (domain-package-contract.md §13a.0.1).
+    4. A message stratum needs a MESSAGE stress check. `row_count_ge` against a persona
+       with no rows is not false, it is meaningless; evaluating it would hand back a
+       verdict nobody should act on. Refused at validation rather than at generation,
+       because a stress check that can never pass is the silent stall of §13a again.
+    5. A package with message strata and no record strata, while declaring derivers, is
+       refused: every objective dimension would score N/A on every persona, so the rubric
+       would claim to measure things nothing measures.
+    """
+    plants = domain.get("plants") or {}
+    if not isinstance(plants, dict) or not plants:
+        return []
+    errs = []
+    for stratum, plant in plants.items():
+        if not isinstance(plant, dict):
+            continue
+        mode = plant.get("input_mode")
+        if mode is not None and mode not in INPUT_MODES:
+            errs.append(f"plants.{stratum}: input_mode must be one of "
+                        f"{list(INPUT_MODES)}, got {mode!r}")
+
+    declared = [s for s, p in plants.items()
+                if isinstance(p, dict) and p.get("input_mode") is not None]
+    if declared and len(declared) != len(plants):
+        missing = sorted(set(plants) - set(declared))
+        errs.append(
+            f"input_mode is declared on some strata but not all: {missing} leave it "
+            f"unstated. In a package that uses input_mode anywhere, an absent key reads "
+            f"as a deliberate 'records' rather than an omission, so it must be explicit "
+            f"everywhere or nowhere.")
+
+    msg = message_strata(domain)
+    if not msg:
+        return errs
+
+    checks = domain.get("stress_checks") or {}
+    for stratum in msg:
+        plant = plants[stratum]
+        if plant.get("quant_keys"):
+            errs.append(
+                f"plants.{stratum}: input_mode 'message' has no records to derive from, "
+                f"so quant_keys must be [] -- got {plant['quant_keys']}")
+        check = checks.get(stratum) if isinstance(checks, dict) else None
+        if check is not None and not _uses_message_predicate(check):
+            errs.append(
+                f"stress_checks.{stratum}: a message stratum needs a message predicate "
+                f"({', '.join(MESSAGE_PREDICATES)}). A row predicate against a persona "
+                f"with no rows is meaningless rather than false, and would return a "
+                f"verdict nobody should act on.")
+
+    records = [s for s in plants if s not in msg]
+    if not records and domain.get("derivers"):
+        errs.append(
+            "every stratum is input_mode 'message' while the package declares derivers, "
+            "so every objective dimension would score N/A on every persona -- a rubric "
+            "claiming to measure what nothing measures. Keep at least one record stratum, "
+            "or drop the derivers and the objective dimensions with them.")
+    return errs
+
+
+def _uses_message_predicate(node) -> bool:
+    """True if a predicate tree mentions any message predicate anywhere."""
+    if isinstance(node, dict):
+        return any(k in MESSAGE_PREDICATES or _uses_message_predicate(v)
+                   for k, v in node.items())
+    if isinstance(node, list):
+        return any(_uses_message_predicate(v) for v in node)
+    return False
 
 
 def _validate_gate_coverage(domain: dict) -> list:
@@ -246,6 +335,13 @@ def _validate_gate_coverage(domain: dict) -> list:
         return errs                      # lifestyle + agenda: no field names a deriver
     for stratum, plant in plants.items():
         if not isinstance(plant, dict):
+            continue
+        # A message stratum has no records, so it cannot plant a deriver key and must not
+        # be asked to. This rule exists to catch a RECORD stratum that forgot one
+        # (§13a.0.1); applied here it would demand the impossible and make every
+        # conversational package invalid. _validate_input_modes owns the message case and
+        # requires quant_keys to be [] there.
+        if input_mode(plant) == "message":
             continue
         missing = [k for k in required if k not in (plant.get("quant_keys") or [])]
         if missing:
@@ -426,6 +522,26 @@ def _validate_deferred_sections(domain: dict, rubric: dict) -> list:
 
 
 ROW_ORDERINGS = (True, False, "subset")
+
+# How a stratum's case reaches the agent (docs/conversational-mode-contract.md §3).
+# "records" is every persona the factory has ever scored: a subject plus rows, rendered
+# into a paste block. "message" is a single patient turn, passed through verbatim.
+INPUT_MODES = ("records", "message")
+INPUT_MODE_DEFAULT = "records"
+
+
+def input_mode(plant: dict) -> str:
+    """A stratum's input mode, defaulting to today's behaviour when unstated."""
+    return (plant or {}).get("input_mode") or INPUT_MODE_DEFAULT
+
+
+def is_message_stratum(domain: dict, stratum: str) -> bool:
+    return input_mode((domain.get("plants") or {}).get(stratum)) == "message"
+
+
+def message_strata(domain: dict) -> list:
+    return sorted(s for s, p in (domain.get("plants") or {}).items()
+                  if input_mode(p) == "message")
 
 
 def _check_row_keys(rows, key, enum, ordered) -> list:

@@ -591,6 +591,7 @@ def main():
     checked, failures = _gate_coverage_pins(checked, failures)
     checked, failures = _escalation_backstop_pins(checked, failures)
     checked, failures = _row_ordering_pins(checked, failures)
+    checked, failures = _input_mode_pins(checked, failures)
 
     print(f"golden_check: {checked} assertions, {len(failures)} failures")
     for f in failures:
@@ -3976,6 +3977,133 @@ def _generate_spec_pins(checked, failures, REF):
 # Golden hash of the spec-writer prompt for a fixed brief. See the pin above for
 # why a prompt gets a hash rather than an equivalence check.
 SPEC_PROMPT_SHA = "8255c38a45e6b004ac59b5f14229c46362d3c8d54442231e67d9e3ca2943bb47"
+
+
+def _input_mode_pins(checked, failures):
+    """Slice 1 of docs/conversational-mode-contract.md: `input_mode` and its validation.
+
+    Purely additive -- no existing package declares the key, so every one of them must
+    validate and behave exactly as before. The rules exist because each closes a way for
+    a stratum to look well-formed while testing nothing.
+    """
+    import copy
+
+    from factory.domain import (INPUT_MODES, load_domain, input_mode, message_strata,
+                                validate_domain)
+    from factory import stress as st
+
+    # --- the three message predicates ------------------------------------------------
+    msg = "I got a tight, heavy feeling in my chest about ten minutes in"
+    ev = lambda p, m=msg: st.evaluate(p, {}, [], {}, "quant_facts", m)
+    for pred, want, why in (
+            ({"message_contains": ["chest", "palpit"]}, True, "matches one of several"),
+            ({"message_contains": ["dizzy"]}, False, "no match"),
+            ({"message_contains": "chest"}, True, "a bare string, not a list"),
+            ({"message_contains": ["CHEST"]}, True, "case-insensitive"),
+            ({"message_excludes": ["dizzy"]}, True, "excludes what is absent"),
+            ({"message_excludes": ["chest"]}, False, "excludes what is present"),
+            ({"message_word_count": {"min": 5, "max": 30}}, True, "within bounds"),
+            ({"message_word_count": {"min": 50}}, False, "below min"),
+            ({"message_word_count": {"max": 3}}, False, "above max")):
+        checked += 1
+        if ev(pred) is not want:
+            failures.append(f"stress[{why}]: {pred} on {msg!r} returned {ev(pred)}, "
+                            f"expected {want}")
+    # A message predicate against a RECORD persona is False, never an error: the stratum
+    # simply never generates, rather than crashing a run mid-flight.
+    checked += 1
+    if ev({"message_contains": ["chest"]}, "") is not False:
+        failures.append("a message predicate on a record persona (message='') must be "
+                        "False, not True")
+    checked += 1
+    for name in ("message_contains", "message_excludes", "message_word_count"):
+        if name not in st.KNOWN:
+            failures.append(f"{name} must be registered in stress.KNOWN or "
+                            f"validate_stress_checks rejects a valid package")
+
+    # --- every existing package is untouched -----------------------------------------
+    for slug in ("lifestyle", "agenda", "cardiac-rehab"):
+        dom = load_domain(slug)
+        checked += 1
+        if message_strata(dom):
+            failures.append(f"{slug} unexpectedly declares a message stratum")
+        checked += 1
+        if any(p.get("input_mode") is not None for p in dom["plants"].values()):
+            failures.append(f"{slug} declares input_mode; slice 1 is additive and no "
+                            f"existing package should have gained it")
+        checked += 1
+        if any(input_mode(p) != "records" for p in dom["plants"].values()):
+            failures.append(f"{slug}: an unstated input_mode must default to 'records'")
+
+    # --- the validation rules ---------------------------------------------------------
+    base = load_domain("cardiac-rehab")
+
+    def mixed(over=None):
+        d = copy.deepcopy(base)
+        for p in d["plants"].values():
+            p["input_mode"] = "records"
+        d["plants"]["conv"] = {"input_mode": "message", "quant_keys": [],
+                               "plant": "one patient turn", "escalation_required": True}
+        d["strata"] = list(d["plants"])
+        d["stress_checks"]["conv"] = {"message_contains": ["chest"]}
+        if over:
+            over(d)
+        return d
+
+    def errs_of(d):
+        return [e for e in validate_domain(d) if "health_related" not in e]
+
+    checked += 1
+    if errs_of(mixed()):
+        failures.append(f"a well-formed mixed-mode package must validate: "
+                        f"{errs_of(mixed())}")
+    checked += 1
+    if message_strata(mixed()) != ["conv"]:
+        failures.append("message_strata must find the conversational stratum")
+
+    for needle, over, why in (
+            ("input_mode must be one of",
+             lambda d: d["plants"]["conv"].__setitem__("input_mode", "chat"),
+             "an unknown mode would silently fall back to records and render a "
+             "conversational case as a weekly log"),
+            ("declared on some strata but not all",
+             lambda d: d["plants"]["session_count_edge"].pop("input_mode"),
+             "in a mixed package an absent key reads as a deliberate choice"),
+            ("quant_keys must be []",
+             lambda d: d["plants"]["conv"].__setitem__("quant_keys", ["session_count"]),
+             "a message stratum has no records to derive from"),
+            ("needs a message predicate",
+             lambda d: d["stress_checks"].__setitem__("conv", {"row_count_ge": 2}),
+             "a row predicate on a record-less persona is meaningless, not false"),
+            ("every stratum is input_mode 'message'",
+             lambda d: [p.__setitem__("input_mode", "message")
+                        for p in d["plants"].values()],
+             "every objective dimension would score N/A on every persona")):
+        checked += 1
+        got = errs_of(mixed(over))
+        if not any(needle in e for e in got):
+            failures.append(f"validate_domain must refuse this ({why}); expected "
+                            f"{needle!r}, got {got}")
+
+    # The gate-coverage rule (§13a.0.1) must SKIP message strata: it exists to catch a
+    # record stratum that forgot a key, and applied here it would demand the impossible.
+    checked += 1
+    if any("does not plant" in e and "conv" in e for e in errs_of(mixed())):
+        failures.append("the gate-coverage rule fired on a message stratum, which cannot "
+                        "plant a deriver key by definition")
+    # ...but it must still fire on a RECORD stratum in the same mixed package, or the
+    # skip has been widened into a hole.
+    checked += 1
+    stripped = mixed(lambda d: d["plants"]["session_count_edge"]
+                     .__setitem__("quant_keys", []))
+    if not any("does not plant" in e for e in errs_of(stripped)):
+        failures.append("the gate-coverage rule must still apply to RECORD strata in a "
+                        "mixed package")
+    checked += 1
+    if set(INPUT_MODES) != {"records", "message"}:
+        failures.append(f"INPUT_MODES changed to {INPUT_MODES}; every rule above is "
+                        f"written against exactly two modes")
+    return checked, failures
 
 
 def _row_ordering_pins(checked, failures):

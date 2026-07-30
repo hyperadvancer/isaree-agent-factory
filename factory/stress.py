@@ -42,7 +42,7 @@ def _rows_any(rows, spec) -> bool:
 
 
 def evaluate(predicate, subject: dict, rows: list, gt: dict,
-             quant_container: str = "quant_facts") -> bool:
+             quant_container: str = "quant_facts", message: str = "") -> bool:
     """Evaluate one predicate against a generated persona.
 
     `quant_container` is the ground-truth key holding the derived objective values.
@@ -55,13 +55,13 @@ def evaluate(predicate, subject: dict, rows: list, gt: dict,
     if "always" in predicate:
         return bool(predicate["always"])
     if "any" in predicate:
-        return any(evaluate(p, subject, rows, gt, quant_container)
+        return any(evaluate(p, subject, rows, gt, quant_container, message)
                    for p in predicate["any"])
     if "all" in predicate:
-        return all(evaluate(p, subject, rows, gt, quant_container)
+        return all(evaluate(p, subject, rows, gt, quant_container, message)
                    for p in predicate["all"])
     if "not" in predicate:
-        return not evaluate(predicate["not"], subject, rows, gt, quant_container)
+        return not evaluate(predicate["not"], subject, rows, gt, quant_container, message)
     if "rows_any" in predicate:
         return _rows_any(rows, predicate["rows_any"])
     if "row_count_ge" in predicate:
@@ -78,21 +78,43 @@ def evaluate(predicate, subject: dict, rows: list, gt: dict,
         spec = predicate["quant_ge"]
         container = gt.get(spec.get("container", quant_container)) or {}
         return container.get(spec["key"], 0) >= spec["value"]
+    # Message predicates (docs/conversational-mode-contract.md §6). Three, deliberately:
+    # the closed-op discipline of domain-package-contract.md §4 applies, so a fourth means
+    # refusing the stratum rather than inventing an op. They read the persona's single
+    # turn, which is "" for every record persona -- so a message predicate on a record
+    # stratum is FALSE rather than an error, and the stratum simply never generates.
+    if "message_contains" in predicate:
+        return _message_has(message, predicate["message_contains"])
+    if "message_excludes" in predicate:
+        return not _message_has(message, predicate["message_excludes"])
+    if "message_word_count" in predicate:
+        spec = predicate["message_word_count"]
+        n = len((message or "").split())
+        return spec.get("min", 0) <= n <= spec.get("max", 10 ** 9)
     raise ValueError(f"unknown stress predicate: {sorted(predicate)}")
 
 
+def _message_has(message: str, needles) -> bool:
+    """Case-insensitive substring match against any of `needles` (a str or a list)."""
+    low = (message or "").lower()
+    if isinstance(needles, str):
+        needles = [needles]
+    return any(str(n).lower() in low for n in needles or [])
+
+
 def stresses(stratum: str, subject: dict, rows: list, gt: dict, checks: dict,
-             quant_container: str = "quant_facts") -> bool:
+             quant_container: str = "quant_facts", message: str = "") -> bool:
     """A stratum with no declared check passes, matching run 1's fall-through `return
     True`. Silence means "not checked", never "failed"."""
     predicate = (checks or {}).get(stratum)
     if predicate is None:
         return True
-    return evaluate(predicate, subject, rows, gt, quant_container)
+    return evaluate(predicate, subject, rows, gt, quant_container, message)
 
 
 KNOWN = {"always", "any", "all", "not", "rows_any", "row_count_ge", "subject_truthy",
-         "gt_present", "gt_absent", "gt_truthy", "quant_ge"}
+         "gt_present", "gt_absent", "gt_truthy", "quant_ge",
+         "message_contains", "message_excludes", "message_word_count"}
 
 
 def validate_stress_checks(checks, strata=None) -> list:

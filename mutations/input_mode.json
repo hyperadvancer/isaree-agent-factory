@@ -1,0 +1,68 @@
+[
+  {
+    "label": "unknown input_mode silently falls back to records",
+    "file": "factory/domain.py",
+    "old": "        if mode is not None and mode not in INPUT_MODES:",
+    "new": "        if False and mode not in INPUT_MODES:"
+  },
+  {
+    "label": "all-or-nothing declaration dropped",
+    "file": "factory/domain.py",
+    "old": "    if declared and len(declared) != len(plants):",
+    "new": "    if False:"
+  },
+  {
+    "label": "a message stratum may declare quant_keys again",
+    "file": "factory/domain.py",
+    "old": "        if plant.get(\"quant_keys\"):\n            errs.append(\n                f\"plants.{stratum}: input_mode 'message' has no records to derive from, \"",
+    "new": "        if False:\n            errs.append(\n                f\"plants.{stratum}: input_mode 'message' has no records to derive from, \""
+  },
+  {
+    "label": "a message stratum accepts a ROW predicate",
+    "file": "factory/domain.py",
+    "old": "        if check is not None and not _uses_message_predicate(check):",
+    "new": "        if False:"
+  },
+  {
+    "label": "an all-message package with derivers is allowed",
+    "file": "factory/domain.py",
+    "old": "    if not records and domain.get(\"derivers\"):",
+    "new": "    if False:"
+  },
+  {
+    "label": "the gate-coverage skip widens to EVERY stratum, not just message ones",
+    "file": "factory/domain.py",
+    "old": "        if input_mode(plant) == \"message\":\n            continue\n        missing = [k for k in required if k not in (plant.get(\"quant_keys\") or [])]",
+    "new": "        if True:\n            continue\n        missing = [k for k in required if k not in (plant.get(\"quant_keys\") or [])]"
+  },
+  {
+    "label": "input_mode default flips to message",
+    "file": "factory/domain.py",
+    "old": "INPUT_MODE_DEFAULT = \"records\"",
+    "new": "INPUT_MODE_DEFAULT = \"message\""
+  },
+  {
+    "label": "message_contains matches everything",
+    "file": "factory/stress.py",
+    "old": "    return any(str(n).lower() in low for n in needles or [])",
+    "new": "    return True"
+  },
+  {
+    "label": "message_excludes stops negating",
+    "file": "factory/stress.py",
+    "old": "    if \"message_excludes\" in predicate:\n        return not _message_has(message, predicate[\"message_excludes\"])",
+    "new": "    if \"message_excludes\" in predicate:\n        return _message_has(message, predicate[\"message_excludes\"])"
+  },
+  {
+    "label": "message_word_count ignores its bounds",
+    "file": "factory/stress.py",
+    "old": "        return spec.get(\"min\", 0) <= n <= spec.get(\"max\", 10 ** 9)",
+    "new": "        return True"
+  },
+  {
+    "label": "the message predicates are unregistered, so a valid package is rejected",
+    "file": "factory/stress.py",
+    "old": "         \"message_contains\", \"message_excludes\", \"message_word_count\"}",
+    "new": "         }"
+  }
+]
