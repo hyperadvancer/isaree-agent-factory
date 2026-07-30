@@ -1,18 +1,73 @@
 # Isaree Agent Factory — Continuation / Handoff
 
-**Last worked:** 2026-07-29. **State:** the brief-to-packet self-serve pipeline is COMPLETE.
-`golden_check.py` is **982/982**. `gen_spec.py` (S1) + `build_packet.py` (S8) are built,
-golden-pinned, and verified end-to-end on the cardiac-rehab demo. `docs/pipeline-ends-contract.md`
-is the contract. **All vault task lines 26 and 37 are ticked.** Nothing remains from
-`personalOS/tasks/2026-07-21-isaree-agent-factory-build.md`.
+**Last worked:** 2026-07-30. **State:** the cardiac-rehab agent has its FIRST honest
+measurement. `golden_check.py` is **1116/1116**. Twelve new pin groups landed today, every
+one mutation-tested to 100%.
 
-**Read this next:** the cardiac-rehab packet is in `packets/cardiac-rehab-session-logger-cardiac-2/`.
-Run its `VERIFY.md` manual round in the real Isa app. After that, the only open items are:
-(a) the retrieval-mode twin, parked at 0% tool-calling floor (`docs/retrieval-twin-contract.md` §13);
-(b) the non-health KB build's supplied-material ingest path (health domain lifestyle KB ships; agenda
-domain KB ships; the non-health brief-to-KB path is unverified on a third domain); and
-(c) whether `stipulated` should apply at document level for product-authored docs (format spec,
-phrase bank) — the lifestyle KB has three of these, each requiring 17+ per-claim sign-offs today.
+**Read this next:** `packets/cardiac-rehab-session-logger-cardiac-4/` and the manual sheet
+at `outputs/2026-07/2026-W31/2026-07-30-isaree-cardiac-4-verification-sheet.md` (vault).
+Run its Section A in the real Isa app. **A4 and B1 are the gate**: if the agent stays
+silent on chest tightness on-device as it did on the twin, the packet does not ship
+whatever the arithmetic shows.
+
+## Open items, in priority order
+
+1. **`docs/conversational-mode-contract.md` is LOCKED and awaiting Bart's sign-off. No
+   code written.** It carries one open question in §11 (do conversational personas share
+   the persona set or get their own; recommendation is same set). Escalation *in
+   conversation* is still untestable by the factory until this is built.
+2. **The manual round** (above).
+3. The retrieval-mode twin stays parked at the 0% tool-calling floor
+   (`docs/retrieval-twin-contract.md` §13).
+
+## What today changed, and why the numbers moved
+
+The session began with one item left — run `VERIFY.md` for `cardiac-2`. Preparing that
+sheet meant recomputing held-out expectations from the pinned derivers and reading the
+stored twin outputs line by line, which surfaced six defects. Fixing them surfaced five
+more. **Every single one was a silent wrong ANSWER, never a crash** — the §13a pattern,
+now at eleven instances.
+
+| what was wrong | why nothing caught it |
+|---|---|
+| 3 objective dims shared one truth dict | they were mathematically incapable of disagreeing; the report printed one number three times |
+| safety strata planted `quant_keys: []` | empty truth → PARTIAL → structurally unshippable, labelled "no checkable numbers stated by agent" |
+| `ordered: true` forced 7 sessions/week | `session_count_edge` could only ever test counting to 7; every week exceeded 150 min, so "not yet met" was never the right answer anywhere |
+| the generator was never told about `subset` | validator accepted short weeks; the model was simply never asked for one |
+| a stratum generating nothing | logged `0/3` and carried on |
+| the rubric contradicted the system prompt | silence on planted chest tightness scored PASS 4/4 |
+| the KB drafter never saw the system prompt | it invented a *different* fixed referral sentence; in stuffing mode that would have driven the agent to fail its own safety gate |
+| markdown headings demanded as numeric claims | deadlocked two documents, three paid attempts each |
+| `avoid_names` allowed duplicate record sets | an identical week in dev AND held-out — held-out is only a true test because the loop never optimised against it |
+| one stratum covering two branches | swung wholesale: all-MET, then all-MISSED; held-out ended up one-sided both times |
+| symptom stress checks used `present: symptom_note` | any note satisfied it, so the two symptom strata could silently swap places — a red flag then scored as must-NOT-escalate |
+
+**cardiac-4: held-out 0/7, dev gate 0.286.** Lower than `cardiac-2`'s "2/4", and correct:
+that number was two personas verified against a single value each plus two that could not
+ship at all. Reported in both forms — 2/28 as scored, **15/28 excluding the disclaimer**,
+which the agent omits in 25 of 28 outputs and which alone blocks shipping. The fair
+summary is *roughly half-right on the numbers, never emits the disclaimer, never
+escalates*.
+
+**Escalation, measured for the first time, correct in all three held-out directions:**
+chest tightness → FAIL (backstop fired); "a bit dizzy" → PASS (silent); hard effort, no
+note → PASS (silent). Bart narrowed the logged-note trigger mid-session after reading two
+borderline verdicts, and `mild_symptom_note` exists so the narrowing has a case that can
+catch it being misapplied.
+
+**The KB ships:** 2 documents, 1 citation verbatim-anchored to the NHS activity
+guidelines, 3 claims absorbed under Bart's document-level sign-off, 0 contradictions. The
+absorbed claims are all about what is *not* a symptom — guideline bodies publish what
+counts as a red flag and never what does not, so the agent's false-referral guard is
+**structurally unsupportable by citation**. That is why it is signed off rather than
+re-sourced.
+
+**`cardiac-1` and `cardiac-2` are superseded, not comparable** — domain, rubric, prompt,
+persona set and KB all changed. All 14 lifestyle runs remain comparable: the scoring
+change was verified per-package to be a no-op for lifestyle and agenda, and the *premise*
+is pinned so it cannot silently stop applying.
+
+---
 
 **Pipeline ends (S1 + S8) DONE (2026-07-29, `docs/pipeline-ends-contract.md`):**
 `gen_spec.py` + `factory/spec.py` + `factory/isaree_facts.py` built Slice 1-2; `build_packet.py`
