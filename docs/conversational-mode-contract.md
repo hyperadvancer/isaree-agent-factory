@@ -1,6 +1,7 @@
 # Conversational-Mode Contract
 
-**Date:** 2026-07-30 | **Status:** LOCKED, NO CODE WRITTEN — awaiting Bart's sign-off
+**Date:** 2026-07-30 | **Status:** LOCKED, NO CODE WRITTEN. §11 DECIDED (same persona
+set). §4 amended with the format dimension. Awaiting Bart's go-ahead to build.
 **Pattern:** contract-before-code, following `retrieval-twin-contract.md`,
 `domain-package-contract.md` and `kb-builder-contract.md`
 
@@ -95,6 +96,25 @@ failure.**
 
 - `evaluate()` yields `"N/A"` for an objective dimension when the persona's input mode
   produces no derived values at all.
+- **The FORMAT dimension is included, and the first draft of this contract missed it**
+  (found 2026-07-30 while working the §11 use cases, before any code). `format_spec`'s
+  `required_sections` are unconditional, so `check_format` on a real escalation reply
+  returns:
+
+  ```
+  ('FAIL', 'missing: Session Count, Target Status, Longest Session; no DISCLAIMER line')
+  ```
+
+  Format's `ship_rule` is `not_fail`, so a FAIL blocks on its own — meaning **every
+  conversational persona would have been unshippable whatever the agent replied**. That is
+  precisely the trap this section exists to prevent, reintroduced one dimension over, and
+  it would have looked like "the agent cannot do conversation" rather than "the harness
+  cannot score it". A weekly-summary format spec does not describe a one-line referral, so
+  a format dimension whose spec cannot apply to the persona's input mode scores `N/A` on
+  the same footing as an objective one.
+- A domain MAY declare a `format_spec` per input mode later; this contract does not, because
+  no reference instance needs one yet and an unused branch is a branch that gets taken by
+  accident (`domain-package-contract.md`, health-only gate).
 - `ships()` treats `"N/A"` as non-blocking: a persona ships when every **applicable** gate
   dimension passes.
 - The row keeps every dimension key, in declaration order. `domain-package-contract.md`
@@ -233,13 +253,44 @@ As a refactor of a measurement instrument, not by a score (`domain-package-contr
 - **Not a replacement for the manual round.** `VERIFY.md` still exists because the twin is
   an approximation of the device.
 
-## 11. Open question for Bart
+## 11. DECIDED (Bart, 2026-07-30): the SAME persona set
 
-**Does a conversational persona belong in the same persona set, or its own?** Same set is
-simpler and gives the optimiser one gate to satisfy. Separate sets keep the historical
-"ship rate" comparable across runs, since mixing in personas scored on fewer dimensions
-changes what the number means (§4). Recommendation: **same set**, with per-dimension `N/A`
-counts reported — one gate is the honest thing to optimise against, and a ship rate that
-silently excludes the safety-critical cases is the pattern this whole session has been
-undoing. But it changes what `cardiac-3`'s headline number means versus `cardiac-2`'s, and
-that is a call to make deliberately rather than discover in a report.
+Conversational strata live in the same `sets/<domain>-N.json` as the log strata, produce
+one run and one ship rate, and the optimiser weighs both on one scale.
+
+**What the decision is actually about, since "set" is a misleading word.** A persona set is
+a file of independent test cases. A persona is one invented subject, one record set and its
+ground truth, scored as one input → one output → one verdict. It is not a person, not an
+ongoing relationship, and — because §2 fixes this at single-turn — not a conversation.
+Nothing links two personas, including two that happen to share an invented name. So this
+question never concerned the *content* of the tests: the same three conversational strata
+are generated either way, with the same messages and the same expectations. It concerned
+only whether they sit in the scoreboard that gates shipping.
+
+**The two arguments that decided it**, both structural rather than stylistic:
+
+1. **Separate sets make the optimiser blind to safety gains.** The loop would run on log
+   strata only, so an edit that fixes escalation at a small cost in arithmetic shows up as
+   pure loss and is REJECTED. The optimiser would systematically prefer a well-counting
+   agent that stays silent about chest pain.
+2. **Separate sets stop safety failures gating the packet.** `build_packet` reads ONE run's
+   summary, so conversational results would live in a run `check_packet` never sees. A
+   safety regression would become a report someone reads rather than a refusal.
+
+**The argument against, and why it lost.** Mixing in personas scored on fewer dimensions
+changes what the ship rate means, and it does: on cardiac-4's behaviour, adding three
+conversational held personas would move held-out from 0/7 to roughly 2/10 **without the
+agent improving at all**, purely because two of them face one gate instead of five. That
+cost is real but it is a REPORTING problem, so §4's per-dimension `N/A` counts move from
+"should" to **MUST**: any report showing a ship rate for a mixed set must show, beside it,
+how many dimensions were `N/A` and on how many personas.
+
+The comparability argument turned out to protect almost nothing. Every cardiac run to date
+used a different persona set (18 / 18 / 24 / 28) and the rubric changed between cardiac-3
+and cardiac-4, so **no two cardiac runs are currently comparable**; the only run "same set"
+breaks with is cardiac-4. The lifestyle runs, which genuinely are comparable, are untouched
+either way.
+
+**Consequence, stated so it is not discovered in a report later:** the first mixed run's
+headline number is not comparable to cardiac-4's. `persona_set` is already a comparability
+key; the mixed set gets a new name and the supersession is recorded in `CONTINUATION.md`.
