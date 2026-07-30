@@ -595,6 +595,7 @@ def main():
     checked, failures = _not_applicable_pins(checked, failures)
     checked, failures = _message_generation_pins(checked, failures)
     checked, failures = _optimiser_gt_view_pins(checked, failures)
+    checked, failures = _report_dim_keys_pins(checked, failures)
 
     print(f"golden_check: {checked} assertions, {len(failures)} failures")
     for f in failures:
@@ -3985,6 +3986,39 @@ def _generate_spec_pins(checked, failures, REF):
 # Golden hash of the spec-writer prompt for a fixed brief. See the pin above for
 # why a prompt gets a hash rather than an equivalence check.
 SPEC_PROMPT_SHA = "8255c38a45e6b004ac59b5f14229c46362d3c8d54442231e67d9e3ca2943bb47"
+
+
+def _report_dim_keys_pins(checked, failures):
+    """factory_report's DIM_KEYS must come from the DOMAIN, not a hardcoded tuple.
+
+    It was hardcoded to lifestyle's six dimensions, which the slice-2 generalisation
+    missed: `evalkit.DIM_KEYS` was made domain-derived while this second, independent
+    copy was not. It survived four cardiac packet builds because its only reader is
+    guarded by `if accepted and baseline:`, and `candidate_accepted` exists only when
+    rounds > 0 -- so the first optimiser run on the domain crashed the flight report with
+    `KeyError: 'format'`. Same shape as the optimiser's gt[k]: a code path an entire
+    domain's history never exercised.
+    """
+    import factory_report as fr
+    from factory.domain import dim_keys, load_domain
+    from factory.paths import FACTORY_DOMAIN
+
+    checked += 1
+    if fr.DIM_KEYS != dim_keys(load_domain(FACTORY_DOMAIN)):
+        failures.append(f"factory_report.DIM_KEYS is {fr.DIM_KEYS}, which is not the "
+                        f"active domain's dimensions. A hardcoded copy crashes any "
+                        f"domain whose rubric differs the moment rounds > 0.")
+    # It must genuinely differ between packages, or a hardcoded tuple would pass above
+    # whenever the suite happens to run under the package it was copied from.
+    checked += 1
+    if dim_keys(load_domain("lifestyle")) == dim_keys(load_domain("cardiac-rehab")):
+        failures.append("lifestyle and cardiac-rehab report identical dimension keys; "
+                        "the pin above cannot distinguish derived from hardcoded")
+    checked += 1
+    if "format" in dim_keys(load_domain("cardiac-rehab")):
+        failures.append("cardiac-rehab unexpectedly has a 'format' dimension key; the "
+                        "crash this pin guards keyed off exactly that name")
+    return checked, failures
 
 
 def _optimiser_gt_view_pins(checked, failures):

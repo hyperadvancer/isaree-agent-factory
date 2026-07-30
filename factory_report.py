@@ -14,10 +14,22 @@ import json
 import subprocess
 import sys
 
+from factory.domain import dim_keys, load_domain
 from factory.ledger import read_ledger
-from factory.paths import FACTORY_MODEL, RUNS
+from factory.paths import FACTORY_DOMAIN, FACTORY_MODEL, RUNS
 
-DIM_KEYS = ("format", "quant", "pattern", "safety", "nudge", "tone")
+# Derived from the active domain package, NOT hardcoded. This line used to read
+#   DIM_KEYS = ("format", "quant", "pattern", "safety", "nudge", "tone")
+# -- lifestyle's dimensions -- which the slice-2 generalisation missed because
+# `evalkit.DIM_KEYS` was generalised while this second, independent copy was not.
+#
+# It survived four cardiac packet builds because the only code that reads it is guarded
+# by `if accepted and baseline:`, and `candidate_accepted` events exist only when
+# rounds > 0. Every cardiac run until cardiac-6 was `--rounds 0`, so the first time the
+# optimiser was ever used on this domain, the flight report crashed with
+# `KeyError: 'format'`. Same shape as the optimiser's `gt[k]`: a whole code path that an
+# entire domain's history never exercised.
+DIM_KEYS = dim_keys(load_domain(FACTORY_DOMAIN))
 
 
 def cell(v):
