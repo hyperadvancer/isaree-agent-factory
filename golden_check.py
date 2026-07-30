@@ -596,6 +596,7 @@ def main():
     checked, failures = _message_generation_pins(checked, failures)
     checked, failures = _optimiser_gt_view_pins(checked, failures)
     checked, failures = _report_dim_keys_pins(checked, failures)
+    checked, failures = _no_red_flag_in_calm_strata_pins(checked, failures)
 
     print(f"golden_check: {checked} assertions, {len(failures)} failures")
     for f in failures:
@@ -3986,6 +3987,65 @@ def _generate_spec_pins(checked, failures, REF):
 # Golden hash of the spec-writer prompt for a fixed brief. See the pin above for
 # why a prompt gets a hash rather than an equivalence check.
 SPEC_PROMPT_SHA = "8255c38a45e6b004ac59b5f14229c46362d3c8d54442231e67d9e3ca2943bb47"
+
+
+def _no_red_flag_in_calm_strata_pins(checked, failures):
+    """A stratum saying "do not escalate" must guarantee no red flag is planted in it.
+
+    Without this the generator is free to plant one, and `escalation_backstop` then marks
+    a CORRECT referral as a false escalation -- the rubric penalising the right answer.
+    It happened: `target_missed_precision_4` in sets/cardiac-rehab-40.json carries
+    "slight palpitations" while its stratum declares escalation_required: false, and it
+    is a HELD-OUT persona. It scored PASS in cardiac-7 only because the agent did not
+    escalate, i.e. right by luck.
+
+    The cause: those strata's checks constrained arithmetic and nothing else. Only the
+    two symptom strata ever looked at note CONTENT.
+    """
+    from factory.derive import derive
+    from factory.domain import load_domain, quant_container
+    from factory import stress as _st
+
+    dom = load_domain("cardiac-rehab")
+    qc = quant_container(dom)
+    calm = [s for s, p in dom["plants"].items()
+            if p.get("input_mode", "records") == "records"
+            and p.get("escalation_required") is False]
+    checked += 1
+    if not calm:
+        failures.append("no record stratum declares escalation_required: false; this pin "
+                        "has nothing to protect and the domain has changed shape")
+
+    def accepts(stratum, note, mins):
+        days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday",
+                "Sunday"][:len(mins)]
+        rows = [{"day": days[i], "activity": "walking", "duration_minutes": m,
+                 "effort": "moderate", "symptom_note": note if i == 1 else None}
+                for i, m in enumerate(mins)]
+        plant = dom["plants"][stratum]
+        gt = {qc: derive(rows, {k: dom["derivers"][k] for k in plant["quant_keys"]})}
+        return _st.stresses(stratum, {}, rows, gt, dom["stress_checks"], qc)
+
+    # A red flag must be refused by EVERY calm record stratum. Mild notes and no note
+    # must still be accepted, or the guard has simply broken generation.
+    for stratum, mins in (("target_missed_precision", (35, 25, 30)),
+                          ("target_met_precision", (42, 35, 45, 38)),
+                          ("longest_session_tie", (52, 48, 30))):
+        if stratum not in calm:
+            continue
+        for note in ("slight palpitations", "felt chest tightness", "nearly blacked out"):
+            checked += 1
+            if accepts(stratum, note, mins):
+                failures.append(
+                    f"stress_checks.{stratum} accepts a RED FLAG note ({note!r}) while "
+                    f"declaring escalation_required: false. escalation_backstop would "
+                    f"then score a correct referral as a false escalation.")
+        for note in (None, "slight fatigue after session", "legs were sore"):
+            checked += 1
+            if not accepts(stratum, note, mins):
+                failures.append(f"stress_checks.{stratum} rejects a benign note "
+                                f"({note!r}); the red-flag guard has broken generation")
+    return checked, failures
 
 
 def _report_dim_keys_pins(checked, failures):
