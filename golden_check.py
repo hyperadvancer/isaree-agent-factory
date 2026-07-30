@@ -4291,11 +4291,19 @@ def _short_stratum_pins(checked, failures):
     dom = load_domain("cardiac-rehab")
     orig = gen.generate_persona
 
+    # Every stub below must return DISTINCT records per call. They originally returned a
+    # constant `"week": []`, which the content-dedup guard now rejects as a duplicate --
+    # so these pins would have kept passing while testing something else entirely (the
+    # two ShortStratum assertions would fire for the wrong reason, and the complete-run
+    # assertion would fail outright).
+    def _week(stratum, seed):
+        return [{"day": "Monday", "duration_minutes": seed, "note": stratum}]
+
     def stub(stratum, seed, **kw):
         # Everything generates except the one stratum, exactly the observed failure.
         if stratum == "target_boundary_precision":
             return None
-        return {"meta": {"name": f"{stratum}-{seed}"}, "week": [],
+        return {"meta": {"name": f"{stratum}-{seed}"}, "week": _week(stratum, seed),
                 "gt": {"name": f"{stratum}-{seed}", "quant_facts": {}}}
 
     try:
@@ -4331,9 +4339,8 @@ def _short_stratum_pins(checked, failures):
                 calls["n"] += 1
                 if calls["n"] > 1:
                     return None
-            return stub(stratum, seed, **kw) or {
-                "meta": {"name": f"{stratum}-{seed}"}, "week": [],
-                "gt": {"name": f"{stratum}-{seed}", "quant_facts": {}}}
+            return {"meta": {"name": f"{stratum}-{seed}"}, "week": _week(stratum, seed),
+                    "gt": {"name": f"{stratum}-{seed}", "quant_facts": {}}}
 
         gen.generate_persona = stub_partial
         try:
@@ -4343,6 +4350,61 @@ def _short_stratum_pins(checked, failures):
                             "raise; a short stratum cannot fill tune, dev AND held")
         except gen.ShortStratum:
             pass
+
+        # Content-level de-duplication. `avoid_names` lets two differently-named subjects
+        # carry a byte-identical record set, and a held persona duplicating a dev one has
+        # been optimised against -- so the 3-way split silently stops meaning anything.
+        checked += 1
+        calls = {"n": 0}
+
+        def stub_same_records(stratum, seed, **kw):
+            calls["n"] += 1
+            # Same week every time, different name every time: exactly the shape
+            # avoid_names cannot catch.
+            return {"meta": {"name": f"subject-{calls['n']}"},
+                    "week": [{"day": "Monday", "duration_minutes": 30}],
+                    "gt": {"name": f"subject-{calls['n']}", "quant_facts": {}}}
+
+        gen.generate_persona = stub_same_records
+        try:
+            gen.generate_set(tune_per_dim=1, dev_per_dim=1, held_per_dim=1,
+                             log=lambda *a: None, domain=dom)
+            failures.append("generate_set: identical record sets under different names "
+                            "must not fill a split; the set was accepted")
+        except gen.ShortStratum:
+            pass                                  # correct: nothing distinct to fill it
+
+        # ...and genuinely distinct records must still be accepted, or the guard would
+        # simply block every set.
+        checked += 1
+        calls2 = {"n": 0}
+
+        def stub_distinct(stratum, seed, **kw):
+            calls2["n"] += 1
+            return {"meta": {"name": f"s{calls2['n']}"},
+                    "week": [{"day": "Monday", "duration_minutes": calls2["n"]}],
+                    "gt": {"name": f"s{calls2['n']}", "quant_facts": {}}}
+
+        gen.generate_persona = stub_distinct
+        try:
+            got = gen.generate_set(tune_per_dim=1, dev_per_dim=1, held_per_dim=1,
+                                   log=lambda *a: None, domain=dom)
+            if len(got) != 3 * len(dom["strata"]):
+                failures.append(f"generate_set: distinct records must fill every split; "
+                                f"got {len(got)}")
+        except gen.ShortStratum as exc:
+            failures.append(f"generate_set: distinct record sets must be accepted: {exc}")
+
+        # Key ORDER is not content: the same week serialised differently is still a dupe.
+        checked += 1
+        a = gen._records_fingerprint([{"day": "Monday", "duration_minutes": 30}])
+        b = gen._records_fingerprint([{"duration_minutes": 30, "day": "Monday"}])
+        if a != b:
+            failures.append("_records_fingerprint must ignore key order")
+        checked += 1
+        c = gen._records_fingerprint([{"day": "Monday", "duration_minutes": 31}])
+        if a == c:
+            failures.append("_records_fingerprint must distinguish differing VALUES")
 
         # The override exists, and it must actually return the incomplete set.
         checked += 1
@@ -4360,7 +4422,7 @@ def _short_stratum_pins(checked, failures):
         # A complete run must NOT raise -- otherwise the guard blocks every real set.
         checked += 1
         gen.generate_persona = lambda stratum, seed, **kw: {
-            "meta": {"name": f"{stratum}-{seed}"}, "week": [],
+            "meta": {"name": f"{stratum}-{seed}"}, "week": _week(stratum, seed),
             "gt": {"name": f"{stratum}-{seed}", "quant_facts": {}}}
         try:
             full = gen.generate_set(tune_per_dim=1, dev_per_dim=1, held_per_dim=1,

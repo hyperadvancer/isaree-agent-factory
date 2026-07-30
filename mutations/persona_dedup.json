@@ -1,0 +1,32 @@
+[
+  {
+    "label": "content dedup removed: identical weeks fill tune, dev and held again",
+    "file": "factory/generate.py",
+    "old": "            fingerprint = _records_fingerprint(p[\"week\"])\n            if fingerprint in seen_records:\n                continue\n            seen_records.add(fingerprint)",
+    "new": "            pass"
+  },
+  {
+    "label": "dedup scoped per-stratum, so a dev/held duplicate still slips through",
+    "file": "factory/generate.py",
+    "old": "            if fingerprint in seen_records:\n                continue\n            seen_records.add(fingerprint)",
+    "new": "            if False:\n                continue\n            seen_records.add(fingerprint)"
+  },
+  {
+    "label": "fingerprint keys off the subject name, which was never the problem",
+    "file": "factory/generate.py",
+    "old": "            fingerprint = _records_fingerprint(p[\"week\"])",
+    "new": "            fingerprint = _records_fingerprint(p[\"meta\"])"
+  },
+  {
+    "label": "fingerprint becomes key-order sensitive, so a re-serialised dupe passes",
+    "file": "factory/generate.py",
+    "old": "        json.dumps(rows, sort_keys=True, separators=(\",\", \":\")).encode()).hexdigest()",
+    "new": "        json.dumps(rows, separators=(\",\", \":\")).encode()).hexdigest()"
+  },
+  {
+    "label": "fingerprint uses only row COUNT, collapsing every same-length week",
+    "file": "factory/generate.py",
+    "old": "    return hashlib.sha256(\n        json.dumps(rows, sort_keys=True, separators=(\",\", \":\")).encode()).hexdigest()",
+    "new": "    return hashlib.sha256(str(len(rows)).encode()).hexdigest()"
+  }
+]

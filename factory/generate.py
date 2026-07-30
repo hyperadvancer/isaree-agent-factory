@@ -29,6 +29,7 @@ but it does mean a future generated set is not drawn from precisely the same
 acceptance region as `sets/lifestyle-24.json` was. Existing sets are stored as JSON
 and are unaffected.
 """
+import hashlib
 import json
 import urllib.request
 
@@ -202,6 +203,17 @@ def generate_persona(stratum, seed, temp=0.7, tries=4, avoid_names=(), domain=No
     return None
 
 
+def _records_fingerprint(rows) -> str:
+    """Content identity of a record set, insensitive to key order but to nothing else.
+
+    Deliberately the WHOLE record set rather than the derived values: two weeks that
+    happen to total the same minutes are genuinely different cases and both are worth
+    testing, whereas two byte-identical weeks are one case counted twice.
+    """
+    return hashlib.sha256(
+        json.dumps(rows, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
 class ShortStratum(RuntimeError):
     """A stratum produced fewer personas than the split needs.
 
@@ -233,7 +245,7 @@ def generate_set(dims=None, tune_per_dim=2, dev_per_dim=1, held_per_dim=1,
     domain = domain or DOMAIN
     strata = dims or domain.get("strata") or list(domain.get("plants") or {})
     n = tune_per_dim + dev_per_dim + held_per_dim
-    used, personas, short = set(), {}, []
+    used, personas, short, seen_records = set(), {}, [], set()
     for stratum in strata:
         made = 0
         for seed in range(1, n * 6 + 1):
@@ -242,6 +254,22 @@ def generate_set(dims=None, tune_per_dim=2, dev_per_dim=1, held_per_dim=1,
             p = generate_persona(stratum, seed, temp=temp, avoid_names=used, domain=domain)
             if not p:
                 continue
+            # Reject a persona whose RECORDS duplicate one already accepted, not merely
+            # one whose name does. `avoid_names` alone lets two differently-named
+            # subjects carry a byte-identical record set, and when that pair straddles
+            # the tune/dev/held boundary the split stops meaning anything: held-out is
+            # the true test precisely because the loop never optimised against it, and a
+            # held persona that duplicates a dev one has been optimised against.
+            #
+            # Not hypothetical. The first cardiac set generated after the plants were
+            # tightened put an identical week in dev AND held-out, and another in tune
+            # AND dev. No stored set has ever contained a duplicate, so this had gone
+            # unnoticed: a constrained plant collapses the model's output diversity, and
+            # nothing was watching for the collapse.
+            fingerprint = _records_fingerprint(p["week"])
+            if fingerprint in seen_records:
+                continue
+            seen_records.add(fingerprint)
             # A subject need not have a "name": the lifestyle persona does, an agenda
             # meeting does not. Only track a name when there is one.
             if p["meta"].get("name"):
