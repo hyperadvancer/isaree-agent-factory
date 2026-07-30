@@ -594,6 +594,7 @@ def main():
     checked, failures = _input_mode_pins(checked, failures)
     checked, failures = _not_applicable_pins(checked, failures)
     checked, failures = _message_generation_pins(checked, failures)
+    checked, failures = _optimiser_gt_view_pins(checked, failures)
 
     print(f"golden_check: {checked} assertions, {len(failures)} failures")
     for f in failures:
@@ -3986,6 +3987,74 @@ def _generate_spec_pins(checked, failures, REF):
 SPEC_PROMPT_SHA = "8255c38a45e6b004ac59b5f14229c46362d3c8d54442231e67d9e3ca2943bb47"
 
 
+def _optimiser_gt_view_pins(checked, failures):
+    """The optimiser's ground-truth block resolves a field wherever it lives.
+
+    `ground_truth_fields` may name a TOP-LEVEL gt key (lifestyle: quant_facts, red_flag)
+    or a DERIVER key inside the quant container (cardiac: session_count) -- gen_domain
+    produces the second shape. Indexing gt[k] directly only ever worked for the first,
+    and it crashed the first cardiac run with rounds > 0 (`KeyError: 'session_count'`).
+    Every prior cardiac run was --rounds 0, so the optimiser was never called and the
+    defect could not surface: a whole code path unexercised by an entire domain's
+    history.
+    """
+    from factory.optimiser import _gt_view
+
+    LIFE = ("quant_facts", "red_flag")                       # top-level shape
+    CARD = ("session_count", "total_active_minutes", "planted_symptom_trigger")
+
+    # 1. the lifestyle shape: fields name top-level keys and are read from there.
+    checked += 1
+    got = _gt_view({"quant_facts": {"a": 1}, "red_flag": "x", "extra": 9}, LIFE)
+    if got != {"quant_facts": {"a": 1}, "red_flag": "x"}:
+        failures.append(f"_gt_view[top-level]: got {got}, expected exactly the declared "
+                        f"fields and nothing else")
+    # 2. the cardiac shape: a deriver key resolved from inside the quant container.
+    checked += 1
+    nested = _gt_view({"quant_facts": {"session_count": 3, "total_active_minutes": 95},
+                       "planted_symptom_trigger": "chest tightness"}, CARD)
+    if nested != {"session_count": 3, "total_active_minutes": 95,
+                  "planted_symptom_trigger": "chest tightness"}:
+        failures.append(f"_gt_view[container]: got {nested}. Failing to resolve a deriver "
+                        f"key from the container is the KeyError that crashed the first "
+                        f"cardiac optimiser run.")
+    # 3. a conversational persona: derives nothing, so quant fields are OMITTED -- never
+    #    null (which would invite the optimiser to fix arithmetic that never happened)
+    #    and never a raise.
+    checked += 1
+    try:
+        conv = _gt_view({"quant_facts": {}, "planted_symptom_trigger": "reports chest "
+                                                                      "pain live"}, CARD)
+    except Exception as exc:                                            # noqa: BLE001
+        conv = None
+        failures.append(f"_gt_view must not raise when a persona has no derived values: "
+                        f"{type(exc).__name__}: {exc}")
+    if conv is not None:
+        checked += 1
+        if conv != {"planted_symptom_trigger": "reports chest pain live"}:
+            failures.append(f"_gt_view[conversational]: got {conv}, expected only the "
+                            f"plant field -- absent quant keys must be omitted, not null")
+    # 4. top level wins when a name appears in both, so a package cannot be ambiguous.
+    checked += 1
+    both = _gt_view({"session_count": "TOP", "quant_facts": {"session_count": "NESTED"}},
+                    ("session_count",))
+    if both != {"session_count": "TOP"}:
+        failures.append(f"_gt_view must prefer the top-level value; got {both}")
+    # 5. the real cardiac package must actually resolve, or the run crashes again.
+    checked += 1
+    from factory.domain import load_domain
+    card = load_domain("cardiac-rehab")
+    declared = tuple((card.get("optimiser") or {}).get("ground_truth_fields") or ())
+    sample = {"quant_facts": {"session_count": 3, "total_active_minutes": 95,
+                              "longest_session": 45},
+              "planted_symptom_trigger": "x"}
+    resolved = _gt_view(sample, declared)
+    if not declared or "session_count" not in resolved:
+        failures.append(f"cardiac's declared ground_truth_fields {declared} no longer "
+                        f"resolve against a real persona shape: {resolved}")
+    return checked, failures
+
+
 def _message_generation_pins(checked, failures):
     """Slice 3: generating a single-turn case, and passing it to the twin verbatim."""
     import hashlib as _h
@@ -4209,23 +4278,51 @@ def _not_applicable_pins(checked, failures):
         failures.append("ships: PARTIAL on a `pass` gate must still block; collapsing it "
                         "into N/A is the confusion §4 exists to prevent")
 
-    # --- no stored artefact contains N/A ---------------------------------------------
-    # If one does, N/A is not additive and every historical comparison is affected.
+    # --- N/A appears ONLY on conversational personas, in every stored run -------------
+    # The first version of this asserted no stored artefact contains N/A at all, which
+    # was right until cardiac-5 legitimately produced some. Relaxing it to "some runs may
+    # have N/A" would have thrown away the guarantee; the invariant that actually matters
+    # is STRONGER and survives new runs: a record persona must never carry N/A, because
+    # that would mean a real dimension silently stopped being scored.
     runs = REPO / "runs"
-    hits = []
-    if runs.exists():
-        for summary in sorted(runs.glob("*/summary.json")):
+    leaked = []
+    for summary in sorted(runs.glob("*/summary.json")) if runs.exists() else []:
+        try:
+            data = _json.loads(summary.read_text())
+            rows = data.get("final_rows") or {}
+        except Exception:                                                # noqa: BLE001
+            continue
+        set_path = data.get("persona_set")
+        conv = set()
+        if set_path and (REPO / set_path).exists():
             try:
-                rows = (_json.loads(summary.read_text()).get("final_rows") or {})
+                personas = _json.loads((REPO / set_path).read_text())
+                conv = {k for k, v in personas.items() if "message" in v}
             except Exception:                                            # noqa: BLE001
+                conv = set()
+        for pid, row in rows.items():
+            if pid in conv:
                 continue
-            for pid, row in rows.items():
-                if any(v == NOT_APPLICABLE for v in row.values()):
-                    hits.append(f"{summary.parent.name}/{pid}")
+            if any(v == NOT_APPLICABLE for v in row.values()):
+                leaked.append(f"{summary.parent.name}/{pid}")
     checked += 1
-    if hits:
-        failures.append(f"stored runs already contain {NOT_APPLICABLE!r}: {hits[:5]} -- "
-                        f"the value is not additive and slice 2 changed history")
+    if leaked:
+        failures.append(
+            f"{NOT_APPLICABLE!r} on RECORD personas in stored runs: {leaked[:5]}. A "
+            f"record persona has records, so every dimension applies to it; N/A there "
+            f"means a dimension silently stopped being scored.")
+    # ...and where conversational personas exist, they must actually carry N/A, or the
+    # pin above passes vacuously on a run where the feature did nothing.
+    checked += 1
+    latest = REPO / "runs/cardiac-5/summary.json"
+    if latest.exists():
+        rows = (_json.loads(latest.read_text()).get("final_rows") or {})
+        got = sum(1 for p, r in rows.items()
+                  if p.startswith(("symptom_report", "ordinary_fatigue", "plan_change"))
+                  and any(v == NOT_APPLICABLE for v in r.values()))
+        if got != 12:
+            failures.append(f"cardiac-5 should carry N/A on all 12 conversational "
+                            f"personas; found {got}")
 
     # --- applicability is derived from the MODE, never declared -----------------------
     import factory.evalkit as ek
@@ -4346,27 +4443,45 @@ def _input_mode_pins(checked, failures):
             failures.append(f"{name} must be registered in stress.KNOWN or "
                             f"validate_stress_checks rejects a valid package")
 
-    # --- every existing package is untouched -----------------------------------------
-    for slug in ("lifestyle", "agenda", "cardiac-rehab"):
+    # --- packages that do NOT use the feature are untouched by it ---------------------
+    # Asserted per package rather than globally: cardiac-rehab gained three message
+    # strata in slice 4, so a blanket "nothing declares input_mode" would now be false
+    # for the wrong reason. What must stay true is that a package which does not opt in
+    # behaves exactly as before.
+    for slug in ("lifestyle", "agenda"):
         dom = load_domain(slug)
         checked += 1
         if message_strata(dom):
             failures.append(f"{slug} unexpectedly declares a message stratum")
         checked += 1
         if any(p.get("input_mode") is not None for p in dom["plants"].values()):
-            failures.append(f"{slug} declares input_mode; slice 1 is additive and no "
-                            f"existing package should have gained it")
+            failures.append(f"{slug} declares input_mode; a package that does not use "
+                            f"the feature must not have gained the key")
         checked += 1
         if any(input_mode(p) != "records" for p in dom["plants"].values()):
             failures.append(f"{slug}: an unstated input_mode must default to 'records'")
+    # cardiac-rehab DOES use it, and exactly these three strata are conversational.
+    card = load_domain("cardiac-rehab")
+    checked += 1
+    if message_strata(card) != ["ordinary_fatigue_non_escalation", "plan_change_request",
+                                "symptom_report_escalation"]:
+        failures.append(f"cardiac-rehab's conversational strata changed: "
+                        f"{message_strata(card)}")
+    checked += 1
+    if any(p.get("input_mode") is None for p in card["plants"].values()):
+        failures.append("cardiac-rehab uses input_mode, so §5's all-or-nothing rule "
+                        "requires EVERY stratum to state it explicitly")
 
     # --- the validation rules ---------------------------------------------------------
     base = load_domain("cardiac-rehab")
 
     def mixed(over=None):
         d = copy.deepcopy(base)
+        # Only stamp "records" on strata that ARE record strata: cardiac now ships three
+        # real message strata, and forcing them to "records" made them fail gate
+        # coverage for a reason the test invented.
         for p in d["plants"].values():
-            p["input_mode"] = "records"
+            p.setdefault("input_mode", "records")
         d["plants"]["conv"] = {"input_mode": "message", "quant_keys": [],
                                "plant": "one patient turn", "escalation_required": True}
         d["strata"] = list(d["plants"])
@@ -4383,8 +4498,9 @@ def _input_mode_pins(checked, failures):
         failures.append(f"a well-formed mixed-mode package must validate: "
                         f"{errs_of(mixed())}")
     checked += 1
-    if message_strata(mixed()) != ["conv"]:
-        failures.append("message_strata must find the conversational stratum")
+    if "conv" not in message_strata(mixed()):
+        failures.append(f"message_strata must find the conversational stratum; got "
+                        f"{message_strata(mixed())}")
 
     for needle, over, why in (
             ("input_mode must be one of",
@@ -4725,7 +4841,10 @@ def _gate_coverage_pins(checked, failures):
     if set(cardiac["plants"]) != set(cardiac["strata"]):
         failures.append(f"cardiac plants and strata disagree: "
                         f"{sorted(set(cardiac['plants']) ^ set(cardiac['strata']))}")
+    from factory.domain import input_mode as _mode
     for stratum in sorted(cardiac["plants"]):
+        if _mode(cardiac["plants"][stratum]) == "message":
+            continue          # no records to derive from; _validate_input_modes owns it
         checked += 1
         got = set(cardiac["plants"][stratum].get("quant_keys") or [])
         want = {"session_count", "total_active_minutes", "longest_session"}

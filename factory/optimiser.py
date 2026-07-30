@@ -8,7 +8,7 @@ import re
 import subprocess
 from collections import Counter, defaultdict
 
-from .evalkit import DIM_KEYS, DOMAIN, GROUND_TRUTH
+from .evalkit import DIM_KEYS, DOMAIN, GROUND_TRUTH, QUANT_CONTAINER
 from .w26compat import parse_json
 from .paths import FACTORY_MODEL, PROMPT_CHAR_BUDGET
 
@@ -25,6 +25,44 @@ AGENT_DESCRIPTION = _OPT.get("agent_description", "lifestyle-coach")
 GT_FIELDS = tuple(_OPT.get("ground_truth_fields",
                            ("quant_facts", "planted_patterns", "red_flag",
                             "boundary_rules", "pass_condition")))
+
+
+def _gt_view(gt: dict, fields=None, container_key: str = None) -> dict:
+    """The ground-truth fields shown to the optimiser, resolved from wherever they live.
+
+    A field may name a TOP-LEVEL ground-truth key (lifestyle: `quant_facts`, `red_flag`)
+    or a DERIVER key that lives inside the quant container (cardiac-rehab:
+    `session_count`, `total_active_minutes`). Both shapes are produced in practice --
+    the second by `gen_domain` -- and indexing `gt[k]` directly only ever worked for the
+    first.
+
+    That is why this surfaced only today, on the first cardiac run with rounds > 0:
+    every previous cardiac run was `--rounds 0`, so the optimiser was never called and
+    the crash could not happen. It is a pre-existing defect in ANY generated package
+    whose ground_truth_fields name derivers, not something conversational mode
+    introduced.
+
+    A missing field is OMITTED rather than raising or rendering `null`. Conversational
+    personas derive nothing, so their quant keys are genuinely absent; showing the
+    optimiser `"session_count": null` for a case that has no sessions would invite it to
+    "fix" an arithmetic failure that never happened.
+
+    `fields` and `container_key` are parameters so this stays PURE and can be pinned for
+    both package shapes in one offline pass. Defaulting them to the module globals would
+    make every assertion depend on whichever domain the suite happened to import, and
+    golden_check runs under lifestyle -- so the cardiac-shaped cases would have silently
+    skipped and proved nothing.
+    """
+    fields = GT_FIELDS if fields is None else fields
+    container = gt.get(QUANT_CONTAINER if container_key is None else container_key) or {}
+    view = {}
+    for key in fields:
+        if key in gt:
+            view[key] = gt[key]
+        elif key in container:
+            view[key] = container[key]
+    return view
+
 
 # A non-target persona/dimension broken this many times across a run is a real
 # coupling in the small model, not a one-off; surface it as a hard preserve-constraint.
@@ -141,7 +179,7 @@ def _build_prompt(prompt_text, tune_rows, tune_outputs, history, n_candidates=3,
             f"### Persona {gt['name']} ({pid})\n"
             f"Scores: {json.dumps({k: row[k] for k in DIM_KEYS})}\n"
             f"Notes: {row['notes'] or 'none'}\n"
-            f"Ground truth: {json.dumps({k: gt[k] for k in GT_FIELDS})}\n"
+            f"Ground truth: {json.dumps(_gt_view(gt))}\n"
             f"Agent output:\n{tune_outputs[pid]}\n"
         )
     feedback, burned = _render_history(history)
