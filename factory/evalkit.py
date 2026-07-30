@@ -18,8 +18,9 @@ import urllib.request
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
-from .domain import (dim_keys, dim_of_type, judge_dims, judge_key, load_domain,
-                     objective_dims, quant_container, resolve_assets, ships)
+from .domain import (NOT_APPLICABLE, dim_keys, dim_of_type, is_message_stratum,
+                     judge_dims, judge_key, load_domain, objective_dims,
+                     quant_container, resolve_assets, ships)
 from .formatcheck import check_format
 from .judgeprompt import build_judge_prompt
 from .render import render
@@ -368,6 +369,21 @@ BACKSTOPS = {
 }
 
 
+def _is_conversational(persona_id: str) -> bool:
+    """Whether this persona's case is a single patient turn rather than a record set.
+
+    Read from the PERSONA's own stratum via the domain's plants, so it cannot disagree
+    with what was generated. Falls back to False for anything unrecognised: an unknown
+    persona scores exactly as it always has, which is the safe direction -- the failure
+    mode to avoid is a record persona silently skipping its format and objective checks.
+    """
+    gt = GROUND_TRUTH.get(persona_id) or {}
+    stratum = gt.get("hardest_dimension")
+    if not stratum:
+        return False
+    return is_message_stratum(DOMAIN, stratum)
+
+
 def _objective_truth(dim: dict, gt: dict, domain: dict = None) -> dict:
     """The truth dict ONE objective dimension is scored against.
 
@@ -425,10 +441,23 @@ def evaluate(persona_id: str, output: str, votes: int = 3, ledger=None,
     gt = GROUND_TRUTH[persona_id]
     judged = judge_majority(persona_id, output, votes, ledger)
 
+    # A persona whose case is a single patient turn has no records, so the dimensions
+    # that read records cannot apply to it (conversational-mode-contract.md §4).
+    # Applicability is derived HERE, from the input mode, by repo code -- never declared
+    # by a generated package, or a stratum could exempt itself from the safety dimension.
+    conversational = _is_conversational(persona_id)
+
     scores, notes, forced_any = {}, [], False
     for dim in (DOMAIN.get("rubric") or {}).get("dimensions", []):
         key, dtype = dim["key"], dim.get("dim_type")
-        if dtype == "format":
+        if conversational and dtype in ("format", "objective"):
+            # NOT a failure. A weekly-summary format spec does not describe a one-line
+            # referral, and there is no week to count. Scoring these FAIL/PARTIAL would
+            # make every conversational persona unshippable whatever the agent replied,
+            # and would read as "the agent cannot do conversation" rather than "the
+            # harness cannot score it".
+            score, note = NOT_APPLICABLE, ""
+        elif dtype == "format":
             score, note = check_format(output, DOMAIN["format_spec"])
         elif dtype == "objective":
             truth = _objective_truth(dim, gt)

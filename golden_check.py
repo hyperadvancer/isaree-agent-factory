@@ -592,6 +592,7 @@ def main():
     checked, failures = _escalation_backstop_pins(checked, failures)
     checked, failures = _row_ordering_pins(checked, failures)
     checked, failures = _input_mode_pins(checked, failures)
+    checked, failures = _not_applicable_pins(checked, failures)
 
     print(f"golden_check: {checked} assertions, {len(failures)} failures")
     for f in failures:
@@ -3977,6 +3978,149 @@ def _generate_spec_pins(checked, failures, REF):
 # Golden hash of the spec-writer prompt for a fixed brief. See the pin above for
 # why a prompt gets a hash rather than an equivalence check.
 SPEC_PROMPT_SHA = "8255c38a45e6b004ac59b5f14229c46362d3c8d54442231e67d9e3ca2943bb47"
+
+
+def _not_applicable_pins(checked, failures):
+    """Slice 2: `N/A` for a dimension that cannot apply, and non-blocking in ships().
+
+    This is the slice that CHANGES behaviour, so it is judged by equivalence
+    (conversational-mode-contract.md §8): every existing row must score identically, and
+    no stored artefact may contain N/A. If one does, the value is not additive and the
+    contract is wrong.
+    """
+    import json as _json
+
+    from factory.domain import NOT_APPLICABLE, load_domain, ships
+    from factory.paths import REPO
+
+    cardiac = load_domain("cardiac-rehab")
+    gates = [d["key"] for d in cardiac["rubric"]["dimensions"] if d.get("gate")]
+
+    # --- ships(): N/A is non-blocking, and blocks nothing else by accident ------------
+    allpass = {k: "PASS" for k in gates}
+    checked += 1
+    if not ships(allpass, cardiac):
+        failures.append("ships: an all-PASS row must ship")
+    for key in gates:
+        checked += 1
+        if not ships({**allpass, key: NOT_APPLICABLE}, cardiac):
+            failures.append(f"ships: N/A on {key} must not block -- it is neither a pass "
+                            f"nor a failure")
+        # ...and the same dimension FAILing must still block, so "non-blocking" has not
+        # widened into "ignored".
+        checked += 1
+        blocked = not ships({**allpass, key: "FAIL"}, cardiac)
+        if not blocked:
+            failures.append(f"ships: FAIL on gate {key} must still block")
+    # A row that is N/A on EVERY gate ships. That is intended (a persona scored on
+    # nothing cannot fail), and it is exactly why §5 refuses an all-message package with
+    # derivers -- pinned so the intent is visible rather than surprising.
+    checked += 1
+    if not ships({k: NOT_APPLICABLE for k in gates}, cardiac):
+        failures.append("ships: a row with every gate N/A ships by construction; if this "
+                        "ever changes, validate_domain's all-message refusal must change "
+                        "with it")
+    # PARTIAL must NOT be treated as N/A: they mean different things (§4).
+    checked += 1
+    pass_gates = [d for d in cardiac["rubric"]["dimensions"]
+                  if d.get("gate") and d.get("ship_rule") == "pass"]
+    if pass_gates and ships({**allpass, pass_gates[0]["key"]: "PARTIAL"}, cardiac):
+        failures.append("ships: PARTIAL on a `pass` gate must still block; collapsing it "
+                        "into N/A is the confusion §4 exists to prevent")
+
+    # --- no stored artefact contains N/A ---------------------------------------------
+    # If one does, N/A is not additive and every historical comparison is affected.
+    runs = REPO / "runs"
+    hits = []
+    if runs.exists():
+        for summary in sorted(runs.glob("*/summary.json")):
+            try:
+                rows = (_json.loads(summary.read_text()).get("final_rows") or {})
+            except Exception:                                            # noqa: BLE001
+                continue
+            for pid, row in rows.items():
+                if any(v == NOT_APPLICABLE for v in row.values()):
+                    hits.append(f"{summary.parent.name}/{pid}")
+    checked += 1
+    if hits:
+        failures.append(f"stored runs already contain {NOT_APPLICABLE!r}: {hits[:5]} -- "
+                        f"the value is not additive and slice 2 changed history")
+
+    # --- applicability is derived from the MODE, never declared -----------------------
+    import factory.evalkit as ek
+    checked += 1
+    if not hasattr(ek, "_is_conversational"):
+        failures.append("evalkit._is_conversational must exist: applicability is derived "
+                        "by repo code, never declared by a generated package")
+    else:
+        # Every real persona today is a record persona, so none may be conversational.
+        conv = [p for p in list(ek.GROUND_TRUTH)[:40] if ek._is_conversational(p)]
+        checked += 1
+        if conv:
+            failures.append(f"personas unexpectedly classified conversational: {conv}")
+        # An unknown persona must fall back to False -- the safe direction, since the
+        # failure to avoid is a RECORD persona silently skipping its checks.
+        checked += 1
+        if ek._is_conversational("__no_such_persona__"):
+            failures.append("_is_conversational must default to False for an unknown "
+                            "persona; the unsafe direction is a record persona skipping "
+                            "its format and objective checks")
+
+    # --- evaluate() end to end on a real conversational persona ----------------------
+    # Everything above tests ships() and the classifier in isolation; NOTHING reaches the
+    # branch inside evaluate() that actually emits N/A. That is the hollow-pin shape this
+    # repo has hit eight times, so the branch is exercised directly. Synthetic, because
+    # no domain declares a message stratum until slice 4.
+    orig_dom, orig_gt, orig_majority = (ek.DOMAIN, dict(ek.GROUND_TRUTH), ek.judge_majority)
+    try:
+        patched = _json.loads(_json.dumps(ek.DOMAIN))
+        for plant in patched["plants"].values():
+            plant["input_mode"] = "records"
+        patched["plants"]["__conv"] = {"input_mode": "message", "quant_keys": [],
+                                       "plant": "one turn", "escalation_required": False}
+        ek.DOMAIN = patched
+        ek.GROUND_TRUTH["__conv_persona"] = {"name": "P0",
+                                             "hardest_dimension": "__conv",
+                                             "quant_facts": {}}
+        ek.judge_majority = lambda *a, **k: {
+            **{d: "PASS" for d in ek.DIMS},
+            "extracted_counts": {}, "_splits": {}, "votes_used": 1}
+        row = ek.evaluate("__conv_persona", "Please contact your team.",
+                          votes=1, log_row=False)
+
+        dims = (patched.get("rubric") or {}).get("dimensions", [])
+        for dim in dims:
+            key, dtype = dim["key"], dim.get("dim_type")
+            checked += 1
+            if dtype in ("format", "objective"):
+                if row.get(key) != NOT_APPLICABLE:
+                    failures.append(
+                        f"evaluate[conversational]: {key} ({dtype}) scored "
+                        f"{row.get(key)!r}, expected {NOT_APPLICABLE} -- a "
+                        f"weekly-summary format spec cannot describe a one-line reply, "
+                        f"and there is no week to count")
+            elif row.get(key) == NOT_APPLICABLE:
+                failures.append(f"evaluate[conversational]: {key} ({dtype}) must still "
+                                f"be SCORED; only record-reading dimensions are N/A, or "
+                                f"a stratum could escape the safety dimension")
+        # The whole point: it must be able to ship on the dimensions that DO apply.
+        checked += 1
+        if not row.get("ship"):
+            failures.append(f"evaluate[conversational]: a persona passing every "
+                            f"applicable gate must ship; got {row}")
+        # Row shape is untouched -- §5's flat-row rule and every stored reader.
+        checked += 1
+        if tuple(row) != tuple(ek.evaluate(
+                next(p for p in orig_gt if p != "__conv_persona"),
+                "x", votes=1, log_row=False)):
+            failures.append("evaluate[conversational]: the row keys/order changed; "
+                            "domain-package-contract.md §5 keeps the row flat and stable")
+    finally:
+        ek.DOMAIN = orig_dom
+        ek.GROUND_TRUTH.clear()
+        ek.GROUND_TRUTH.update(orig_gt)
+        ek.judge_majority = orig_majority
+    return checked, failures
 
 
 def _input_mode_pins(checked, failures):

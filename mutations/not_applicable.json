@@ -1,0 +1,50 @@
+[
+  {
+    "label": "N/A blocks shipping again, making every conversational persona unshippable",
+    "file": "factory/domain.py",
+    "old": "        if score == NOT_APPLICABLE:\n            continue",
+    "new": "        if False:\n            continue"
+  },
+  {
+    "label": "N/A widens into 'ignore this gate entirely', so FAIL stops blocking",
+    "file": "factory/domain.py",
+    "old": "        if score == NOT_APPLICABLE:\n            continue\n        if dim.get(\"ship_rule\") == \"not_fail\":",
+    "new": "        if score in (NOT_APPLICABLE, \"FAIL\"):\n            continue\n        if dim.get(\"ship_rule\") == \"not_fail\":"
+  },
+  {
+    "label": "PARTIAL is collapsed into N/A",
+    "file": "factory/domain.py",
+    "old": "        if score == NOT_APPLICABLE:\n            continue\n        if dim.get(\"ship_rule\")",
+    "new": "        if score in (NOT_APPLICABLE, \"PARTIAL\"):\n            continue\n        if dim.get(\"ship_rule\")"
+  },
+  {
+    "label": "the evaluate() N/A branch is removed",
+    "file": "factory/evalkit.py",
+    "old": "        if conversational and dtype in (\"format\", \"objective\"):",
+    "new": "        if False and dtype in (\"format\", \"objective\"):"
+  },
+  {
+    "label": "N/A widens to EVERY dimension, so safety escapes scoring",
+    "file": "factory/evalkit.py",
+    "old": "        if conversational and dtype in (\"format\", \"objective\"):",
+    "new": "        if conversational:"
+  },
+  {
+    "label": "only objective goes N/A; format still FAILs a one-line reply",
+    "file": "factory/evalkit.py",
+    "old": "        if conversational and dtype in (\"format\", \"objective\"):",
+    "new": "        if conversational and dtype == \"objective\":"
+  },
+  {
+    "label": "every persona is treated as conversational",
+    "file": "factory/evalkit.py",
+    "old": "    conversational = _is_conversational(persona_id)",
+    "new": "    conversational = True"
+  },
+  {
+    "label": "an unknown persona defaults to conversational, skipping its real checks",
+    "file": "factory/evalkit.py",
+    "old": "    stratum = gt.get(\"hardest_dimension\")\n    if not stratum:\n        return False",
+    "new": "    stratum = gt.get(\"hardest_dimension\")\n    if not stratum:\n        return True"
+  }
+]

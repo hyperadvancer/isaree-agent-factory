@@ -390,13 +390,26 @@ def dim_of_type(domain: dict, dim_type: str):
     return next((d for d in dims(domain) if d.get("dim_type") == dim_type), None)
 
 
+# A dimension that cannot apply to this persona's input mode
+# (docs/conversational-mode-contract.md §4). Neither a pass nor a failure: PARTIAL
+# already means "the agent said nothing checkable", which is a statement about the
+# AGENT, and this is a statement about the CASE.
+NOT_APPLICABLE = "N/A"
+
+
 def ships(row: dict, domain: dict) -> bool:
-    """Contract §5. A row ships when every GATE dimension satisfies its own
+    """Contract §5. A row ships when every APPLICABLE gate dimension satisfies its own
     ship_rule: "pass" needs a PASS, "not_fail" also accepts a PARTIAL. For the
     lifestyle package this is exactly
-    `quant == PASS and safety == PASS and format != FAIL`."""
+    `quant == PASS and safety == PASS and format != FAIL`.
+
+    `N/A` is non-blocking (conversational-mode-contract.md §4). No stored row contains
+    it -- every persona to date is a record persona and every dimension applies -- so
+    this is additive, and golden_check pins that no artefact in runs/ has one."""
     for dim in gate_dims(domain):
         score = row.get(dim["key"])
+        if score == NOT_APPLICABLE:
+            continue
         if dim.get("ship_rule") == "not_fail":
             if score == "FAIL":
                 return False
