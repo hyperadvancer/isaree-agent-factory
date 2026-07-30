@@ -590,6 +590,7 @@ def main():
     checked, failures = _short_stratum_pins(checked, failures)
     checked, failures = _gate_coverage_pins(checked, failures)
     checked, failures = _escalation_backstop_pins(checked, failures)
+    checked, failures = _row_ordering_pins(checked, failures)
 
     print(f"golden_check: {checked} assertions, {len(failures)} failures")
     for f in failures:
@@ -3975,6 +3976,84 @@ def _generate_spec_pins(checked, failures, REF):
 # Golden hash of the spec-writer prompt for a fixed brief. See the pin above for
 # why a prompt gets a hash rather than an equivalence check.
 SPEC_PROMPT_SHA = "8255c38a45e6b004ac59b5f14229c46362d3c8d54442231e67d9e3ca2943bb47"
+
+
+def _row_ordering_pins(checked, failures):
+    """`ordered: "subset"` — some enum values, in enum order, no duplicates.
+
+    Added 2026-07-30 because its absence had silently distorted a whole domain, not
+    because a new mode was wanted. cardiac-rehab declared `ordered: true` over
+    Monday-Sunday, so every persona carried seven sessions: `session_count_edge` could
+    only ever test counting to 7 (its plant asks for 1 to 7), and every week totalled
+    205-295 minutes, permanently above the 150-minute target -- which is why the "not
+    yet met" branch was never exercised where it is the correct answer.
+    """
+    from factory.domain import load_domain, validate_domain, validate_rows
+
+    cardiac = load_domain("cardiac-rehab")
+    schema = cardiac["data_schema"]
+
+    def week(days):
+        return [{"day": x, "activity": "walking", "duration_minutes": 30,
+                 "effort": "moderate", "symptom_note": None} for x in days]
+
+    ALL = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+    for days, want_ok, why in (
+            (["Monday", "Wednesday", "Saturday"], True, "a subset in enum order"),
+            (ALL, True, "the full enum is still a valid subset"),
+            (["Sunday"], True, "a single row"),
+            (["Wednesday", "Monday"], False, "out of enum order"),
+            (["Monday", "Monday"], False, "a duplicate row key"),
+            (["Monday", "Funday"], False, "a key outside the enum"),
+            (["Monday", "Monday", "Tuesday"], False,
+             "a duplicate that is still ASCENDING -- a sortedness check alone would "
+             "accept it and silently double a week")):
+        checked += 1
+        errs = validate_rows(week(days), schema)
+        if bool(errs) == want_ok:
+            failures.append(f"validate_rows[subset]: {why} -> "
+                            f"{'rejected' if errs else 'accepted'}, expected the "
+                            f"opposite ({errs[:1]})")
+
+    # cardiac must actually USE it, or the two distorted strata come straight back.
+    checked += 1
+    if schema["rows"].get("ordered") != "subset":
+        failures.append("cardiac-rehab rows.ordered must be \"subset\": with `true` every "
+                        "persona is forced to seven sessions, session_count_edge becomes "
+                        "vacuous and no week can fall below the 150-minute target")
+
+    # `true` must keep meaning EXACTLY the full enum in order -- lifestyle depends on it,
+    # and without this the subset pins would pass with `true` treated as `subset`.
+    life = load_domain("lifestyle")
+    lrows = life["data_schema"]["rows"]
+    checked += 1
+    if lrows.get("ordered") is not True:
+        failures.append("lifestyle rows.ordered must stay `true`: a lifestyle week has a "
+                        "row per day whether or not anything happened")
+    if lrows.get("enum"):
+        partial = [{**{lrows["key"]: v}} for v in list(lrows["enum"])[:-1]]
+        checked += 1
+        if not validate_rows(partial, {"rows": {**lrows, "fields": {}}}):
+            failures.append("validate_rows[true]: a PARTIAL set of enum values must be "
+                            "rejected when ordered is true; `true` has collapsed into "
+                            "`subset`")
+
+    # The schema validator must refuse a mode it cannot implement, and must not accept a
+    # subset with nothing to be a subset of.
+    import copy
+    bad = copy.deepcopy(cardiac)
+    bad["data_schema"]["rows"]["ordered"] = "sorted"
+    checked += 1
+    if not any("rows.ordered must be one of" in e for e in validate_domain(bad)):
+        failures.append("validate_domain: an unknown rows.ordered mode must be refused, "
+                        "not silently treated as falsy")
+    no_enum = copy.deepcopy(cardiac)
+    no_enum["data_schema"]["rows"].pop("enum", None)
+    checked += 1
+    if not any("subset" in e and "enum" in e for e in validate_domain(no_enum)):
+        failures.append("validate_domain: ordered=\"subset\" without an enum must be "
+                        "refused -- there is nothing to be a subset of")
+    return checked, failures
 
 
 def _escalation_backstop_pins(checked, failures):

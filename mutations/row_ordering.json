@@ -1,0 +1,50 @@
+[
+  {
+    "label": "subset mode removed: the key constraint is dropped entirely",
+    "file": "factory/domain.py",
+    "old": "    if not enum or not ordered:\n        return []",
+    "new": "    return []\n    if not enum or not ordered:\n        return []"
+  },
+  {
+    "label": "subset collapses into `true` (every enum value required again)",
+    "file": "factory/domain.py",
+    "old": "    if ordered is True:\n        return ([f\"{key} values must be exactly {list(enum)} in order\"]\n                if got != list(enum) else [])",
+    "new": "    if ordered:\n        return ([f\"{key} values must be exactly {list(enum)} in order\"]\n                if got != list(enum) else [])"
+  },
+  {
+    "label": "`true` collapses into subset, so a partial lifestyle week passes",
+    "file": "factory/domain.py",
+    "old": "    if ordered is True:\n        return ([f\"{key} values must be exactly {list(enum)} in order\"]\n                if got != list(enum) else [])",
+    "new": "    if ordered is None:\n        return ([f\"{key} values must be exactly {list(enum)} in order\"]\n                if got != list(enum) else [])"
+  },
+  {
+    "label": "duplicate rows accepted (an ascending duplicate silently doubles a week)",
+    "file": "factory/domain.py",
+    "old": "    dupes = sorted({v for v in got if got.count(v) > 1})\n    if dupes:\n        errs.append(f\"{key} values must not repeat; got {dupes} more than once\")",
+    "new": "    dupes = []\n    if dupes:\n        errs.append(f\"{key} values must not repeat; got {dupes} more than once\")"
+  },
+  {
+    "label": "out-of-order rows accepted",
+    "file": "factory/domain.py",
+    "old": "    if ranked != sorted(ranked):",
+    "new": "    if False and ranked != sorted(ranked):"
+  },
+  {
+    "label": "unknown row keys accepted",
+    "file": "factory/domain.py",
+    "old": "    unknown = [v for v in got if v not in enum]",
+    "new": "    unknown = []"
+  },
+  {
+    "label": "an unknown ordering mode is silently treated as falsy",
+    "file": "factory/domain.py",
+    "old": "    if \"ordered\" in rows and rows[\"ordered\"] not in ROW_ORDERINGS:",
+    "new": "    if False and rows[\"ordered\"] not in ROW_ORDERINGS:"
+  },
+  {
+    "label": "cardiac reverts to ordered:true, re-hiding both distorted strata",
+    "file": "domains/cardiac-rehab/domain.json",
+    "old": "      \"ordered\": \"subset\",",
+    "new": "      \"ordered\": true,"
+  }
+]

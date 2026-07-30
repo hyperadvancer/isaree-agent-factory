@@ -61,9 +61,17 @@ def _prompt(brief, rubric, prior_errors=None):
         "rejected. Shape:\n"
         '   {"subject": {"name": "str", "age": {"type":"int","min":18,"max":90}},\n'
         '    "rows": {"key": "<row label field>", "enum": [...optional fixed labels...],\n'
-        '             "ordered": true, "fields": {"<f>": {"type":"int|float|str|bool",\n'
+        '             "ordered": true|"subset"|false, "fields": {"<f>": {"type":"int|float|str|bool",\n'
         '             "min":..,"max":..,"nullable":true}},\n'
-        '             "lists": {"<l>": {"<sub>": {"enum":[...]}, "<sub2>": {"type":"int"}}}}}\n\n'
+        '             "lists": {"<l>": {"<sub>": {"enum":[...]}, "<sub2>": {"type":"int"}}}}}\n'
+        "   CHOOSE `ordered` DELIBERATELY -- it decides how many rows every persona can "
+        "ever have. `true` means EVERY enum value must appear, in order: correct for a "
+        "log of a PERIOD (a lifestyle week has a row per day because you sleep every "
+        "night). `\"subset\"` means SOME enum values, in enum order, no duplicates: "
+        "correct for a log of EVENTS (a patient exercises on some days, not all). "
+        "Choosing `true` for an event log silently fixes every persona's row count, "
+        "which makes any stratum about COUNTING vacuous and can put a derived total "
+        "permanently out of range.\n\n"
         "2. derivers -- how each objective ground-truth value is COMPUTED from the rows. "
         "You choose WHICH derivation; you never write code. Supported ops:\n"
         f"{_op_table()}\n"

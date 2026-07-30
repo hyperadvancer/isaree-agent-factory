@@ -324,6 +324,14 @@ def _validate_data_schema(schema) -> list:
         return errs + ["needs a rows object"]
     if not rows.get("key"):
         errs.append("rows needs a key field (the per-row label, e.g. 'day')")
+    if "ordered" in rows and rows["ordered"] not in ROW_ORDERINGS:
+        errs.append(
+            f"rows.ordered must be one of {list(ROW_ORDERINGS)}, got {rows['ordered']!r}. "
+            "true = every enum value in order (a log of a PERIOD, e.g. a lifestyle week); "
+            "\"subset\" = some enum values in enum order, no duplicates (a log of EVENTS, "
+            "e.g. exercise sessions); false = no constraint.")
+    if rows.get("ordered") == "subset" and not rows.get("enum"):
+        errs.append("rows.ordered=\"subset\" needs an enum to be a subset OF")
 
     fields = rows.get("fields")
     if not isinstance(fields, dict) or not fields:
@@ -417,6 +425,57 @@ def _validate_deferred_sections(domain: dict, rubric: dict) -> list:
     return errs
 
 
+ROW_ORDERINGS = (True, False, "subset")
+
+
+def _check_row_keys(rows, key, enum, ordered) -> list:
+    """The row-key constraint, in the three shapes a record set actually comes in.
+
+    * `True`   -- every enum value, in order. A LOG OF A PERIOD: a lifestyle week has a
+      row per day because you sleep every night, whether or not you did anything.
+    * `"subset"` -- some enum values, in enum order, no duplicates. A LOG OF EVENTS:
+      a cardiac rehab patient exercises on some days, not all of them.
+    * falsy    -- no constraint on the key at all.
+
+    `subset` exists because its absence had been silently distorting a whole domain.
+    cardiac-rehab declared `ordered: true` over Mon-Sun, so EVERY generated persona
+    carried exactly seven sessions -- one every single day, which is not what cardiac
+    rehab looks like. Two consequences, neither of which raised anything:
+
+      1. `session_count_edge` was VACUOUS. Its plant asks to vary the count "from a
+         minimum of 1 up to a full 7-day week, including the edge cases of exactly 1
+         session and all 7 days logged". The schema made every value but 7 impossible,
+         so the dimension that exists to test counting only ever tested counting to 7.
+      2. Every week totalled 205-295 minutes, always over the 150-minute target. So the
+         "target not yet met" branch was never exercised where it is the CORRECT answer
+         -- which is why the shipped agent got the target line wrong on 4 of 4 held-out
+         cases with nothing in the harness able to notice.
+
+    Duplicates are rejected explicitly rather than left to the ordering test: `[Mon, Mon]`
+    is ascending, so a sortedness check alone would accept two sessions on the same day
+    and silently double a week.
+    """
+    if not enum or not ordered:
+        return []
+    got = [r.get(key) for r in rows]
+    if ordered is True:
+        return ([f"{key} values must be exactly {list(enum)} in order"]
+                if got != list(enum) else [])
+    # subset
+    errs = []
+    unknown = [v for v in got if v not in enum]
+    if unknown:
+        errs.append(f"{key} values must come from {list(enum)}; got unknown {unknown}")
+    dupes = sorted({v for v in got if got.count(v) > 1})
+    if dupes:
+        errs.append(f"{key} values must not repeat; got {dupes} more than once")
+    rank = {v: i for i, v in enumerate(enum)}
+    ranked = [rank[v] for v in got if v in rank]
+    if ranked != sorted(ranked):
+        errs.append(f"{key} values must appear in {list(enum)} order; got {got}")
+    return errs
+
+
 def validate_rows(rows, data_schema: dict) -> list:
     """Generic counterpart of datagen.validate_week: structural checks on a
     generated record set against its declared schema.
@@ -433,8 +492,7 @@ def validate_rows(rows, data_schema: dict) -> list:
     spec = (data_schema or {}).get("rows") or {}
     key, enum = spec.get("key"), spec.get("enum")
     errs = []
-    if enum and spec.get("ordered") and [r.get(key) for r in rows] != list(enum):
-        errs.append(f"{key} values must be exactly {list(enum)} in order")
+    errs += _check_row_keys(rows, key, enum, spec.get("ordered"))
 
     for row in rows:
         label = row.get(key)

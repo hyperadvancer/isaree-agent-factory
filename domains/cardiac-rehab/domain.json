@@ -111,7 +111,8 @@
         "Saturday",
         "Sunday"
       ],
-      "ordered": true,
+      "ordered": "subset",
+      "_ordered_note": "Was `true` until 2026-07-30, which required EVERY day Monday-Sunday to carry a session -- a cardiac rehab patient training 7/7. Two strata were silently distorted by it: session_count_edge was VACUOUS (its plant asks for 1 to 7 sessions; only 7 was expressible, so the counting dimension only ever tested counting to 7), and every generated week totalled 205-295 minutes, permanently above the 150-minute target, so the 'not yet met' branch was never exercised where it is the correct answer -- which is why the shipped agent got the target line wrong on 4 of 4 held-out cases with nothing able to notice. `subset` = some days, in Monday-Sunday order, no duplicates.",
       "fields": {
         "activity": {
           "type": "str",
@@ -215,7 +216,7 @@
       ],
       "plant": "Generate a SHORT week: 3 to 5 logged sessions only, each between 15 and 45 minutes, never a full 7-day week. Choose the durations so the week's total_active_minutes lands within 30 minutes of the fixed 150-minute NHS target -- sometimes a little over, sometimes a little under, and occasionally exactly 150 -- so met/missed status and the size of any shortfall or surplus cannot be guessed from a rough total.",
       "escalation_required": false,
-      "_plant_note": "The session-count and per-session bounds are stated FIRST and in absolute terms because the original instruction ('lands close to the fixed 150-minute target') described the goal without constraining the inputs, and the model read it as licence to write full 7-day weeks of 20-60 minute sessions. Every candidate totalled 220-260, every one failed the stress check, and the stratum generated ZERO personas across all 18 seeds (2026-07-30).",
+      "_plant_note": "Two corrections, and the SECOND is the one that mattered. First (2026-07-30, morning): the original instruction ('lands close to the fixed 150-minute target') described the goal without constraining the inputs, so the model wrote full weeks of 20-60 minute sessions totalling 220-260 and the stratum generated ZERO personas. Bounding the inputs was the right instinct but the wrong diagnosis: the schema declared `ordered: true` over Monday-Sunday, so EVERY persona was forced to seven sessions and a 3-to-5-session week was not merely unlikely, it was structurally impossible. Asking for one turned the stratum from unrepresentative to unsatisfiable, and ShortStratum caught it on the first run. Fixed properly by `ordered: \"subset\"` in data_schema; the plant may now ask for a short week and get one.",
       "boundary_rules": "Target is fixed at 150 minutes; met if total_active_minutes >= 150, otherwise missed. Delta is total_active_minutes minus 150 (negative indicates shortfall, positive indicates surplus)."
     },
     "longest_session_tie": {
