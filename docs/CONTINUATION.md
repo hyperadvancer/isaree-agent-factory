@@ -42,10 +42,24 @@ Two things the run confirmed about the design:
 2. **The manual round** — packet `packets/cardiac-rehab-session-logger-cardiac-4/`, sheet
    `outputs/2026-07/2026-W31/2026-07-30-isaree-cardiac-4-verification-sheet.md`. Section B
    shrinks now that three of its four probes are automated.
-3. **Housekeeping:** a 1.7 GB partial 8-bit Qwen download at
-   `~/.lmstudio/models/lmstudio-community/Qwen3-1.7B-MLX-8bit` now GROUPS with the real
-   4-bit under `qwen/qwen3-1.7b`, and LM Studio prefers it — so `lms load -y` picks the
-   WRONG quant and the twin must be loaded from the GUI. Removing it restores CLI loading.
+3. ~~Housekeeping: the stray 8-bit Qwen download~~ — **DONE 2026-07-30.** Recorded because
+   the failure mode is worth recognising: `lms get qwen3-1.7b --mlx --yes` resolves to the
+   **8-bit** as the "preferred" variant, and once both quants exist they group under one
+   key `qwen/qwen3-1.7b`, so `lms load -y` silently picks the wrong one. A run on the 8-bit
+   would have flattered every number with nothing in the artefacts saying so
+   (`factory/spec.py`: *"the twin never substitutes a sibling quant"*). Deleting the files
+   is not sufficient — the instance stays resident in RAM and keeps serving under the bare
+   key — so unload as well. The working setup:
+
+   ```sh
+   lms unload --all
+   lms load qwen/qwen3-1.7b --identifier "lmstudio-community/Qwen3-1.7B-MLX-4bit" --ttl 7200 -y
+   lms ps        # must show ONE entry, 984 MB, under that exact identifier
+   ```
+
+   Verify by asking the API for `SHIPPED_MODEL` and checking it echoes that name back: if
+   the reply's `model` field is an internal alias, the recorded provenance and the model
+   that actually served the request are not the same thing.
 4. The retrieval-mode twin stays parked at the 0% tool-calling floor.
 
 ## Conversational mode: what shipped
