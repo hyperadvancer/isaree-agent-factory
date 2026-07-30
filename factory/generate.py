@@ -110,6 +110,32 @@ def _describe_field(name, spec):
     return f'"{name}": {spec.get("type")}{nullable}{bounds}'
 
 
+def _key_instruction(rows: dict) -> str:
+    """What the GENERATOR is told about the row key, matching what the VALIDATOR will
+    enforce (`domain._check_row_keys`).
+
+    These two drifted apart the moment `ordered: "subset"` was added, and the drift was
+    invisible: the validator accepted a short week, while this prompt kept instructing
+    the model that the key "must be each of [Mon..Sun] in order". So every generated
+    cardiac persona still carried seven sessions -- `session_count_edge` stayed vacuous
+    and every week stayed above the 150-minute target -- and the only symptom was data
+    that looked plausible. A generator told one rule and judged by another produces
+    exactly this: no error, no rejection, just a corpus that never contains the case you
+    added the mode for.
+    """
+    key, enum = rows.get("key"), rows.get("enum")
+    if not enum:
+        return f'one entry per "{key}"'
+    if rows.get("ordered") == "subset":
+        return (f'"{key}" values must be a SUBSET of {enum}, in that order, with no '
+                f'repeats. Include ONLY the entries that actually happened -- a short '
+                f'record set is normal and expected, and emitting every value when the '
+                f'case does not call for it defeats the purpose of the case')
+    if rows.get("ordered"):
+        return f'"{key}" must be each of {enum} in order'
+    return f'one entry per "{key}", each from {enum}'
+
+
 def _generic_prompt(domain, stratum, plant, seed, avoid):
     """Schema-derived generation prompt for a domain with no builtin. Structurally
     pinned only: like the judge-prompt builder, its QUALITY is unvalidated."""
@@ -120,8 +146,7 @@ def _generic_prompt(domain, stratum, plant, seed, avoid):
     lists = "".join(
         f', "{lname}": [{{{", ".join(_describe_field(k, v) for k, v in sub.items())}}}]'
         for lname, sub in (rows.get("lists") or {}).items())
-    key_desc = (f'"{rows["key"]}" must be each of {rows["enum"]} in order'
-                if rows.get("enum") else f'one entry per "{rows["key"]}"')
+    key_desc = _key_instruction(rows)
     return (
         f"You generate synthetic, non-real test data for a \"{domain.get('domain')}\" "
         "agent. Invent ONE fictional subject and ONE record set.\n\n"

@@ -1,0 +1,26 @@
+[
+  {
+    "label": "the generator/validator drift returns: subset still told to emit every value",
+    "file": "factory/generate.py",
+    "old": "    key, enum = rows.get(\"key\"), rows.get(\"enum\")\n    if not enum:\n        return f'one entry per \"{key}\"'\n    if rows.get(\"ordered\") == \"subset\":",
+    "new": "    key, enum = rows.get(\"key\"), rows.get(\"enum\")\n    if not enum:\n        return f'one entry per \"{key}\"'\n    if False:"
+  },
+  {
+    "label": "ordered=true loses its every-value instruction, so lifestyle-shaped domains drift",
+    "file": "factory/generate.py",
+    "old": "    if rows.get(\"ordered\"):\n        return f'\"{key}\" must be each of {enum} in order'",
+    "new": "    if rows.get(\"ordered\"):\n        return f'one entry per \"{key}\"'"
+  },
+  {
+    "label": "subset and true collapse into one instruction",
+    "file": "factory/generate.py",
+    "old": "    if rows.get(\"ordered\") == \"subset\":\n        return (f'\"{key}\" values must be a SUBSET of {enum}, in that order, with no '",
+    "new": "    if rows.get(\"ordered\") == \"subset\":\n        return (f'\"{key}\" must be each of {enum} in order. SUBSET '"
+  },
+  {
+    "label": "the subset instruction stops reaching the built prompt",
+    "file": "factory/generate.py",
+    "old": "    key_desc = _key_instruction(rows)",
+    "new": "    key_desc = f'one entry per \"{rows[\"key\"]}\"'"
+  }
+]

@@ -4038,6 +4038,47 @@ def _row_ordering_pins(checked, failures):
                             "rejected when ordered is true; `true` has collapsed into "
                             "`subset`")
 
+    # The GENERATOR must be told the same rule the VALIDATOR enforces. These drifted the
+    # moment `subset` was added and the drift was invisible: the validator accepted short
+    # weeks while the prompt still said the key "must be each of [Mon..Sun] in order", so
+    # every cardiac persona kept seven sessions, session_count_edge stayed vacuous and no
+    # week could fall below the target. No error, no rejection -- just a corpus that never
+    # contained the case the mode was added for.
+    from factory.generate import _key_instruction
+    subset_txt = _key_instruction({"key": "day", "enum": ["Mon", "Tue"],
+                                   "ordered": "subset"})
+    checked += 1
+    if "SUBSET" not in subset_txt:
+        failures.append(f"the generation prompt must tell the model a subset is allowed; "
+                        f"got {subset_txt!r}")
+    checked += 1
+    if "in order" in subset_txt and "must be each of" in subset_txt:
+        failures.append("the generation prompt still demands every enum value under "
+                        "ordered=\"subset\"")
+    checked += 1
+    full_txt = _key_instruction({"key": "day", "enum": ["Mon", "Tue"], "ordered": True})
+    if "must be each of" not in full_txt:
+        failures.append(f"ordered=true must still demand every enum value in order; "
+                        f"got {full_txt!r}")
+    checked += 1
+    if subset_txt == full_txt:
+        failures.append("subset and true produce the SAME generation instruction, so one "
+                        "of the two modes is not being expressed to the model")
+    # The domain that uses it must actually get the subset instruction end to end.
+    checked += 1
+    from factory.generate import build_prompt
+    prompt = build_prompt("session_count_edge",
+                          cardiac["plants"]["session_count_edge"], 1, domain=cardiac)
+    if "SUBSET" not in prompt:
+        failures.append("cardiac's generation prompt does not carry the subset "
+                        "instruction, so the model will keep emitting a full week")
+    # agenda has no enum and lifestyle uses the builtin prompt, so neither reaches this
+    # branch; pinned so a future enum on agenda cannot change its generation silently.
+    checked += 1
+    if load_domain("agenda")["data_schema"]["rows"].get("enum"):
+        failures.append("agenda gained a row enum: its generation instruction now depends "
+                        "on rows.ordered, which was previously irrelevant to it")
+
     # The schema validator must refuse a mode it cannot implement, and must not accept a
     # subset with nothing to be a subset of.
     import copy
