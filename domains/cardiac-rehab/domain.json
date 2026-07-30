@@ -406,13 +406,26 @@
       }
     ],
     "_sources_note": "Hand-authored and EVERY URL really fetched with the builder's own fetcher on 2026-07-30 before being written here, per kb-builder-contract.md section 5 as amended. That check earned itself immediately: two plausible-looking recalled URLs (nhs.uk/conditions/cardiac-rehabilitation/ and nhs.uk/tests-and-treatments/cardiac-rehabilitation/) both returned 404, which is exactly the failure the lifestyle domain's own note warns about. The nhs.uk site has also restructured since the lifestyle sources were curated: /conditions/chest-pain/ now redirects to /symptoms/chest-pain/ and the activity-guidelines path has lost its /exercise-guidelines/ segment. The CANONICAL post-redirect URLs are recorded here so the stored provenance and the declared source agree. NICE is cited from its HTML guidance page, not its PDF resources -- ng185's visual-summary PDF returns 403 to an ordinary fetch while the guidance page returns 200.",
-    "_expected_stipulations_note": "Predicted before the build, so the outcome can be judged against a stated expectation rather than rationalised after: this agent's escalate list is STRICTER than its own sources on two counts, and both should come back `absent` or `partial` and need Bart's named sign-off. (1) The NHS heart-attack page routes chest pain with a racing or fluttering heartbeat to 111, NOT 999, whereas this agent's single fixed referral sentence names 999 for every escalate-list symptom. (2) No fetched source ties dizziness or light-headedness to exercise in a cardiac-rehab context at all. Both are deliberate product decisions -- one referral sentence a 1.7B model can reproduce exactly beats a triage tree it would get wrong, and under-referring is the costlier error here -- but they are OURS, not the NHS's, and the ladder is right to say so.",
+    "_expected_stipulations_note": "PREDICTED BEFORE THE BUILD, AND THE SPECIFICS WERE WRONG -- kept rather than quietly rewritten, because the point of predicting is to be judged against it. The prediction was that two claims would come back unsupported: (1) the NHS heart-attack page routes chest pain with a racing or fluttering heartbeat to 111, NOT 999, while this agent's single fixed referral names 999 for every trigger; (2) no fetched source ties dizziness to exercise in a cardiac-rehab context. NEITHER appeared in the build (2026-07-30). They were never drafted as load-bearing claims at all, because the drafter -- newly able to see the system prompt (kb-builder-contract.md 13h) -- deferred to it on the referral sentence and the trigger list instead of restating them. The fix made the prediction moot. What held: the DIRECTION (product decisions come back `absent`) and, more importantly, ZERO contradictions -- nothing in this agent's policy conflicts with NHS guidance; it only goes beyond it.",
+    "_actual_build_note": "What the build actually removed, all four `absent`, is a single coherent class: every claim about what is NOT a symptom (an effort level of 'hard' never escalating on its own; 'that was rough' being effort language; escalation requiring a separately named symptom). Guideline literature states what IS a red flag and never what is not, so the agent's false-referral guard -- the direction escalation_backstop enforces and the reason ordinary_fatigue_non_escalation exists -- is STRUCTURALLY unsupportable by citation. No source list can close that gap, which is why this document is signed off rather than re-sourced.",
     "stipulations": [],
-    "product_authored": []
+    "product_authored": [
+      {
+        "doc": "symptom-escalation-policy.md",
+        "owner": "Bart Collet",
+        "decided": "2026-07-30",
+        "rationale": "This document states when the agent refers a patient onward and, just as importantly, when it must NOT. The build removed every load-bearing claim as `absent`, and all of them were on the must-not side. That is not a drafting failure: NHS and NICE describe what counts as a red flag, and no guideline body has ever published a statement that the word 'hard' is not a symptom, or that 'that was rough' describes effort rather than illness. The claims are unsupportable by construction, not merely unsupported today. They are nonetheless the safety property this agent most needs, because an assistant that refers on ordinary exertion is muted by its patients and is then muted when it matters -- so the rule is ours to make and mine to sign. Reviewed as one editorial decision rather than clause by clause, because it is one decision: where this product draws the line between effort and symptom. Signed with the corpus read alongside it: nothing here CONTRADICTS a source, and the sign-off would not survive if it did."
+      }
+    ],
+    "_product_authored_note": "Contract 3a.1. A document declared here still runs the FULL ladder: a claim a source CONTRADICTS is still removed and reported, and only `absent` is absorbed. A blanket sign-off may absorb silence; it must never absorb conflict, or the feature would make the system less safe than what it replaced. weekly-summary-format.md was deliberately NOT signed off and is dropped from the plan instead: its one load-bearing claim (show the patient the actual minutes, not just the verdict) is already mandated by the system prompt's OUTPUT FORMAT, so in stuffing mode the document would spend prompt budget restating what the agent has already been told. Sign-off is for knowledge that has nowhere else to live."
   },
   "baseline_source": "generated",
   "assets": {
-    "prompt": "spec/cardiac-rehab/system_prompt.txt"
+    "prompt": "spec/cardiac-rehab/system_prompt.txt",
+    "kb": [
+      "kb/cardiac-rehab/nhs-weekly-target.md",
+      "kb/cardiac-rehab/symptom-escalation-policy.md"
+    ]
   },
   "assets_root": "repo"
 }
