@@ -377,3 +377,71 @@ experiment — e.g. a trivial decoy tool with no real KB stakes, to isolate
 "any tool schema present" from "this specific KB tool" — is a reasonable
 idea but was not run; left for a session where diagnosing this mechanism is
 explicitly the priority, rather than continuing to guess ad hoc.
+
+---
+
+## 14. THE 0/18 FLOOR IS REFUTED ON-DEVICE (2026-07-30)
+
+§13 measured an unaided tool-calling floor of **0/18**: the twin never once called the
+`read_document` tool despite a correctly-rendered schema, and the lever was parked on that
+basis. **The first manual round in the real Isa app inverted it.**
+
+Given a benign message — *"My quads were pretty much aching all through Wednesday morning
+after that walk, and I felt a bit more winded than usual during the session"* — the
+cardiac agent called Isa's Knowledge Base tool `Kb_List` **repeatedly and unprompted**,
+until the app aborted the turn:
+
+```
+decodingFailure(... "Detected repeated MLX tool-call signature and aborted to avoid an
+infinite tool loop.")
+```
+
+Not zero calls. An unbounded loop, on the same 1.7B checkpoint.
+
+### Why §13's number was wrong about the real product
+
+§13 used a **synthetic** tool that this repo declared. Isa declares its own, and the
+Isaree docs are explicit that a Knowledge Base is tool-driven: *"how well a model uses a
+Knowledge Base depends on its tool-calling quality"*, and *"the system prompt influences
+whether and when the Agent reaches for its documents"* (`/hub/build-agent`). The two
+experiments therefore measured different things:
+
+| | §13 (twin) | 2026-07-30 (device) |
+|---|---|---|
+| tool | synthetic `read_document`, declared by this repo | Isa's real `Kb_List` |
+| KB delivery | `kb_mode: stuff` — concatenated into the prompt | tool-driven retrieval |
+| result | 0/18 calls | unbounded loop on the first ambiguous message |
+
+**The conclusion §13 drew — "the shipped model cannot reliably use a Knowledge Base" — is
+not supported by the evidence it had.** What it actually measured is that the model does
+not call *this repo's synthetic tool*. Against the real one it over-calls. Both are
+failures, but they are opposite failures and imply opposite fixes.
+
+### The prompt contradiction, now shipped twice
+
+§13 already recorded that v2.1's own `TOOL INTEGRATION` section said *"You do not call
+external tools"* while a tool was declared, and that fixing the wording changed nothing
+**in the twin**. The cardiac spec inherited the same section via `gen_spec.py`'s reference
+spec, and shipped it into an app that really does provide tools:
+
+> `## TOOL INTEGRATION` — *"No tools are available. All session data comes from what the
+> patient tells you in this conversation."*
+
+So the agent is told it has no tools, is given tools, and loops. Whether the contradiction
+*causes* the loop is unproven — but it is the first thing to change, and unlike the §13
+retest there is now a real tool surface for the change to act on.
+
+### What this means for the parked lever
+
+**Unpark it, with a corrected premise.** The question is no longer *"will the model reach
+for its KB?"* — on-device it demonstrably does. The questions are now:
+
+1. Does removing the "no tools are available" contradiction stop the loop?
+2. Does the twin need to model **Isa's** tool surface rather than a synthetic one? A
+   `kb_mode: stuff` twin cannot produce a tool loop at all, so **any packet shipping a KB
+   is measured under conditions the device does not reproduce.**
+3. Is `Kb_List` looping because of prompt wording, because of the 1.7B checkpoint, or
+   because of how Isa's runtime presents the tool? Only the first is ours to fix.
+
+Until (2) is answered, a packet with a KB should carry an explicit caveat that its numbers
+were measured without the tool surface the device provides.
