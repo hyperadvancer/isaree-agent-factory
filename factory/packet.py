@@ -111,6 +111,21 @@ def check_packet(spec, summary, kb_record, kb_texts, integrity=(),
                                                    "packet")]
 
     # 2-4. The knowledge base.
+    # The ladder had a rung for an UNVERIFIED knowledge base and none for an ABSENT
+    # one, so a packet whose spec advertises documents shipped with an empty kb/ and
+    # raised nothing. Measured on cardiac-rehab-session-logger-cardiac-2: agent-spec.md
+    # listed five documents (including NHS guidance), kb/ held zero files, and VERIFY.md
+    # step 2 told a human to "upload every document in kb/". The spec's knowledge_base
+    # is what the spec writer PROPOSED; nothing had built it, and nothing said so.
+    advertised = [t for t in (spec.get("knowledge_base") or []) if str(t).strip()]
+    if advertised and not kb_texts:
+        errors.append(
+            f"the spec advertises {len(advertised)} knowledge-base document(s) but this "
+            f"packet's kb/ is empty, so VERIFY.md's upload step cannot be carried out: "
+            f"{', '.join(map(str, advertised))}. Build them (gen_kb_draft.py + "
+            f"verify_kb.py) and point the domain's assets.kb at the result, or drop "
+            f"knowledge_base from the spec so the packet stops advertising documents "
+            f"that do not exist.")
     if kb_texts:
         budget_errors, budget_warnings = kb.check_budgets(kb_texts)
         errors += budget_errors

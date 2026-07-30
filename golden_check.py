@@ -587,6 +587,7 @@ def main():
     checked, failures = _kbverify_pins(checked, failures)
     checked, failures = _spec_pins(checked, failures)
     checked, failures = _objective_join_pins(checked, failures)
+    checked, failures = _short_stratum_pins(checked, failures)
 
     print(f"golden_check: {checked} assertions, {len(failures)} failures")
     for f in failures:
@@ -3287,7 +3288,11 @@ def _packet_pins(checked, failures):
         kw.setdefault("summary", _summary())
         kw.setdefault("kb_record", {"slug": "lifestyle", "ships": True,
                                     "documents": [], "unsigned_stipulations": []})
-        kw.setdefault("kb_texts", {})
+        # The default used to be {} while SPEC advertises three documents -- i.e. the
+        # fixture modelled the very mismatch that shipped cardiac-2, so every "should
+        # build" case was really asserting that the mismatch is fine. Default now
+        # SATISFIES the spec; cases that want an absent or mismatched KB say so.
+        kw.setdefault("kb_texts", {f"{t}.md": "prose" for t in SPEC["knowledge_base"]})
         kw.setdefault("integrity", ok_checks)
         return check_packet(kw["spec"], kw["summary"], kw["kb_record"], kw["kb_texts"],
                             kw["integrity"], kw.get("safety_reviewed", ()),
@@ -3366,9 +3371,34 @@ def _packet_pins(checked, failures):
     checked += 1
     if not any("UNVERIFIED" in w for w in unverified[1]):
         failures.append("packet: the override must SAY SO, not ship quietly")
+    # An agent with no knowledge base at all is fine -- but "no KB" means the spec does
+    # not ADVERTISE one either. A spec listing documents against an empty kb/ is the
+    # mismatch that shipped cardiac-2, and it is now its own rung below.
     checked += 1
-    if errs_for(kb_record=None, kb_texts={})[0]:
+    if errs_for(spec={**SPEC, "knowledge_base": []}, kb_record=None, kb_texts={})[0]:
         failures.append("packet: an agent with no knowledge base at all is fine")
+    blocks("kb/ is empty", "a spec advertising documents that were never built",
+           spec={**SPEC, "knowledge_base": ["NHS Physical Activity Guidelines"]},
+           kb_record=None, kb_texts={})
+    # ...and the refusal must name them, or a human cannot tell which are missing.
+    checked += 1
+    missing_errs = errs_for(spec={**SPEC, "knowledge_base": ["Doc A", "Doc B"]},
+                            kb_record=None, kb_texts={})[0]
+    if not any("Doc A" in e and "Doc B" in e for e in missing_errs):
+        failures.append(f"packet: the absent-KB refusal must name every advertised "
+                        f"document; got {missing_errs}")
+    # A blank-ish title is refused by the SPEC validator, one rung earlier, so the
+    # absent-KB rung must not be the thing that fires -- otherwise the message sends a
+    # reader off to build documents when the real fault is an empty title. (The
+    # `.strip()` filter in check_packet is belt-and-braces for exactly this reason;
+    # this pin asserts which rung owns the case, not that the case is allowed.)
+    checked += 1
+    blank_errs = errs_for(spec={**SPEC, "knowledge_base": ["", "   "]},
+                          kb_record=None, kb_texts={})[0]
+    if any("kb/ is empty" in e for e in blank_errs) or not any(
+            "non-empty document titles" in e for e in blank_errs):
+        failures.append(f"packet: a blank knowledge_base title belongs to the spec "
+                        f"validator, not the absent-KB rung; got {blank_errs}")
     blocks("not in this KB", "a build record naming a document that is not present",
            kb_record={"slug": "lifestyle", "ships": True, "documents": ["gone.md"],
                       "unsigned_stipulations": []},
@@ -3407,7 +3437,8 @@ def _packet_pins(checked, failures):
     checked += 1
     cleared = check_packet(SPEC, borderline, {"slug": "lifestyle", "ships": True,
                                               "documents": [], "unsigned_stipulations": []},
-                           {}, [(BLOCKING_CHECKS[2], False, "needs review")], ["h2"], False)
+                           {f"{t}.md": "prose" for t in SPEC["knowledge_base"]},
+                           [(BLOCKING_CHECKS[2], False, "needs review")], ["h2"], False)
     if cleared[0]:
         failures.append(f"packet: a human naming the persona they reviewed must clear "
                         f"the gate: {cleared[0]}")
@@ -3857,6 +3888,106 @@ def _generate_spec_pins(checked, failures, REF):
 # Golden hash of the spec-writer prompt for a fixed brief. See the pin above for
 # why a prompt gets a hash rather than an equivalence check.
 SPEC_PROMPT_SHA = "8255c38a45e6b004ac59b5f14229c46362d3c8d54442231e67d9e3ca2943bb47"
+
+
+def _short_stratum_pins(checked, failures):
+    """A stratum that generates nothing must RAISE, not log and carry on.
+
+    `target_boundary_precision` was declared in the cardiac-rehab package, produced zero
+    personas (its stress check wants 100-200 total minutes; the model kept writing
+    220-260), and the set shipped four strata deep with a `0/3` log line as the only
+    trace. Downstream everything looked healthy: splits resolved, the loop ran, the
+    flight report printed a ship rate. Model-free: generation is stubbed, because what
+    is under test is the bookkeeping, not the model.
+    """
+    import factory.generate as gen
+    from factory.domain import load_domain
+
+    dom = load_domain("cardiac-rehab")
+    orig = gen.generate_persona
+
+    def stub(stratum, seed, **kw):
+        # Everything generates except the one stratum, exactly the observed failure.
+        if stratum == "target_boundary_precision":
+            return None
+        return {"meta": {"name": f"{stratum}-{seed}"}, "week": [],
+                "gt": {"name": f"{stratum}-{seed}", "quant_facts": {}}}
+
+    try:
+        gen.generate_persona = stub
+        checked += 1
+        try:
+            gen.generate_set(tune_per_dim=1, dev_per_dim=1, held_per_dim=1,
+                             log=lambda *a: None, domain=dom)
+            failures.append("generate_set: a stratum producing ZERO personas must raise "
+                            "ShortStratum; it returned a set silently missing an axis")
+        except gen.ShortStratum as exc:
+            msg = str(exc)
+            for needle, why in (
+                    ("target_boundary_precision", "name the stratum"),
+                    ("0/3", "state the shortfall"),
+                    # The needle is the OP NAME, not a field name. A first attempt used
+                    # "total_active_minutes", which also appears in the plant
+                    # instruction printed two lines later -- so deleting the stress-check
+                    # line entirely left the pin green. `quant_ge` appears only in the
+                    # serialised check.
+                    ("quant_ge", "quote the stress check that rejected the candidates"),
+                    ("--allow-short-strata", "say how to override deliberately")):
+                checked += 1
+                if needle not in msg:
+                    failures.append(f"ShortStratum message must {why}; got {msg!r}")
+
+        # A PARTIAL stratum is just as invisible as an empty one, so it raises too.
+        checked += 1
+        calls = {"n": 0}
+
+        def stub_partial(stratum, seed, **kw):
+            if stratum == "target_boundary_precision":
+                calls["n"] += 1
+                if calls["n"] > 1:
+                    return None
+            return stub(stratum, seed, **kw) or {
+                "meta": {"name": f"{stratum}-{seed}"}, "week": [],
+                "gt": {"name": f"{stratum}-{seed}", "quant_facts": {}}}
+
+        gen.generate_persona = stub_partial
+        try:
+            gen.generate_set(tune_per_dim=1, dev_per_dim=1, held_per_dim=1,
+                             log=lambda *a: None, domain=dom)
+            failures.append("generate_set: a stratum producing 1 of 3 personas must "
+                            "raise; a short stratum cannot fill tune, dev AND held")
+        except gen.ShortStratum:
+            pass
+
+        # The override exists, and it must actually return the incomplete set.
+        checked += 1
+        gen.generate_persona = stub
+        try:
+            got = gen.generate_set(tune_per_dim=1, dev_per_dim=1, held_per_dim=1,
+                                   log=lambda *a: None, domain=dom,
+                                   allow_short_strata=True)
+            if any(p.startswith("target_boundary_precision") for p in got):
+                failures.append("generate_set: the override should return the set "
+                                "WITHOUT the failed stratum")
+        except gen.ShortStratum:
+            failures.append("generate_set: allow_short_strata=True must not raise")
+
+        # A complete run must NOT raise -- otherwise the guard blocks every real set.
+        checked += 1
+        gen.generate_persona = lambda stratum, seed, **kw: {
+            "meta": {"name": f"{stratum}-{seed}"}, "week": [],
+            "gt": {"name": f"{stratum}-{seed}", "quant_facts": {}}}
+        try:
+            full = gen.generate_set(tune_per_dim=1, dev_per_dim=1, held_per_dim=1,
+                                    log=lambda *a: None, domain=dom)
+            if len(full) != 3 * len(dom["strata"]):
+                failures.append(f"generate_set: a complete run should yield "
+                                f"{3 * len(dom['strata'])} personas, got {len(full)}")
+        except gen.ShortStratum as exc:
+            failures.append(f"generate_set: a COMPLETE set must not raise: {exc}")
+    finally:
+        gen.generate_persona = orig
+    return checked, failures
 
 
 def _objective_join_pins(checked, failures):

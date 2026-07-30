@@ -624,6 +624,30 @@ scoring each subset separately -- a real change to the rubric/deriver join, with
 before/after, deliberately NOT bolted on at the end of a slice. Until then, treat a
 multi-objective-dimension rubric as reporting one objective signal.
 
+### 13a.0. A stratum that generates nothing now RAISES (2026-07-30)
+
+`generate_set` logged `f"  {stratum}: {made}/{n} personas"` and carried on, so a stratum
+that produced zero personas left a single line of console output and no other trace. The
+cardiac-rehab set shipped with **four of its five declared strata**:
+`target_boundary_precision` — whose stress check demands
+`100 <= total_active_minutes < 200` — never generated once, because the model kept writing
+220-260 minute weeks, and the plant instruction never asked for short ones.
+
+**Why a log line was the wrong control.** A missing stratum is invisible downstream by
+construction: the set is still well-formed, `resolve_splits` still returns three splits,
+the loop still runs, the flight report still prints a ship rate. Nothing anywhere says an
+axis of the rubric went untested. The consequence here was not hypothetical — no persona
+in the set planted a weekly total below 150, so the "target not met" branch was never
+exercised where it is the correct answer, and the shipped agent got the target line wrong
+on **4 of 4** held-out cases with no gate able to see it.
+
+`ShortStratum` now names the stratum, the shortfall, the stress check that rejected the
+candidates and the plant instruction that was asking for something else — because
+generation failing almost always means those two disagree about what a valid case looks
+like, and a bare count sends the reader to neither. `--allow-short-strata` is the explicit
+override, following the `FACTORY_ALLOW_NON_HEALTH` shape: the escape exists, but it has to
+be typed.
+
 ### 13a.1. The limit above is CLOSED (2026-07-30), and what it cost before it was
 
 **How it surfaced.** Not from a pin. Preparing the manual-verification sheet for the

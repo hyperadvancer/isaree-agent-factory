@@ -236,6 +236,18 @@ clinician-facing agent is pasted into a real app.
    `final`-prefix rule), or `split_mode != "3way"` (§8).
 6. **Comparability mismatch** between the run, the spec and the KB: different domain,
    persona set, or `kb_mode`.
+7. **The spec advertises knowledge-base documents that the packet does not contain**
+   (added 2026-07-30). Rung 4 covered a KB with no *provenance*; nothing covered a KB
+   with no *documents*. Found on `cardiac-rehab-session-logger-cardiac-2`, whose
+   `agent-spec.md` listed five titles including NHS guidance while `kb/` held zero
+   files — so `VERIFY.md` step 2, "upload every document in `kb/`", could not be carried
+   out at all, and step 4's "does the agent actually reach for a document?" had no
+   answer. The `knowledge_base` field is what the **spec writer proposed**; the KB
+   builder had never been run for that domain, the domain declared no `assets.kb`, so
+   `build_packet.py` copied nothing and said nothing. The refusal names every missing
+   title, because a count sends a human looking for the wrong thing. Either build the
+   documents or drop the field: a packet may legitimately have no KB, but it may not
+   advertise one it does not have.
 
 **Warnings (recorded in the build log, do not block):** a document over 10,000 words
 (`design.md` §12's early signal, moved below the cap on 2026-07-29), and a document too

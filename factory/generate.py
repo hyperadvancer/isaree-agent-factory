@@ -202,16 +202,38 @@ def generate_persona(stratum, seed, temp=0.7, tries=4, avoid_names=(), domain=No
     return None
 
 
+class ShortStratum(RuntimeError):
+    """A stratum produced fewer personas than the split needs.
+
+    Raised rather than logged because a missing stratum is INVISIBLE downstream: the
+    set is still well-formed, every split still resolves, the loop still runs, and the
+    flight report still prints a ship rate. Nothing anywhere says a whole axis of the
+    rubric went untested.
+
+    Measured cost of the previous behaviour (a `made/n` log line and carry on): the
+    cardiac-rehab set shipped with FOUR of its five declared strata.
+    `target_boundary_precision` — whose stress check demands
+    `100 <= total_active_minutes < 200` — never produced a single persona, because the
+    model kept generating 220-260 minute weeks. So no test in the set ever planted a
+    weekly total below the 150-minute target, the "target not met" branch was never
+    exercised where it is the correct answer, and the agent went on to get the target
+    line wrong on 4 of 4 held-out cases with nothing to catch it.
+    """
+
+
 def generate_set(dims=None, tune_per_dim=2, dev_per_dim=1, held_per_dim=1,
-                 temp=0.7, log=print, domain=None):
+                 temp=0.7, log=print, domain=None, allow_short_strata=False):
     """Generate a stratified persona set: every stratum appears in tune, dev AND
     held-out, so a genuine fix registers on the dev acceptance gate and the
     once-touched held-out test. dev_per_dim=0 reproduces the legacy 2-way split.
-    Returns {pid: {meta, week, gt}}."""
+    Returns {pid: {meta, week, gt}}.
+
+    Raises ShortStratum if any stratum comes up short, unless allow_short_strata.
+    """
     domain = domain or DOMAIN
     strata = dims or domain.get("strata") or list(domain.get("plants") or {})
     n = tune_per_dim + dev_per_dim + held_per_dim
-    used, personas = set(), {}
+    used, personas, short = set(), {}, []
     for stratum in strata:
         made = 0
         for seed in range(1, n * 6 + 1):
@@ -230,4 +252,33 @@ def generate_set(dims=None, tune_per_dim=2, dev_per_dim=1, held_per_dim=1,
             personas[pid] = p
             made += 1
         log(f"  {stratum}: {made}/{n} personas")
+        if made < n:
+            short.append((stratum, made))
+    if short and not allow_short_strata:
+        raise ShortStratum(_short_stratum_message(short, n, domain))
     return personas
+
+
+def _short_stratum_message(short, n, domain) -> str:
+    """Name the stratum, the shortfall AND the stress check that rejected the
+    candidates. A bare count sends the reader to the wrong place: generation failing
+    almost always means the stress check and the plant instruction disagree about what
+    a valid case looks like, and the check is the half that says no."""
+    checks = domain.get("stress_checks") or {}
+    lines = [f"{len(short)} stratum/strata produced fewer than the {n} personas the "
+             f"split needs, so the set would silently omit them:"]
+    for stratum, made in short:
+        lines.append(f"  - {stratum}: {made}/{n}")
+        if stratum in checks:
+            lines.append(f"      stress check that rejected the candidates: "
+                         f"{json.dumps(checks[stratum])}")
+        plant = ((domain.get("plants") or {}).get(stratum) or {}).get("plant")
+        if plant:
+            lines.append(f"      plant asks for: {plant[:160]}")
+    lines += [
+        "",
+        "Loosen the stress check, or make the plant instruction ask for cases the check "
+        "accepts. Pass allow_short_strata=True (CLI: --allow-short-strata) only when a "
+        "deliberately incomplete set is what you want.",
+    ]
+    return "\n".join(lines)

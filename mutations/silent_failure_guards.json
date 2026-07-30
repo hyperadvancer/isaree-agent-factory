@@ -1,0 +1,50 @@
+[
+  {
+    "label": "short stratum logged and swallowed again (the original defect)",
+    "file": "factory/generate.py",
+    "old": "    if short and not allow_short_strata:\n        raise ShortStratum(_short_stratum_message(short, n, domain))",
+    "new": "    if False:\n        raise ShortStratum(_short_stratum_message(short, n, domain))"
+  },
+  {
+    "label": "only a TOTALLY empty stratum raises; a partial one slips through",
+    "file": "factory/generate.py",
+    "old": "        if made < n:\n            short.append((stratum, made))",
+    "new": "        if made == 0:\n            short.append((stratum, made))"
+  },
+  {
+    "label": "the override is inverted, so complete sets raise and short ones do not",
+    "file": "factory/generate.py",
+    "old": "    if short and not allow_short_strata:",
+    "new": "    if short and allow_short_strata:"
+  },
+  {
+    "label": "the message drops the stress check that rejected the candidates",
+    "file": "factory/generate.py",
+    "old": "        if stratum in checks:\n            lines.append(f\"      stress check that rejected the candidates: \"\n                         f\"{json.dumps(checks[stratum])}\")",
+    "new": "        if False:\n            lines.append(\"\")"
+  },
+  {
+    "label": "the message names no stratum, only a count",
+    "file": "factory/generate.py",
+    "old": "        lines.append(f\"  - {stratum}: {made}/{n}\")",
+    "new": "        lines.append(\"  - (a stratum came up short)\")"
+  },
+  {
+    "label": "absent-KB rung removed: a spec may advertise documents that do not exist",
+    "file": "factory/packet.py",
+    "old": "    if advertised and not kb_texts:",
+    "new": "    if False and advertised and not kb_texts:"
+  },
+  {
+    "label": "absent-KB rung fires on ANY empty kb, even when nothing is advertised",
+    "file": "factory/packet.py",
+    "old": "    if advertised and not kb_texts:",
+    "new": "    if not kb_texts:"
+  },
+  {
+    "label": "the absent-KB refusal stops naming which documents are missing",
+    "file": "factory/packet.py",
+    "old": "            f\"{', '.join(map(str, advertised))}. Build them (gen_kb_draft.py + \"",
+    "new": "            f\"(titles withheld). Build them (gen_kb_draft.py + \""
+  }
+]

@@ -19,10 +19,16 @@ def main():
     ap.add_argument("--dev-per-dim", type=int, default=1,
                     help="acceptance-gate split; 0 reproduces the legacy 2-way split")
     ap.add_argument("--held-per-dim", type=int, default=1)
+    ap.add_argument("--allow-short-strata", action="store_true",
+                    help="write the set even if a stratum produced too few personas. "
+                         "The default REFUSES, because a missing stratum is invisible "
+                         "downstream: the set stays well-formed, the loop runs, and the "
+                         "flight report prints a ship rate for an axis nothing tested.")
     args = ap.parse_args()
 
     personas = generate_set(tune_per_dim=args.tune_per_dim, dev_per_dim=args.dev_per_dim,
-                            held_per_dim=args.held_per_dim)
+                            held_per_dim=args.held_per_dim,
+                            allow_short_strata=args.allow_short_strata)
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(personas, indent=1))
