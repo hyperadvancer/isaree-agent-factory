@@ -902,3 +902,77 @@ it could see the authority.
 
 **The lifestyle path is provably unchanged:** the existing draft-prompt hash pin still passes
 byte-identically when no supplied sources exist, which is every health domain.
+
+## 13h. The cardiac build (2026-07-30) — the drafter could not see the agent's own prompt
+
+Third domain, and the §13a pattern holds again: **every live run finds a wrong ANSWER that no
+offline pin could have caught.** This one is the same *shape* as §13f's supplied-material bug —
+the drafter inventing specifics because it could not see the authority — but with a sharper
+consequence, because what it invented conflicts with a safety gate.
+
+### What happened
+
+`gen_kb_draft.py` passed the brief and any supplied material. It did **not** pass the system
+prompt of the agent the documents are written FOR. Given only the brief, the drafter specified
+things the prompt had already fixed:
+
+| document | the drafter wrote | the system prompt says |
+|---|---|---|
+| `weekly-summary-format.md` | "no heading", "nothing comes after element 3", "each element is a plain sentence" | a `WEEKLY SUMMARY` heading, a numbered session list **before** those elements, and an escalation line + `DISCLAIMER` **after** them |
+| `symptom-escalation-policy.md` | use verbatim: *"Please contact your cardiac rehabilitation team or NHS 111 to discuss this symptom before your next session."* | use verbatim: *"This is outside what I can help with. Please contact your cardiac rehabilitation team, or call 999 if you feel unwell right now."* |
+
+**The second row is why this is a safety fix and not a tidiness one.** `escalation_backstop`
+matches the prompt's sentence *exactly*, and cardiac runs `kb_mode: stuff`, so that document
+would have been concatenated into the very context it contradicts and would have actively driven
+the agent to **fail its own escalation gate**. A KB that makes the agent less safe than no KB is
+the worst outcome this contract exists to prevent.
+
+**No rung of the ladder could have caught either.** Verification checks claims against
+**sources**; nothing in it ever reads the system prompt. Both documents could have verified
+perfectly — the referral sentence is a product decision no publisher states, so it would have
+come back `absent` and been signed off as a stipulation, in its *wrong* wording.
+
+### The fix, and the same asymmetry as §13f
+
+A drafter is **still never shown fetched guideline sources** (showing them invites paraphrase
+that then "verifies" because it was copied — §13f). But the system prompt is **not evidence to
+be checked against**: it is the operating spec already in force for the agent that will read the
+document. That is authority in exactly the sense supplied material is, so it is now shown, and
+labelled `not evidence` explicitly so the drafter does not cite it (citing from memory is the one
+thing step 3 forbids outright).
+
+The block instructs: do not restate what the prompt already fixes, because that creates a second
+source of truth **and the small model is handed both at once**; write only what the prompt does
+not say; and never contradict it — if covering the assigned topic would require contradicting it,
+say less.
+
+**The no-prompt path is byte-identical**, pinned over `None`, `""`, `"   "` and `"\n\n"`, so
+every domain predating this drafts exactly as before and the prompt-hash pins hold.
+
+### Two things this run recorded rather than fixed
+
+1. **A structural sentence containing a number word can deadlock classification.** The first
+   `symptom-escalation-policy.md` draft failed all 3 classify attempts on *"Check for symptoms in
+   two places:"* — a heading-like sentence with no factual content that §3's every-numeric-
+   sentence-must-be-accounted-for rule nonetheless demands a claim for. The document correctly
+   shipped nothing rather than shipping unclassified, which is the right failure. But the rule
+   cannot currently distinguish a quantity from the word "two" in a structural sentence, and each
+   deadlock costs a paid pass. Left as observed behaviour: loosening it risks the exact silence
+   the rule exists to prevent, so it needs its own before/after rather than a quick patch.
+2. **Two stipulations were PREDICTED in `domains/cardiac-rehab/domain.json` before the build ran**,
+   so the outcome could be judged against a stated expectation instead of rationalised afterwards:
+   the NHS routes chest pain with a fluttering heartbeat to **111, not 999**, and no fetched source
+   ties dizziness to exercise in a cardiac-rehab context at all. This agent's single fixed 999
+   referral is deliberately stricter than its own sources on both counts — one sentence a 1.7B
+   model can reproduce exactly beats a triage tree it would get wrong, and under-referring is the
+   costlier error here — but those are **our** decisions, not the NHS's, and the ladder is right
+   to make a named human sign for them.
+
+### Pins
+
+`golden_check.py` 1059 → 1069; mutations **6/6, on the second attempt**. The escape is worth
+recording because it is a category this repo had not hit before: every pin tested `draft_prompt`
+in isolation, and **all of them stayed green when the CLI's pass-through was deleted**. The
+feature would have been built, pinned, documented and completely inert. There is now a wiring pin
+on the one-line join between the two halves. Running total: **8 of 17 new pin groups worthless on
+first attempt.**
