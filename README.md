@@ -15,6 +15,10 @@ Plain-language build story: `docs/methodology-and-findings.md` (method, what
 went well, what didn't, what surprised us, and loose time/token budgets).
 Operator's guide: `docs/running-the-factory.md` (prerequisites, the run
 workflow, reading a flight report, env-var reference).
+How a measurement instrument fails silently: `docs/silent-failure-patterns.md`
+(six patterns with twelve worked examples, the eight ways a golden pin can
+prove nothing, and a checklist for adding a stratum). **Read this before adding
+a domain, a stratum or a rubric dimension.**
 
 ## Layout
 

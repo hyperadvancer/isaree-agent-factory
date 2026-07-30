@@ -97,6 +97,8 @@ mutually masking:
 | one stratum covering two branches | swung all-MET, then all-MISSED |
 | the optimiser's `gt[k]` on a generated package | every cardiac run was `--rounds 0`, so it was never called |
 
+**The shapes are catalogued in `docs/silent-failure-patterns.md`** — six patterns, the eight ways a pin can prove nothing, and a checklist for adding a stratum. Read it before adding a domain, a stratum or a rubric dimension.
+
 **Recurring lesson, now at eight instances: a pin proves nothing until you break the code
 and watch it fail.** Several of today's pin groups were worthless on first attempt —
 circling a branch instead of entering it, passing for the wrong reason, or gated on a

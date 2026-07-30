@@ -3,7 +3,9 @@
 A plain-language account of building the Isaree Agent Factory: the method we
 followed, what worked, what did not, and what genuinely surprised us. For the
 technical decision record see `design.md`; for the live working state see
-`CONTINUATION.md`.
+`CONTINUATION.md`; for how a measurement instrument fails SILENTLY -- twelve
+worked examples from a single day, and the eight ways a golden pin can prove
+nothing -- see `silent-failure-patterns.md`.
 
 ## What the factory does, in one paragraph
 
