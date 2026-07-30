@@ -135,6 +135,11 @@ def render_records(subject: dict, rows: list) -> str:
 def paste_block(persona_id: str) -> str:
     if _SET is not None:
         p = _SET[persona_id]
+        # A single-turn case is what the patient TYPED, so it goes to the twin verbatim.
+        # Keyed off the absence of records rather than a mode flag on the persona: the
+        # data cannot then disagree with a label describing it.
+        if "message" in p and "week" not in p:
+            return p["message"]
         return render_records(p["meta"], p["week"])
     if PERSONAS_NOTE is None:
         raise RuntimeError(

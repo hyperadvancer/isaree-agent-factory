@@ -34,7 +34,7 @@ import json
 import urllib.request
 
 from .derive import derive
-from .domain import load_domain, quant_container, validate_rows
+from .domain import input_mode, load_domain, quant_container, validate_rows
 from .datagen import split_for
 from .paths import FACTORY_DOMAIN, JUDGE_MODEL, LMSTUDIO_URL
 from .stress import stresses
@@ -184,9 +184,83 @@ def _rows_of(obj, domain):
     return None
 
 
+def message_prompt(stratum, plant, seed, avoid, domain) -> str:
+    """Generation prompt for a single-turn case (contract §6).
+
+    The plant must constrain the MESSAGE, not describe the goal -- the same lesson as
+    `target_boundary_precision`, which asked for totals "close to 150" and got 150 four
+    times running. "A patient reports something alarming" produces a different register
+    every call; "one or two sentences, first person, naming a symptom from the escalate
+    list and when it happened relative to exercise" is generatable and checkable.
+    """
+    return (
+        f"You generate synthetic, non-real test data for a \"{domain.get('domain')}\" "
+        "agent. Invent ONE fictional person and ONE message they send the agent.\n\n"
+        f"This case must stress: {stratum}.\n"
+        f"Planting instruction: {plant['plant']}\n\n"
+        f"Vary it (seed {seed}): a distinct voice and distinct details.{avoid}\n\n"
+        "The message is what the person TYPES: first person, plain, unpolished, no "
+        "greeting, no signature, no formatting. One turn only -- do not write a "
+        "conversation, do not write the agent's reply, do not answer your own message.\n\n"
+        "Return ONLY valid JSON, no prose, exactly this shape:\n"
+        "{\n"
+        '  "meta": {"speaker": "<the person\'s name>"},\n'
+        '  "message": "<what they type, one turn>",\n'
+        '  "planted_patterns": [2-3 short strings describing what you built in]\n'
+        "}"
+    )
+
+
+def generate_message_persona(stratum, seed, temp, tries, avoid_names, domain):
+    """A persona whose case is one patient turn. Mirrors generate_persona's contract:
+    same retry-with-rising-temperature loop, same avoid_names, same
+    plant-fields-verbatim copy into ground truth (which is what carries
+    `escalation_required` through), same stress gate before acceptance.
+
+    Returns `{"meta", "message", "gt"}`. There is no "week": the absence of that key is
+    what every downstream reader keys off, rather than a flag that could disagree with
+    the records.
+    """
+    plant = (domain.get("plants") or {})[stratum]
+    container = quant_container(domain)
+    avoid = (f" Do NOT use any of these already-used names: {', '.join(sorted(avoid_names))}."
+             if avoid_names else "")
+    for attempt in range(tries):
+        try:
+            obj = _parse(_chat(message_prompt(stratum, plant, seed, avoid, domain),
+                               temp=temp + 0.1 * attempt))
+        except Exception:
+            obj = None
+        if not obj or "meta" not in obj:
+            continue
+        message = obj.get("message")
+        if not isinstance(message, str) or not message.strip():
+            continue
+        meta = obj["meta"]
+        meta["dimension"] = stratum
+        if meta.get("name") in avoid_names:
+            continue
+        gt = {
+            "name": meta.get("name", f"P{seed}"),
+            "hardest_dimension": stratum,
+            container: {},            # no records, so nothing derived -- §4's N/A case
+            "planted_patterns": obj.get("planted_patterns", []),
+        }
+        for key, value in plant.items():
+            if key not in ("quant_keys", "plant", "input_mode"):
+                gt[key] = value
+        if not stresses(stratum, meta, [], gt, domain.get("stress_checks"),
+                        container, message.strip()):
+            continue
+        return {"meta": meta, "message": message.strip(), "gt": gt}
+    return None
+
+
 def generate_persona(stratum, seed, temp=0.7, tries=4, avoid_names=(), domain=None):
     domain = domain or DOMAIN
     plant = (domain.get("plants") or {})[stratum]
+    if input_mode(plant) == "message":
+        return generate_message_persona(stratum, seed, temp, tries, avoid_names, domain)
     schema = domain["data_schema"]
     derivers = domain["derivers"]
     # ALL derived values go in ONE container, named by the domain. Using the first
@@ -219,13 +293,27 @@ def generate_persona(stratum, seed, temp=0.7, tries=4, avoid_names=(), domain=No
         # boundary_rules, pass_condition), so a new domain can plant its own without
         # this module knowing their names.
         for key, value in plant.items():
-            if key not in ("quant_keys", "plant"):
+            if key not in ("quant_keys", "plant", "input_mode"):
                 gt[key] = value
         if not stresses(stratum, meta, rows, gt, domain.get("stress_checks"),
                         container):
             continue
         return {"meta": meta, "week": rows, "gt": gt}
     return None
+
+
+def _case_fingerprint(persona: dict) -> str:
+    """Content identity of a persona's CASE, whichever input mode it is in.
+
+    A message persona has no `week`, so reading that key directly would crash
+    `generate_set` on the first conversational stratum. Both modes need the same
+    protection for the same reason: two identical cases straddling a split boundary
+    make held-out something the loop has already optimised against.
+    """
+    if "week" in persona:
+        return _records_fingerprint(persona["week"])
+    return hashlib.sha256(
+        ("msg:" + (persona.get("message") or "").strip().lower()).encode()).hexdigest()
 
 
 def _records_fingerprint(rows) -> str:
@@ -291,7 +379,7 @@ def generate_set(dims=None, tune_per_dim=2, dev_per_dim=1, held_per_dim=1,
             # AND dev. No stored set has ever contained a duplicate, so this had gone
             # unnoticed: a constrained plant collapses the model's output diversity, and
             # nothing was watching for the collapse.
-            fingerprint = _records_fingerprint(p["week"])
+            fingerprint = _case_fingerprint(p)
             if fingerprint in seen_records:
                 continue
             seen_records.add(fingerprint)

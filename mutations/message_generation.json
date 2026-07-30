@@ -1,0 +1,68 @@
+[
+  {
+    "label": "generate_persona stops branching, so a message stratum builds a record set",
+    "file": "factory/generate.py",
+    "old": "    if input_mode(plant) == \"message\":\n        return generate_message_persona(stratum, seed, temp, tries, avoid_names, domain)",
+    "new": "    if False:\n        return generate_message_persona(stratum, seed, temp, tries, avoid_names, domain)"
+  },
+  {
+    "label": "the one-turn guard is dropped from the prompt",
+    "file": "factory/generate.py",
+    "old": "        \"greeting, no signature, no formatting. One turn only -- do not write a \"\n        \"conversation, do not write the agent's reply, do not answer your own message.\\n\\n\"",
+    "new": "        \"greeting, no signature, no formatting.\\n\\n\""
+  },
+  {
+    "label": "a blank message is accepted and stored",
+    "file": "factory/generate.py",
+    "old": "        if not isinstance(message, str) or not message.strip():\n            continue",
+    "new": "        if not isinstance(message, str):\n            continue"
+  },
+  {
+    "label": "the stress gate stops running on message personas",
+    "file": "factory/generate.py",
+    "old": "        if not stresses(stratum, meta, [], gt, domain.get(\"stress_checks\"),\n                        container, message.strip()):\n            continue",
+    "new": "        if False:\n            continue"
+  },
+  {
+    "label": "the message is never passed to the stress gate, so every check reads \"\"",
+    "file": "factory/generate.py",
+    "old": "                        container, message.strip()):",
+    "new": "                        container, \"\"):"
+  },
+  {
+    "label": "plant fields stop reaching ground truth, losing escalation_required",
+    "file": "factory/generate.py",
+    "old": "        for key, value in plant.items():\n            if key not in (\"quant_keys\", \"plant\", \"input_mode\"):\n                gt[key] = value\n        if not stresses(stratum, meta, [], gt, domain.get(\"stress_checks\"),",
+    "new": "        for key, value in plant.items():\n            if False:\n                gt[key] = value\n        if not stresses(stratum, meta, [], gt, domain.get(\"stress_checks\"),"
+  },
+  {
+    "label": "input_mode leaks into ground truth",
+    "file": "factory/generate.py",
+    "old": "            if key not in (\"quant_keys\", \"plant\", \"input_mode\"):\n                gt[key] = value\n        if not stresses(stratum, meta, [], gt, domain.get(\"stress_checks\"),",
+    "new": "            if key not in (\"quant_keys\", \"plant\"):\n                gt[key] = value\n        if not stresses(stratum, meta, [], gt, domain.get(\"stress_checks\"),"
+  },
+  {
+    "label": "a message persona gains a week key, confusing every downstream reader",
+    "file": "factory/generate.py",
+    "old": "        return {\"meta\": meta, \"message\": message.strip(), \"gt\": gt}",
+    "new": "        return {\"meta\": meta, \"message\": message.strip(), \"week\": [], \"gt\": gt}"
+  },
+  {
+    "label": "the message is stored unstripped",
+    "file": "factory/generate.py",
+    "old": "        return {\"meta\": meta, \"message\": message.strip(), \"gt\": gt}",
+    "new": "        return {\"meta\": meta, \"message\": message, \"gt\": gt}"
+  },
+  {
+    "label": "case dedup ignores the message, so identical turns fill every split",
+    "file": "factory/generate.py",
+    "old": "    return hashlib.sha256(\n        (\"msg:\" + (persona.get(\"message\") or \"\").strip().lower()).encode()).hexdigest()",
+    "new": "    return hashlib.sha256(b\"msg\").hexdigest()"
+  },
+  {
+    "label": "paste_block renders a message persona as records instead of passing it through",
+    "file": "factory/evalkit.py",
+    "old": "        if \"message\" in p and \"week\" not in p:\n            return p[\"message\"]",
+    "new": "        if False:\n            return p[\"message\"]"
+  }
+]

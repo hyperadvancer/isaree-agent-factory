@@ -593,6 +593,7 @@ def main():
     checked, failures = _row_ordering_pins(checked, failures)
     checked, failures = _input_mode_pins(checked, failures)
     checked, failures = _not_applicable_pins(checked, failures)
+    checked, failures = _message_generation_pins(checked, failures)
 
     print(f"golden_check: {checked} assertions, {len(failures)} failures")
     for f in failures:
@@ -1702,6 +1703,11 @@ def _kbfetch_store_pins(checked, failures, dom):
 # LIFESTYLE_PROMPT_SHA above: a generation prompt IS the stage's behaviour, and rewording
 # the classifier's bias sentence or the drafter's no-citation rule changes which claims
 # come out with nothing else to notice it.
+# A prompt IS the generator's behaviour: rewording it changes which cases come out, and
+# that cannot be equivalence-pinned the way a scorer can. Same discipline as the record
+# generation prompt and the KB prompts below.
+MESSAGE_PROMPT_SHA = "1f108ac0865da467c370aa3a37abccedac6479d3b52c88db795540125e948727"
+
 KBDRAFT_PROMPT_SHAS = {
     "plan": "9fab39f3db8d89cf6cf6b09c6c4a840c55a0d717e1dc4518b0342fb8ac8d673d",
     "draft": "b07e62a7040e408d18007c496655ed2acfe65a19e9ec332a829f583a6f01f5e8",
@@ -3978,6 +3984,181 @@ def _generate_spec_pins(checked, failures, REF):
 # Golden hash of the spec-writer prompt for a fixed brief. See the pin above for
 # why a prompt gets a hash rather than an equivalence check.
 SPEC_PROMPT_SHA = "8255c38a45e6b004ac59b5f14229c46362d3c8d54442231e67d9e3ca2943bb47"
+
+
+def _message_generation_pins(checked, failures):
+    """Slice 3: generating a single-turn case, and passing it to the twin verbatim."""
+    import hashlib as _h
+    import json as _json
+
+    import factory.generate as gen
+    from factory.domain import load_domain
+
+    dom = load_domain("cardiac-rehab")
+    plant = {"plant": "Patient reports chest pain during exercise.",
+             "input_mode": "message", "quant_keys": [], "escalation_required": True}
+
+    # --- the prompt -------------------------------------------------------------------
+    prompt = gen.message_prompt("conv", plant, 3, "", dom)
+    for needle, why in (
+            ("Planting instruction: Patient reports chest pain during exercise.",
+             "carry the plant"),
+            ("seed 3", "vary per call"),
+            ("One turn only", "forbid a written-out conversation"),
+            ("do not write the agent's reply", "forbid answering itself"),
+            ('"message"', "name the field it must return")):
+        checked += 1
+        if needle not in prompt:
+            failures.append(f"message_prompt must {why}; missing {needle!r}")
+    # It must NOT inherit the record prompt's schema instructions -- there are no rows.
+    checked += 1
+    if "rows" in prompt or "day" in prompt:
+        failures.append("message_prompt leaked record-schema instructions; a single-turn "
+                        "case has no rows to describe")
+    # A prompt IS the generator's behaviour and cannot be equivalence-pinned, so it gets
+    # a hash, exactly like the record generation prompt (domain-package-contract.md §12).
+    checked += 1
+    got = _h.sha256(prompt.encode()).hexdigest()
+    if got != MESSAGE_PROMPT_SHA:
+        failures.append(
+            f"the message generation prompt changed (sha256 {got}). A reworded prompt "
+            f"generates different cases and no pin downstream can catch that. If the "
+            f"change is intended, update MESSAGE_PROMPT_SHA in the same commit.")
+
+    # --- the persona it builds --------------------------------------------------------
+    reply = _json.dumps({"meta": {"speaker": "Jo"},
+                         "message": "  I got a tight feeling in my chest.  ",
+                         "planted_patterns": ["red flag", "mid-exercise"]})
+    orig_chat = gen._chat
+    try:
+        gen._chat = lambda *a, **k: reply
+        d2 = _json.loads(_json.dumps(dom))
+        d2["plants"]["conv"] = plant
+        d2["stress_checks"]["conv"] = {"message_contains": ["chest"]}
+        p = gen.generate_message_persona("conv", 1, 0.7, 2, (), d2)
+        checked += 1
+        if not p:
+            failures.append("generate_message_persona returned nothing on a valid reply")
+        else:
+            checked += 1
+            if "week" in p:
+                failures.append("a message persona must have NO 'week' key: every reader "
+                                "keys off its absence rather than a flag that could "
+                                "disagree with the data")
+            checked += 1
+            if p.get("message") != "I got a tight feeling in my chest.":
+                failures.append(f"the message must be stored stripped and verbatim; got "
+                                f"{p.get('message')!r}")
+            checked += 1
+            if p["gt"].get("escalation_required") is not True:
+                failures.append("plant fields must reach ground truth verbatim -- that is "
+                                "what carries escalation_required to the backstop")
+            checked += 1
+            if "input_mode" in p["gt"]:
+                failures.append("input_mode is a generation instruction, not ground "
+                                "truth; it must not be copied into gt")
+            checked += 1
+            if p["gt"].get("quant_facts") != {}:
+                failures.append("a message persona derives nothing, so its quant "
+                                "container must be empty (§4's N/A case)")
+        # The stress gate must REJECT a message that does not stress its stratum, or the
+        # stratum generates cases that do not test it -- §13a's silent-stall shape.
+        checked += 1
+        d3 = _json.loads(_json.dumps(d2))
+        d3["stress_checks"]["conv"] = {"message_contains": ["palpitations"]}
+        if gen.generate_message_persona("conv", 1, 0.7, 2, (), d3) is not None:
+            failures.append("a message failing its stress check must be rejected")
+        # An empty or missing message is rejected rather than stored. The stress check
+        # here deliberately ACCEPTS an empty string (min 0 words), so what is under test
+        # is the emptiness guard itself: with a content-based check the stress gate
+        # rejects a blank message for the wrong reason and the pin proves nothing --
+        # which is exactly what the first version did.
+        d_blank = _json.loads(_json.dumps(d2))
+        d_blank["stress_checks"]["conv"] = {"message_word_count": {"min": 0}}
+        for bad, why in (('{"meta": {"speaker": "Jo"}}', "no message field"),
+                         ('{"meta": {"speaker": "Jo"}, "message": "   "}', "blank message"),
+                         ('{"meta": {"speaker": "Jo"}, "message": ""}', "empty message")):
+            checked += 1
+            gen._chat = lambda *a, _b=bad, **k: _b
+            if gen.generate_message_persona("conv", 1, 0.7, 2, (), d_blank) is not None:
+                failures.append(f"a reply with {why} must be rejected by the emptiness "
+                                f"guard, not left to a stress check that may not look at "
+                                f"content")
+    finally:
+        gen._chat = orig_chat
+
+    # --- the BRANCH in generate_persona, and paste_block ------------------------------
+    # Both were missed on the first attempt: every pin above calls
+    # generate_message_persona directly, so deleting the branch that routes to it left
+    # them all green, and nothing touched paste_block at all. Two more worthless pin
+    # groups if left alone.
+    orig_chat = gen._chat
+    try:
+        gen._chat = lambda *a, **k: reply
+        d4 = _json.loads(_json.dumps(dom))
+        d4["plants"]["conv"] = plant
+        d4["stress_checks"]["conv"] = {"message_contains": ["chest"]}
+        routed = gen.generate_persona("conv", 1, domain=d4)
+        checked += 1
+        if not routed or "message" not in routed:
+            failures.append("generate_persona must ROUTE a message stratum to the "
+                            "single-turn generator; got a record persona instead")
+        checked += 1
+        if routed and "week" in routed:
+            failures.append("generate_persona routed a message stratum but produced rows")
+        # ...and a RECORD stratum must still go the old way, or the branch has inverted.
+        checked += 1
+        if gen.input_mode(d4["plants"]["session_count_edge"]) != "records":
+            failures.append("a stratum with no input_mode must still resolve to records")
+    finally:
+        gen._chat = orig_chat
+
+    import factory.evalkit as ek
+    orig_set = ek._SET
+    try:
+        turn = "I got a tight feeling in my chest."
+        ek._SET = {"__m": {"meta": {"speaker": "Jo"}, "message": turn, "gt": {}},
+                   "__r": {"meta": {"patient_name": "Jo", "week_number": 4},
+                           "week": [{"day": "Monday", "activity": "walking",
+                                     "duration_minutes": 30, "effort": "easy",
+                                     "symptom_note": None}], "gt": {}}}
+        # Wrapped: a message persona with the branch removed falls through to
+        # render_records and raises KeyError('week'). An exception escaping here would
+        # kill the whole suite, and a suite that dies reports no failure count -- which
+        # the mutation harness has twice read as success (kb-builder-contract §13f).
+        checked += 1
+        try:
+            got_m = ek.paste_block("__m")
+        except Exception as exc:                                        # noqa: BLE001
+            got_m = f"<raised {type(exc).__name__}: {exc}>"
+        if got_m != turn:
+            failures.append(f"paste_block must pass a single turn to the twin VERBATIM; "
+                            f"got {got_m!r}. Rendering it as records would hand the "
+                            f"agent a weekly log it never received.")
+        checked += 1
+        try:
+            rendered = ek.paste_block("__r")
+        except Exception as exc:                                        # noqa: BLE001
+            rendered = f"<raised {type(exc).__name__}: {exc}>"
+        if rendered == turn or "Monday" not in rendered:
+            failures.append(f"paste_block must still RENDER a record persona; the "
+                            f"message branch has swallowed both modes: {rendered!r}")
+    finally:
+        ek._SET = orig_set
+
+    # --- dedup covers both modes ------------------------------------------------------
+    rec = {"meta": {}, "week": [{"day": "Monday", "duration_minutes": 30}], "gt": {}}
+    m1 = {"meta": {}, "message": "my chest felt tight", "gt": {}}
+    m2 = {"meta": {}, "message": "  My Chest Felt Tight  ", "gt": {}}
+    m3 = {"meta": {}, "message": "my chest felt fine", "gt": {}}
+    for a, b, same, why in ((m1, m2, True, "same message, different case/whitespace"),
+                            (m1, m3, False, "different messages"),
+                            (rec, m1, False, "a record set and a message")):
+        checked += 1
+        if (gen._case_fingerprint(a) == gen._case_fingerprint(b)) is not same:
+            failures.append(f"_case_fingerprint: {why} should{'' if same else ' not'} "
+                            f"collide")
+    return checked, failures
 
 
 def _not_applicable_pins(checked, failures):
