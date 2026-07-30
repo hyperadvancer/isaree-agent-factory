@@ -2095,6 +2095,40 @@ def _kbdraft_pins(checked, failures):
         failures.append("gen_kb_draft.py no longer resolves the system prompt from the "
                         "domain's declared assets, so it would silently draft blind")
 
+    # A markdown HEADING is skipped whole. Stripping only its marker leaves the text to be
+    # sentence-split, and the splitter breaks after a colon, so `## Element 1: session
+    # count` became the fragment `Element 1:` -- a "numeric sentence" demanding a claim no
+    # model can sensibly write. That deadlocked two real documents on 2026-07-30, three
+    # paid attempts each, shipping nothing.
+    for heading, why in (
+            ("## Element 1: session count", "a heading whose colon splits off a numeral"),
+            ("### Step 2: check the notes", "the same shape, deeper level"),
+            ("# 3. Sleep", "a numbered heading"),
+            ("## The 150-minute target", "a heading naming a number the body restates"),
+            ("   ## Indented heading with 4 items", "up to 3 spaces is still a heading")):
+        checked += 1
+        if kd.numeric_sentences(heading):
+            failures.append(f"numeric_sentences: {why} must not be swept as a claim; "
+                            f"got {kd.numeric_sentences(heading)}")
+    # ...and the narrowing must not cost coverage. Bullets and block quotes carry real
+    # claims; only `#` lines are labels. Without these, deleting the whole sweep would
+    # still leave the pins above green.
+    for line, want in (
+            ("- Do 150 minutes a week.", "Do 150 minutes a week."),
+            ("* Aim for two sessions.", "Aim for two sessions."),
+            ("> The weekly limit is 14 units.", "The weekly limit is 14 units."),
+            ("1. Walk for 30 minutes.", "Walk for 30 minutes."),
+            ("The target is 150 minutes.", "The target is 150 minutes.")):
+        checked += 1
+        if want not in kd.numeric_sentences(line):
+            failures.append(f"numeric_sentences: {line!r} states a number OUTSIDE a "
+                            f"heading and must still be swept; got "
+                            f"{kd.numeric_sentences(line)}")
+    # A `#` inside a line is not a heading, and must not blank the whole line.
+    checked += 1
+    if "Room 3 holds 12 chairs." not in kd.numeric_sentences("Room 3 holds 12 chairs."):
+        failures.append("numeric_sentences: only a LEADING # marks a heading")
+
     checked += 1
     if "REJECTED" not in kd.classify_prompt(DOC, prior_errors=["nope"]):
         failures.append("the retry block no longer feeds the model its own errors")

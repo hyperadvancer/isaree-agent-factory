@@ -90,6 +90,21 @@ _INLINE_MARKUP = re.compile(r"[*`]+")
 # Stripped per LINE and before sentence splitting -- splitting first turns the "3." of a
 # numbered heading into a sentence of its own, which then reads as a numeric claim.
 _LEADING_STRUCTURE = re.compile(r"^\s*(?:[#>*+-]+\s*)*(?:\d+[.)]\s+)?")
+# A markdown HEADING is skipped whole, not merely stripped of its marker. Stripping alone
+# leaves the heading TEXT to be sentence-split, and _SENTENCE_SPLIT breaks after a colon --
+# so `## Element 1: session count` becomes the fragment `Element 1:`, which contains a
+# digit and is then demanded as a numeric claim no model can sensibly write.
+#
+# That deadlocked a real build twice on 2026-07-30 (three attempts each, one paid pass per
+# attempt, document shipped nothing). A heading asserts nothing about the world: it is a
+# label for the prose beneath it, and any number in it is restated by the body sentence
+# that actually makes the claim -- which is still swept. So this narrows WHERE the sweep
+# looks without weakening WHAT it demands.
+#
+# Deliberately `#` only. Bullets and block quotes (`-`, `*`, `+`, `>`) carry real claims
+# and must keep being swept; that is why _LEADING_STRUCTURE strips their markers rather
+# than skipping their lines.
+_HEADING_LINE = re.compile(r"^\s{0,3}#{1,6}\s")
 
 # Numbers written as words, because a drafting model writes "two weeks" and "three hours"
 # at least as readily as "2" and "3" -- and a sweep that only sees digits would wave
@@ -125,6 +140,8 @@ def numeric_sentences(text: str) -> list:
     stated in the contract rather than implied here."""
     out = []
     for line in (text or "").splitlines():
+        if _HEADING_LINE.match(line):
+            continue
         line = _INLINE_MARKUP.sub("", _LEADING_STRUCTURE.sub("", line)).strip()
         for raw in _SENTENCE_SPLIT.split(line):
             sentence = raw.strip()

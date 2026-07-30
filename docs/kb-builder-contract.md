@@ -951,14 +951,27 @@ every domain predating this drafts exactly as before and the prompt-hash pins ho
 
 ### Two things this run recorded rather than fixed
 
-1. **A structural sentence containing a number word can deadlock classification.** The first
-   `symptom-escalation-policy.md` draft failed all 3 classify attempts on *"Check for symptoms in
-   two places:"* — a heading-like sentence with no factual content that §3's every-numeric-
-   sentence-must-be-accounted-for rule nonetheless demands a claim for. The document correctly
-   shipped nothing rather than shipping unclassified, which is the right failure. But the rule
-   cannot currently distinguish a quantity from the word "two" in a structural sentence, and each
-   deadlock costs a paid pass. Left as observed behaviour: loosening it risks the exact silence
-   the rule exists to prevent, so it needs its own before/after rather than a quick patch.
+1. **Markdown headings were being demanded as numeric claims — FIXED, and it was blocking the
+   build.** `numeric_sentences` stripped a heading's `#` marker and then sentence-split the
+   remaining text, and `_SENTENCE_SPLIT` breaks after a **colon** — so `## Element 1: session
+   count` became the fragment `Element 1:`, which contains a digit and was therefore demanded as
+   a claim no model can sensibly write. It deadlocked two documents (three paid attempts each,
+   shipping nothing): `symptom-escalation-policy.md` on *"Check for symptoms in two places:"* and
+   then `weekly-summary-format.md` on `Element 1:`, `Element 2:` and `Element 3:` together.
+
+   A heading asserts nothing about the world. It is a label for the prose beneath it, and any
+   number in it is restated by the body sentence that actually makes the claim — which is still
+   swept. So headings are now skipped **whole**, which narrows *where* the sweep looks without
+   weakening *what* it demands. Deliberately `#` only: bullets and block quotes carry real claims
+   and must keep being swept, which is why `_LEADING_STRUCTURE` strips their markers rather than
+   skipping their lines. Both directions are pinned, because pins that only assert headings are
+   skipped would stay green if the entire sweep were deleted.
+
+   **The remaining limitation, unchanged and stated:** a *prose* sentence describing the
+   document's own structure ("Check for symptoms in two places:") is still swept, because it is
+   genuinely a sentence and genuinely contains a number. The classifier can satisfy it by marking
+   it `method`; it simply failed to. Loosening the rule further risks the exact silence the rule
+   exists to prevent, so that half needs its own before/after rather than a quick patch.
 2. **Two stipulations were PREDICTED in `domains/cardiac-rehab/domain.json` before the build ran**,
    so the outcome could be judged against a stated expectation instead of rationalised afterwards:
    the NHS routes chest pain with a fluttering heartbeat to **111, not 999**, and no fetched source

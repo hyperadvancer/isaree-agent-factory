@@ -1,0 +1,38 @@
+[
+  {
+    "label": "headings are swept again (the deadlock returns)",
+    "file": "factory/kbdraft.py",
+    "old": "        if _HEADING_LINE.match(line):\n            continue",
+    "new": "        if False:\n            continue"
+  },
+  {
+    "label": "the whole numeric sweep is disabled",
+    "file": "factory/kbdraft.py",
+    "old": "            if sentence and _HAS_NUMBER.search(sentence):",
+    "new": "            if False and sentence and _HAS_NUMBER.search(sentence):"
+  },
+  {
+    "label": "skipping widened to bullets and quotes, silently losing real claims",
+    "file": "factory/kbdraft.py",
+    "old": "_HEADING_LINE = re.compile(r\"^\\s{0,3}#{1,6}\\s\")",
+    "new": "_HEADING_LINE = re.compile(r\"^\\s{0,3}[#>*+-]{1,6}\\s\")"
+  },
+  {
+    "label": "a mid-line # now blanks the line",
+    "file": "factory/kbdraft.py",
+    "old": "_HEADING_LINE = re.compile(r\"^\\s{0,3}#{1,6}\\s\")",
+    "new": "_HEADING_LINE = re.compile(r\"#{1,6}\\s\")"
+  },
+  {
+    "label": "only top-level headings skipped, so ### still deadlocks",
+    "file": "factory/kbdraft.py",
+    "old": "_HEADING_LINE = re.compile(r\"^\\s{0,3}#{1,6}\\s\")",
+    "new": "_HEADING_LINE = re.compile(r\"^\\s{0,3}#{1}\\s\")"
+  },
+  {
+    "label": "number words dropped, so spelled-out claims escape the sweep",
+    "file": "factory/kbdraft.py",
+    "old": "_HAS_NUMBER = re.compile(r\"\\d|\\b(?:\" + _NUMBER_WORDS + r\")\\b\", re.I)",
+    "new": "_HAS_NUMBER = re.compile(r\"\\d\")"
+  }
+]
