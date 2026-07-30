@@ -65,6 +65,25 @@ def main():
         domain = load_domain(args.domain or FACTORY_DOMAIN)
     except Exception:
         domain = None
+
+    # The agent's OWN system prompt is shown too, for the same reason supplied material is
+    # (see kbdraft.agent_prompt_block): it is the spec already in force for the agent that
+    # will read these documents, so a document restating it creates a second source of
+    # truth -- and in stuffing mode the small model receives BOTH at once. Resolved from
+    # the domain's declared prompt asset, so a domain with no prompt simply drafts as
+    # before.
+    system_prompt = None
+    if domain:
+        from factory.domain import resolve_assets
+        prompt_path = resolve_assets(domain).get("prompt")
+        if prompt_path and Path(prompt_path).exists():
+            system_prompt = Path(prompt_path).read_text()
+            print(f"showing the drafter the agent's system prompt "
+                  f"({len(system_prompt):,} chars) from {prompt_path}")
+        else:
+            print("NOTE: this domain declares no system-prompt asset, so the drafter "
+                  "cannot see what the agent is already told. A document that restates "
+                  "an output format or a fixed wording may contradict it.")
     if domain:
         from factory import kb, kbverify as kv
         for src in kv.declared_sources(domain):
@@ -117,7 +136,8 @@ def main():
         # which is what happened on the first three-document run. Fail this one, keep going,
         # report at the end, exit non-zero.
         try:
-            text = draft_document(brief, doc, model=args.model, sources=supplied)
+            text = draft_document(brief, doc, model=args.model, sources=supplied,
+                                  system_prompt=system_prompt)
             (out_dir / doc["filename"]).write_text(DRAFT_BANNER + text)
             for warning in draft_warnings(text, doc["filename"]):
                 print(f"  WARNING: {warning}")

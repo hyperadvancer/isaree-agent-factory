@@ -1,0 +1,38 @@
+[
+  {
+    "label": "the system prompt is never shown to the drafter (the original defect)",
+    "file": "factory/kbdraft.py",
+    "old": "        + agent_prompt_block(system_prompt)\n",
+    "new": "        + \"\"\n"
+  },
+  {
+    "label": "the prompt is shown but the do-not-restate instruction is dropped",
+    "file": "factory/kbdraft.py",
+    "old": "        \"- Where it already fixes something -- an output format, an exact wording the agent \"\n        \"must reproduce, a list of triggers -- DO NOT restate it in your own words and DO \"\n        \"NOT specify it differently. Restating it creates a second source of truth, and the \"\n        \"small model will be given BOTH at once.\\n\"",
+    "new": "        \"- Use it for background.\\n\""
+  },
+  {
+    "label": "the prompt is shown as EVIDENCE, inviting the drafter to cite it",
+    "file": "factory/kbdraft.py",
+    "old": "        \"\\n\\nTHE AGENT'S OWN SYSTEM PROMPT, ALREADY IN FORCE. This is not evidence and not \"\n        \"something to check claims against; it is the operating spec of the agent that will \"\n        \"read your document. Your document must be consistent with it and must not compete \"\n        \"with it.\\n\"",
+    "new": "        \"\\n\\nTHE AGENT'S OWN SYSTEM PROMPT. Source material for your document.\\n\""
+  },
+  {
+    "label": "the never-contradict rule is dropped",
+    "file": "factory/kbdraft.py",
+    "old": "        \"- Never contradict it. If covering your assigned topic would require contradicting \"\n        \"it, say less instead.\\n\\n\"",
+    "new": "        \"\\n\""
+  },
+  {
+    "label": "a blank prompt now emits a header, drifting every pre-existing KB build",
+    "file": "factory/kbdraft.py",
+    "old": "    if not (system_prompt or \"\").strip():\n        return \"\"",
+    "new": "    if system_prompt is None:\n        return \"\""
+  },
+  {
+    "label": "the drafter is wired but the CLI never passes the prompt through",
+    "file": "gen_kb_draft.py",
+    "old": "            text = draft_document(brief, doc, model=args.model, sources=supplied,\n                                  system_prompt=system_prompt)",
+    "new": "            text = draft_document(brief, doc, model=args.model, sources=supplied)"
+  }
+]

@@ -354,7 +354,53 @@ def supplied_block(sources) -> str:
         f"{blocks}\n")
 
 
-def draft_prompt(brief: str, doc: dict, prior_errors=None, sources=None) -> str:
+def agent_prompt_block(system_prompt: str) -> str:
+    """The agent's OWN system prompt, shown so the document cannot contradict it.
+
+    Same asymmetry as `supplied_block`, and found the same way -- by a real build, not by
+    a pin. The drafter is never shown guideline-class sources (it would paraphrase them
+    into a document that then "verifies" because it was copied). But the system prompt is
+    not evidence to be checked against: it is the operating spec ALREADY IN FORCE for the
+    very agent this document is written for, so it is authority in exactly the sense
+    supplied material is.
+
+    Found on the cardiac-rehab build (2026-07-30). Given only the brief, the drafter
+    invented specifics the prompt had already fixed, and both would have been stuffed into
+    the same context as the prompt they contradicted:
+
+      * `weekly-summary-format.md` specified "no heading", "nothing after element 3" and
+        "each element is a plain sentence", against a prompt mandating a WEEKLY SUMMARY
+        heading, a numbered session list BEFORE those elements, and an escalation line and
+        DISCLAIMER after them.
+      * `symptom-escalation-policy.md` invented a DIFFERENT fixed referral sentence
+        ("...or NHS 111 ... before your next session") and told the agent to use it
+        verbatim, against a prompt fixing a different sentence word for word.
+
+    The second is the one that shows why this is a safety fix and not a tidiness fix: the
+    escalation backstop matches the prompt's sentence exactly, so that document would have
+    actively driven the agent to FAIL its own safety gate. Neither error is the kind the
+    verification ladder can catch -- claims are checked against SOURCES, and nothing in the
+    ladder ever reads the system prompt."""
+    if not (system_prompt or "").strip():
+        return ""
+    return (
+        "\n\nTHE AGENT'S OWN SYSTEM PROMPT, ALREADY IN FORCE. This is not evidence and not "
+        "something to check claims against; it is the operating spec of the agent that will "
+        "read your document. Your document must be consistent with it and must not compete "
+        "with it.\n"
+        "- Where it already fixes something -- an output format, an exact wording the agent "
+        "must reproduce, a list of triggers -- DO NOT restate it in your own words and DO "
+        "NOT specify it differently. Restating it creates a second source of truth, and the "
+        "small model will be given BOTH at once.\n"
+        "- If a rule you were about to write is already there, leave it out and write only "
+        "what the prompt does not already say.\n"
+        "- Never contradict it. If covering your assigned topic would require contradicting "
+        "it, say less instead.\n\n"
+        f"--- system prompt ---\n{system_prompt.strip()}\n")
+
+
+def draft_prompt(brief: str, doc: dict, prior_errors=None, sources=None,
+                 system_prompt: str = None) -> str:
     return (
         "Output the document as Markdown and nothing else. Do not explain, do not inspect "
         "any files, do not narrate, do not wrap the document in code fences.\n\n"
@@ -363,6 +409,7 @@ def draft_prompt(brief: str, doc: dict, prior_errors=None, sources=None) -> str:
         "a very small on-device model, so: short sentences, concrete statements, no "
         "throat-clearing, no marketing register.\n\n"
         f"BRIEF:\n{brief}\n"
+        + agent_prompt_block(system_prompt)
         + supplied_block(sources) +
         f"\nDOCUMENT: {doc.get('filename')}\n"
         f"PURPOSE: {doc.get('purpose')}\n"
@@ -492,11 +539,12 @@ def plan_kb(brief: str, rubric: dict = None, ledger=None, model=None) -> dict:
                      validate_kb_plan, parse_json, ledger, model, "kb_plan")
 
 
-def draft_document(brief: str, doc: dict, ledger=None, model=None, sources=None) -> str:
+def draft_document(brief: str, doc: dict, ledger=None, model=None, sources=None,
+                   system_prompt: str = None) -> str:
     """Draft ONE document. Returns Markdown text that passed the budget and
     no-citation checks; it is still UNVERIFIED prose until step 4 has run."""
     filename = doc.get("filename") or "draft.md"
-    return _generate(lambda errs: draft_prompt(brief, doc, errs, sources),
+    return _generate(lambda errs: draft_prompt(brief, doc, errs, sources, system_prompt),
                      lambda text: validate_draft(text, filename),
                      lambda out: (out or "").strip() or None,
                      ledger, model, "kb_draft")

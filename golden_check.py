@@ -2044,6 +2044,57 @@ def _kbdraft_pins(checked, failures):
             "b", PLAN["documents"][0], sources=[]):
         failures.append("an empty source list changed the drafting prompt; every health "
                         "domain has none, so the pinned prompt would silently drift")
+    # The agent's own system prompt is shown for the same reason supplied material is: it
+    # is the spec ALREADY IN FORCE for the agent that will read the document, and in
+    # stuffing mode the small model receives both at once. Found on the cardiac-rehab
+    # build, where the drafter -- given only the brief -- invented a different output
+    # format AND a different fixed referral sentence than the prompt mandates. The second
+    # would have driven the agent to fail its own escalation backstop, and no rung of the
+    # verification ladder could have caught either: claims are checked against SOURCES,
+    # and nothing in the ladder ever reads the system prompt.
+    checked += 1
+    with_prompt = kd.draft_prompt("b", PLAN["documents"][0],
+                                  system_prompt="Say EXACTLY: contact your team.")
+    if "Say EXACTLY: contact your team." not in with_prompt:
+        failures.append("the agent's system prompt was not put in front of the drafter")
+    checked += 1
+    if "second source of truth" not in with_prompt or "contradict" not in with_prompt:
+        failures.append("the system prompt was shown without telling the drafter not to "
+                        "restate or contradict it, which is the whole point of showing it")
+    # It must be shown as AUTHORITY, never as evidence: a drafter that treats it as a
+    # source would cite it, and citing from memory is the one thing step 3 forbids.
+    checked += 1
+    if "not evidence" not in with_prompt:
+        failures.append("the system prompt must be marked as authority rather than "
+                        "evidence, or the drafter may cite it")
+    # Absent/blank prompt must change NOTHING. Every domain that predates this drafts with
+    # no prompt asset, so a drift here silently re-drafts every existing KB differently.
+    for blank in (None, "", "   ", "\n\n"):
+        checked += 1
+        if kd.draft_prompt("b", PLAN["documents"][0], system_prompt=blank) != \
+                kd.draft_prompt("b", PLAN["documents"][0]):
+            failures.append(f"system_prompt={blank!r} changed the drafting prompt; the "
+                            f"no-prompt path must stay byte-identical")
+    checked += 1
+    if kd.agent_prompt_block("   \n  ") != "":
+        failures.append("a whitespace-only system prompt must add no block at all")
+    # WIRING. Every pin above tests draft_prompt in isolation, and all of them stayed
+    # green when the CLI's pass-through was deleted -- the feature would have been built,
+    # pinned, documented and completely inert. This is a source-level check because the
+    # drafting path costs money to run, so it cannot be exercised in an offline suite;
+    # what it defends is the one-line join between the two halves.
+    checked += 1
+    from factory.paths import REPO
+    cli = (REPO / "gen_kb_draft.py").read_text()
+    if "system_prompt=system_prompt" not in cli:
+        failures.append("gen_kb_draft.py no longer passes system_prompt to "
+                        "draft_document, so the drafter cannot see what the agent is "
+                        "already told and may contradict it")
+    checked += 1
+    if "resolve_assets(domain).get(\"prompt\")" not in cli:
+        failures.append("gen_kb_draft.py no longer resolves the system prompt from the "
+                        "domain's declared assets, so it would silently draft blind")
+
     checked += 1
     if "REJECTED" not in kd.classify_prompt(DOC, prior_errors=["nope"]):
         failures.append("the retry block no longer feeds the model its own errors")
