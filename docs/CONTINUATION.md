@@ -1,7 +1,129 @@
 # Isaree Agent Factory — Continuation / Handoff
 
-**Last worked:** 2026-07-31. **`golden_check.py` 1249/1249.**
-**Item 1 below is DONE (the tool contradiction is fixed at the source). Start at item 2.**
+**Last worked:** 2026-07-31 (session 2). **`golden_check.py` 1265/1265, exit 0.**
+**Clean tree, everything pushed. HEAD `690e7cf`.**
+
+---
+
+# START HERE (2026-07-31): the A10 tool loop is ROOT-CAUSED, and it is not our bug
+
+Read this block, then §"Next actions" at the end of it. Everything below the `---` after
+that is the 2026-07-30 state, kept because its data is still the data.
+
+## The one-paragraph version
+
+The `Kb_List` loop that killed case A10 on-device is a **defect in the runtime Isa is built
+on**, `huggingface/AnyLanguageModel`, which is **open source**. Its MLX backend never puts an
+assistant tool-call turn into the chat it re-renders, so after any tool call the model is
+re-prompted with an **orphaned `<tool_response>`** and no preceding `<tool_call>`. On its own
+terms it has not called the tool and the question is unanswered, so it calls again; the
+runtime's guard aborts on the **first consecutive identical call**. Call, orphaned render,
+identical call, abort. **Our `"No tools are available"` prompt bug was real and is fixed, but
+it was never the core problem.**
+
+## Verified in source (read the file; do not take this on trust either)
+
+`Sources/AnyLanguageModel/Models/MLXLanguageModel.swift` @ `main`. Every line below was
+checked directly, and the whole diagnosis is written up in
+`retrieval-twin-contract.md` **§15g**.
+
+| what | where |
+|---|---|
+| The abort string, verbatim as we saw it | L753 |
+| Stream yields `.chunk(text)` and `.toolCall(call)` into **separate** collections | L960-970 |
+| Assistant turn appended only `if !assistantText.isEmpty` | L981 |
+| Transcript converter skips `case .toolCalls: break`; `.toolOutput` → `.tool(content)` | L1299-1305 |
+| Guard signature `name:arguments`, compared to the **immediately preceding round only** | L994-1003 |
+| Separate hard cap `maxToolIterations = 8` | L928 |
+| **Defaults: `temperature ?? 0.6`, `topP: 1.0`** | L1241-1242 |
+
+Two consequences worth keeping in your head:
+
+- **No `chat.append` in that file ever carries a tool call** (only `.assistant(text)`,
+  `.tool(text)`, plus system/user appends). So a pure tool-call turn appends nothing, and a
+  prose-plus-call turn appends the prose and still drops the call. The orphan happens either
+  way. Corroborated upstream: `mlx-swift-lm`'s `ToolCallProcessor.processChunk`
+  (`Libraries/MLXLMCommon/Tool/ToolCallProcessor.swift`) documents its return as "Regular
+  text that should be displayed (non-tool call content)", so call syntax is stripped before
+  it can reach `chunks`.
+- **The device SAMPLES (T=0.6) and our twin is GREEDY.** So every tool-calling rate this
+  repo has ever published is a **mode, not a rate**. This alone reconciles "0 calls locally"
+  with "it happened on-device".
+
+## Two corrections to earlier write-ups, both ours
+
+1. **"unbounded" / "repeatedly" was wrong.** The guard fires on the first *consecutive*
+   repeat, so the final two rounds were byte-identical and there was no long spin (a varying
+   round or two before them cannot be ruled out). We inferred "infinite" from the spinner and
+   the error string's wording.
+2. **§15d's "shape refuted" verdict is WITHDRAWN** (`retrieval-twin-contract.md` §15f). The
+   experiment was invalid: `documents_available_block` still ends `Call read_document(title)
+   to read one in full.`, so the schema declared two tools while the prose advertised **one**;
+   and it measured spontaneous *initiation* when §15c's hypothesis is about behaviour *after*
+   a call. §15c is **untested**, not refuted, and now low priority since §15g needs it.
+
+## What shipped this session
+
+| commit | what |
+|---|---|
+| `6011046` | `validate_spec` refuses a spec attaching a KB behind a prompt that denies tools or never mentions the documents. **Both** modes. Plus the missing `TOOL INTEGRATION` guidance in `spec_prompt`, which was the actual source. |
+| `b9c40bf` | `verify_md(spec, summary)` replaces the static `VERIFY_MD`: a KB-shipping, `stuff`-measured packet carries a fidelity caveat. Also fixed a live error every packet was shipping (step 4 told the reader to assume the agent would *not* consult its KB, citing 0/18 — the opposite of what the device did). |
+| `02e4315` | `FACTORY_KB_LIST` (default 0) declares a zero-arg `kb_list` beside `read_document`. |
+| `08edd46` | `kb_list_tool` as the **fifth comparability key**; §15f retraction; §15g root cause. |
+| `690e7cf` | A pin fix: `kb_list_tool` is the first **boolean** in `LEGACY`, and the pin read `value not in got`, which **raises** for a bool. A raising pin reports nothing, so the suite died rather than failed. |
+
+`golden_check.py` **1224 → 1265**. Mutation files added: `kb_tool_denial.json` (13/13),
+`kb_fidelity_caveat.json` (7/7), `kb_list_tool.json` (6/6).
+
+## Two process failures to not repeat
+
+- **I ran an experiment without recording its independent variable.** `kblist-1` was launched
+  with `FACTORY_KB_LIST=1` and stored nothing about it, so its 0-call result was afterwards
+  indistinguishable from a run that never declared the tool. Recovered only because the
+  conversation cache key hashes the tool schema, so a re-run scoring **30/30 cache hits**
+  proved what run 1 declared. Fixed by the fifth comparability key.
+- **I committed with a crashing suite**, because the verification was
+  `golden_check.py 2>&1 | tail -4 && git commit` and **a pipeline's exit status is `tail`'s**.
+  The traceback printed and the commit went through. **Always verify with an explicit
+  `; echo EXIT: $?`, or no pipe.**
+
+## Next actions, in order
+
+1. **Post the Discord briefing** (vault
+   `outputs/2026-07/2026-W31/2026-07-31-isaree-kb-tool-loop-briefing.md`). Post-ready and
+   fact-checked line by line. It asks only the three things not readable from source: the KB
+   tool definitions as the model sees them, any KB framing Isa injects beyond the template's
+   `# Tools` block, and which `AnyLanguageModel` commit Isa pins plus any `GenerationOptions`
+   overrides. Consider also filing the orphaned-turn defect upstream against
+   `huggingface/AnyLanguageModel`.
+2. **Build E1, the device-faithful transcript mode** (`retrieval-twin-contract.md` §15i).
+   This is the priority build and it replaces §15d. Emulate the runtime: append only the
+   `role: "tool"` message, omit the assistant `tool_calls` turn, and mirror the one-repeat
+   abort as a recorded outcome instead of nudging past it. Sidestep zero-initiation by
+   **injecting round 1 synthetically**. Grid: {orphaned vs paired} x {payload: titles-only,
+   full document, error} x {greedy vs T=0.6/top-p 1.0}; metric P(identical repeat call).
+   Flag-gated and default-off like every lever, because it makes the twin deliberately
+   incorrect. **This is the artefact worth attaching to the upstream issue.**
+3. **Finish the on-device round** (needs Bart, see item 3 in the old block below). Paste
+   `outputs/2026-07/2026-W31/2026-07-31-isaree-cardiac-7-corrected-system-prompt.txt` first.
+   A1-A7, **A10** (re-run) and B1-B2 are unrun. A8/A9 need no re-run.
+4. **Retire the §13 confound.** The 12/12 → 0/18 disclaimer collapse changed **two** things
+   at once (a tool was declared *and* ~4 KB of stuffed docs left the context). The repo's own
+   Phase F watch-out says never conclude from a multi-variable comparison. Needs a 2x2
+   ({tools, no tools} x {docs stuffed, not}) before it means anything.
+5. **Re-measure anything that matters at T=0.6, n>=20**, not greedy. Greedy reports a mode.
+
+## Known small defects, logged not fixed
+
+- `documents_available_block` advertises only `read_document` even when `kb_list` is
+  declared. Fix as part of E1, since E1 rewrites this area.
+- `MAX_TOOL_ROUNDS = 3` plus the forced-final nudge turns the device's hard abort into a
+  scored answer. E1 should mirror the abort instead.
+- Our `Kb_List` casing does not match the device's; match it in device-faithful runs.
+
+---
+
+# The 2026-07-30 state (below here) — data still valid, framing partly superseded
 
 ## START HERE: the first manual round ran on-device, and it found something the twin cannot see
 
