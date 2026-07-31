@@ -47,10 +47,21 @@ upstream fix now carries the honest caveat that pairing alone does not end the l
    upstream-relevant harm; the repeat loop is a tool-shape issue on their guard.
 2. **Finish the on-device round** (needs Bart in the Isa app; unchanged, see the
    session-2 block below). Paste the corrected prompt first; run A1–A7, A10, B1–B2.
-3. **Retire the §13 confound** with the 2x2 ({tools, no tools} x {docs stuffed, not}) —
-   the sampled-decoding plumbing E1 added makes the T=0.6, n≥20 arm cheap now.
+3. ~~**Retire the §13 confound**~~ — **DONE, same day (§15l pre-registration, §15m
+   verdict, run `runs/e2-disclaimer-1`, 936 draws).** Mixed outcome, no single cause:
+   context change −0.69, tool declaration −0.22, interaction present. Mechanism: two of
+   the three stuffed KB docs contain the literal disclaimer phrase, so §13's "12/12
+   under stuffing" was substantially COPY-THROUGH; the prompt instruction alone
+   sustains 0.16. §13's attribution corrected; the collapse itself was real.
 4. **Re-measure anything that matters at T=0.6, n≥20.** Greedy reports a mode; the
-   machinery for rates now exists in `generate_conversation`.
+   machinery for rates now exists in `generate_conversation`. (E1 and E2 are already
+   measured both ways.)
+
+**Session-3 postscript (Bart's calls, 2026-07-31):** the updated Discord briefing AND
+the upstream-issue content are both POSTED to the Isaree Discord (issue not filed on
+GitHub; draft in the vault). **The on-device round is DEFERRED until Isaree ships
+fixes** — running it against a runtime known to drop tool turns re-measures the bug,
+not the agent.
 
 ---
 

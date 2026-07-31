@@ -829,3 +829,42 @@ declaration drives it. B high + D collapsed → the context change drives it. An
 mixed → interaction: report all four rates, make no single-cause claim. Greedy anchors
 against §13; if the sampled ordering disagrees with greedy, the sampled arm wins (a mode
 is not a rate, §15g). Tool calls in B/C are recorded either way.
+
+### 15m. E2 VERDICT 2026-07-31 — the §13 confound is retired: BOTH variables were real,
+### and the disclaimer was substantially COPY-THROUGH
+
+Run `runs/e2-disclaimer-1` (driver `e2_disclaimer_2x2.py`, 936 draws). Greedy and
+sampled agree on the ordering (A > B > D > C), so the greedy anchor stands and no
+tie-break was needed.
+
+| cell | docs | tool | greedy | sampled (n=216) | tool calls |
+|---|---|---|---|---|---|
+| A | stuffed | none | **18/18** | **0.85** (184) | 0 |
+| B | stuffed | `read_document` | 12/18 | 0.63 (137) | 11 |
+| C | listed | `read_document` | **0/18** | **0.014** (3) | 0 |
+| D | listed | none | 2/18 | 0.16 (35) | 0 |
+
+**Per the pre-stated rule this is the MIXED outcome: no single cause.** The context
+change dominates (A→D: −0.69 sampled), the tool declaration is a real second depressant
+(A→B: −0.22), and they interact — with the stuffed docs gone the tool takes compliance
+from 0.16 to 0.014 (D→C), which is why §13's two-variable comparison read as a total
+collapse. §13's implicit single-cause reading ("declaring a tool collapses format
+compliance") is hereby corrected in both directions: the tool alone costs a fifth, not
+everything; the context alone costs two thirds.
+
+**The mechanism, found post-hoc and labelled as such:** TWO of the three stuffed KB
+documents contain the literal phrase "not medical advice" (six-pillars and
+safety-boundaries). Under stuffing the disclaimer sat in-context beyond the prompt's
+instruction; the model could copy it through. Remove the docs and the prompt
+instruction alone sustains only **0.16** — so t10's "12/12 disclaimer" overstated the
+prompt's instruction-following, which is itself a `capability-ceiling.md`-grade
+observation: at 1.7B, format compliance leans on in-context material, not on
+instructions. (Consistent with Lever B's finding that prompt-block coercion does not
+transfer.)
+
+**Also recorded:** B produced 11 tool calls across 234 draws — the first observed
+initiations with docs stuffed — versus 0 in C (the §13 configuration), reconfirming
+the 0% initiation floor there even across 216 sampled draws.
+
+**Status: the §15h confound item is CLOSED.** §13's Finding 2 stays, reworded by this
+section: the collapse was real, the attribution was not.
