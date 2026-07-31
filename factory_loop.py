@@ -33,7 +33,8 @@ from factory.datagen import gate_split, resolve_splits
 from factory.domain import baseline_source as domain_baseline_source
 from factory.ledger import Ledger
 from factory.optimiser import apply_edits, propose
-from factory.paths import FACTORY_DOMAIN, FACTORY_MODEL, RUNS, SHIPPED_MODEL
+from factory.paths import (FACTORY_DOMAIN, FACTORY_MODEL, KB_LIST_TOOL_ON, RUNS,
+                           SHIPPED_MODEL)
 
 # KB + base prompt come from the DOMAIN package (evalkit resolves them, defaulting to
 # the lifestyle vault paths), so a new domain points at its own assets.
@@ -529,6 +530,14 @@ def main():
         # that added persona_set on 2026-07-28.
         "domain": evalkit.DOMAIN.get("domain", FACTORY_DOMAIN),
         "persona_set": evalkit.PERSONA_SET,
+        # The FIFTH comparability key, and it exists because of a self-inflicted wound:
+        # the first §15d run (kblist-1) was launched with FACTORY_KB_LIST=1 and recorded
+        # NOTHING about it, so its 0-tool-calls result could not be told apart afterwards
+        # from a run that never declared the tool. That is the same hole persona_set had
+        # on 2026-07-28 and kb_mode had before it -- an experiment whose independent
+        # VARIABLE is not written down is not a measurement. `false` for a stuffing run,
+        # where no tool surface exists to declare.
+        "kb_list_tool": (KB_LIST_TOOL_ON if args.kb_mode == "retrieval" else False),
         # The fourth comparability key (docs/pipeline-ends-contract.md §6). None means
         # honestly unknown and is kept as its own bucket, never folded into "human".
         "baseline_source": baseline_source,

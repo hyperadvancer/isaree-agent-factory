@@ -306,6 +306,14 @@ LEGACY = {
     "persona_set": ("sets/lifestyle-18.json", "every run predating the field used the "
                                               "18-persona set"),
     "kb_mode": ("stuff", "every run predating the field was stuffing-mode"),
+    # The flag did not exist before 2026-07-31, so no run before it COULD declare a
+    # zero-arg tool. One run is a genuine exception and is named rather than smoothed
+    # over: `kblist-1` postdates the flag and predates the logging of it, so this default
+    # is not safe for that run and its declaration state is unrecoverable. It was re-run
+    # as `kblist-2` for exactly that reason (retrieval-twin-contract.md §15f).
+    "kb_list_tool": (False, "the FACTORY_KB_LIST flag did not exist before 2026-07-31, so "
+                            "no earlier run could declare a zero-argument tool -- EXCEPT "
+                            "kblist-1, whose state is unrecoverable; see §15f"),
     "baseline_source": ("human", "every run predating the field started from the vault "
                                  "v2.1 prompt, which a human wrote and shipped"),
 }

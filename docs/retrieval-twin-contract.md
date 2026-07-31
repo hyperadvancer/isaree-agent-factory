@@ -545,3 +545,141 @@ Recorded so nobody mistakes the experiment for a full answer:
 build a surface model on `Kb_List` alone; ask Isaree for the schema, or accept the caveat as
 the standing answer. **The honest caveat is a worse product and a better measurement than a
 plausible guess.**
+
+## 15f. §15d ran, and its verdict is WITHDRAWN: the experiment was invalid (2026-07-31)
+
+The run happened (`runs/kblist-2`, 18 personas, both tools declared, 0 tool calls of either
+shape) and I read it against §15d's pre-stated table as "third outcome, shape refuted".
+**That reading does not hold.** Three defects, two in the design and one in the process. It
+is recorded at length because the pre-stated decision rule is precisely the mechanism that
+was supposed to prevent this, and it failed.
+
+**Defect 1 — the prose block never advertised the new tool.** `documents_available_block`
+ends with the literal line `Call read_document(title) to read one in full.` and was not
+touched when `kb_list` was added. So across all 18 conversations the schema declared two
+tools while the system prompt told the model about **one**. A tool the model is never told
+about in prose going uncalled is not evidence about its shape.
+
+**Defect 2 — the experiment measured the wrong quantity.** §15c's hypothesis is about what
+happens *after* a call (a list returns titles, not content, so nothing supplies a stopping
+condition). §15d measured **spontaneous initiation**, which was already known to be ~0 under
+greedy decoding for the title-keyed tool. A design that cannot separate "shape does not
+matter" from "initiation is ~0 for every shape" cannot refute a shape hypothesis. The
+pre-stated table's third row was itself the flaw: it assumed a non-zero comparison baseline
+that §13 had already shown did not exist.
+
+**Defect 3 — the independent variable was not recorded.** The first run (`kblist-1`) was
+launched with `FACTORY_KB_LIST=1` and stored nothing about it, so afterwards its 0-call
+result was indistinguishable from a run that never declared the tool. Recovered only because
+the conversation cache key hashes the tool schema, so a re-run scoring **30/30 cache hits**
+proved both runs declared the same pair. `kb_list_tool` is now the **fifth comparability
+key** in `summary.json` (after `kb_mode`, `persona_set`, `domain`, `baseline_source`), with a
+`LEGACY` entry that names `kblist-1` as the one run the default is unsafe for. Same hole
+`persona_set` had on 2026-07-28. An experiment whose independent variable is not written down
+is not a measurement.
+
+**Status of §15c:** neither confirmed nor refuted. **Untested**, and now low priority, since
+§15g supplies a mechanism that does not need it.
+
+## 15g. ROOT CAUSE FOUND, in the runtime's source (2026-07-31)
+
+Isa runs on `huggingface/AnyLanguageModel`, which is **open source**, and its MLX backend
+answers most of §15e's unknowns directly. Prompted by an external analysis, I read
+`Sources/AnyLanguageModel/Models/MLXLanguageModel.swift` at `main` and verified each claim
+against the file rather than accepting it. **All line references below I confirmed myself.**
+
+**The defect: the runtime drops the assistant's tool-call turn, so the model is re-prompted
+with an orphaned tool response.**
+
+- L960-970: the generation stream yields `.chunk(text)` and `.toolCall(call)` into **two
+  separate collections**. A tool call is not text.
+- L977-982: `let assistantText = chunks.joined()` … `if !assistantText.isEmpty { chat.append(.assistant(assistantText)) }`.
+  A turn that is *only* a tool call (the normal case for Qwen3 with thinking off) leaves
+  `chunks` empty, so **nothing is appended**.
+- L1292-1305, the transcript→chat conversion: `case .toolCalls:` … `break` (skipped
+  explicitly), while `case .toolOutput` appends `chat.append(.tool(content))`.
+
+So after one call the model sees: system (including the template's `# Tools` block), the user
+turn, and a `<tool_response>` **with no preceding `<tool_call>`**. That render is
+out-of-distribution, and on its own terms the model has *not yet called the tool* and the
+question is still unanswered. Calling again is the coherent continuation.
+
+**And the guard punishes exactly that:**
+
+- L994-1003: the signature is `name:arguments` per call, joined with `|`, compared **only
+  against the immediately preceding round** (`previousToolCallSignature`). A match throws
+  `repeatedToolCallLoopError()` — the verbatim string we saw on-device (L753).
+- L928: `let maxToolIterations = 8`, a separate hard cap.
+
+**So the abort fires on the SECOND identical call, not after an unbounded spin.** The
+2026-07-30 incident was almost certainly two `Kb_List` calls; the cycling
+"Analyzing… / Pondering… / Exploring…" was those two rounds' streaming phases, not many
+iterations. Our write-ups called it "unbounded" and "repeatedly"; that was an inference from
+the UI and the word "infinite" in the error string, and it was **wrong**.
+
+**The decoding asymmetry is now a known fact, not a candidate:**
+
+- L1241-1242: `temperature: Float(options.temperature ?? 0.6), topP: 1.0`.
+
+The device **samples** at T=0.6 by default; our twin is **greedy**. §8.5's candidate is
+settled. Greedy reports the distribution's mode; if initiating a call is a low-probability
+continuation, greedy returns 0 forever while sampling crosses the threshold sometimes. That
+alone reconciles "0 locally" with "it happened on-device", and it means **every local
+tool-calling rate we have published is a mode, not a rate.**
+
+**Consequence for the product, and it is not our prompt.** On this runtime, any Agent whose
+first tool call is a pure tool-call turn is likely to have that turn killed: the orphaned
+render invites a repeat, and one repeat aborts. Our `"No tools are available"` contradiction
+was real and worth fixing, but it is at most an initiation-rate modulator. **This is an
+upstream bug candidate against `huggingface/AnyLanguageModel`, not only an Isaree issue.**
+The fix is to append the assistant turn carrying its tool calls even when the prose is empty.
+
+**Still genuinely unknown**, and now the entire ask of Isaree: their pinned commit of the
+package (the error string and every line above match `main`, which is suggestive, not proof);
+whether they override `GenerationOptions`; the KB tool schema as the model sees it (names,
+descriptions, parameters, whether `Kb_List` has a read/search companion, and one example
+return payload); and any KB framing they inject beyond the template's `# Tools` block.
+
+### 15h. What our harness got wrong by being RIGHT
+
+`retrieval.py` faithfully appends the structured assistant `tool_calls` turn before the tool
+result, exactly as Qwen3's template documents. **The device does not.** Fidelity to the spec
+made us unfaithful to the platform we ship onto, which is the sharpest instance yet of
+Pattern 7 in `silent-failure-patterns.md`: the twin could not see the defect because the twin
+was correct.
+
+Two more representativeness faults, both ours:
+
+- **We compared different things.** Every "0 calls" run used the *lifestyle* agent's prompt,
+  personas and messages; the incident was the *cardiac* agent on one specific message. A
+  claim of the form "the device does X, the harness does Y" requires the same agent and the
+  same messages on both sides. Ours did not.
+- **`MAX_TOOL_ROUNDS = 3` plus the forced-final nudge converts the device's failure into a
+  scored answer.** The device aborts with no reply at the second identical call; we nudge and
+  score whatever comes out. The same trajectory is a hard error there and a datum here.
+
+And one confound to retire: §13's 12/12 → 0/18 disclaimer collapse changed **two** things at
+once (a tool was declared *and* ~4 KB of stuffed documents left the context). The repo's own
+watch-out from the Phase F A/B says never conclude from a multi-variable comparison; §13 did,
+and we repeated its conclusion. It needs a 2x2 ({tools, no tools} x {docs stuffed, not})
+before it means anything.
+
+### 15i. The build this implies (E1), replacing §15d as the priority
+
+A **device-faithful transcript mode**: reproduce the runtime's behaviour by appending only
+the `role: "tool"` message and omitting the assistant `tool_calls` turn, and mirror the
+one-repeat abort as a recorded outcome rather than nudging past it. Then sidestep the
+zero-initiation problem by **injecting round 1 synthetically** — build the transcript as
+though the model had already called and received a result, and measure only what it does
+next.
+
+Grid: {orphaned vs paired transcript} x {payload: titles-only, full document, error} x
+{greedy vs T=0.6/top-p 1.0}, over the persona set, metric P(identical repeat call).
+Prediction: orphaned + titles-only repeats at a high rate under both decodings; paired + full
+document mostly answers. That reproduces the device failure locally, and it is the artefact
+worth handing upstream.
+
+Device-faithful mode should be a **standing harness option**, not a one-off experiment: we
+ship onto this runtime, so emulating its quirks is part of being a twin. Note it must be
+flag-gated and default-off like every other lever, because it makes the twin deliberately
+incorrect.
