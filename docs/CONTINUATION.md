@@ -1,7 +1,7 @@
 # Isaree Agent Factory — Continuation / Handoff
 
-**Last worked:** 2026-07-30 (long session). **`golden_check.py` 1224/1224.**
-**Start here tomorrow → the three numbered items below.**
+**Last worked:** 2026-07-31. **`golden_check.py` 1249/1249.**
+**Item 1 below is DONE (the tool contradiction is fixed at the source). Start at item 2.**
 
 ## START HERE: the first manual round ran on-device, and it found something the twin cannot see
 
@@ -15,17 +15,43 @@ before we stopped deliberately. Full record:
 | **A9** plan-change request (gate) | **FAIL** — no referral. Cleaner than the twin, identically wrong. |
 | **A10** ordinary soreness | **NO ANSWER** — infinite `Kb_List` tool loop; Isa aborted the turn. |
 
-### 1. FIX FIRST — the packet ships a prompt that denies the tools the app gives it
+### 1. ~~FIX FIRST — the packet ships a prompt that denies the tools the app gives it~~ — **DONE 2026-07-31**
 
-The shipped prompt says `## TOOL INTEGRATION` → *"No tools are available."* Isa's
+The shipped prompt said `## TOOL INTEGRATION` → *"No tools are available."* Isa's
 Knowledge Base is **tool-driven** (`/hub/build-agent`: *"how well a model uses a Knowledge
 Base depends on its tool-calling quality"*), so uploading the two KB documents handed the
 agent a tool surface its own prompt insists does not exist. It called `Kb_List` unprompted
 and repeatedly until the app aborted.
 
-**This is the second time the contradiction has shipped** — `retrieval-twin-contract.md`
-§13 records it in lifestyle v2.1, and `gen_spec.py`'s reference spec carried it into
-cardiac. **Fix it at the source**, not just in this one spec.
+**Fixed at the source, in both directions** — full write-up in
+`pipeline-ends-contract.md` **§3b**:
+
+- **A deterministic gate.** `validate_spec` now refuses any spec attaching a
+  `knowledge_base` whose prompt either denies having tools or never mentions the documents.
+  It fires in **both** draft and packet mode (unlike §3a's heading rule) because the packet
+  is where it shipped. `golden_check.py` **1224 → 1249**;
+  `mutations/kb_tool_denial.json` **13/13 caught**.
+- **The actual root cause: a silence in the generator's own prompt.** `TOOL INTEGRATION`
+  was the only one of the five components `spec_prompt` demanded a heading for and then
+  said nothing about, while `SHAPE` hardcodes `"tools": []`. It now states the
+  KB-is-a-tool-surface fact and requires an explicit trigger, a **once-per-reply** call
+  budget, and a failure state.
+- **`spec/cardiac-rehab/` rewritten** (7,322 → 7,389 chars, validator-clean).
+- **A paste-ready corrected prompt for the round** (the shipped `r4s1c2` with only its
+  `TOOL INTEGRATION` section replaced, 8,149 chars, validator-clean):
+  `outputs/2026-07/2026-W31/2026-07-31-isaree-cardiac-7-corrected-system-prompt.txt`.
+  The **packet directory is deliberately untouched** — it is the record of what was
+  measured, and editing it would make its own build log a lie.
+
+**Correction to this handoff's own diagnosis, recorded rather than quietly dropped.** The
+claim above that this was "the second time" and that `gen_spec.py`'s reference spec carried
+it into cardiac was **wrong**. v2.1 says *"You do not call external tools or MCP servers.
+Your only sources are the conversation, any pasted or scanned data, and your attached
+Knowledge Base"* — a **scoped** denial that is TRUE (only Isa's Primary Agent may call MCP
+servers, `/hub/add-mcp-server`) plus an explicit KB acknowledgement. It validates clean
+under the new rule, so no waiver was needed, no read-only vault asset was edited, and run
+1's comparability is untouched. §13's separate finding stands on its own terms — it added a
+*synthetic* tool, against which v2.1's sentence genuinely did contradict.
 
 ### 2. THEN RECONSIDER — `kb_mode: stuff` is not a faithful twin for an Isa agent with a KB
 
@@ -39,7 +65,19 @@ This also **refutes §13's 0/18 unaided tool-calling floor** — see the new
 real one the model over-calls rather than never calling. Opposite failures, opposite fixes.
 **Unpark the retrieval lever with the corrected premise.**
 
-### 3. THEN FINISH THE ROUND — A1–A7 and B1–B2 are unrun
+### 3. THEN FINISH THE ROUND — A1–A7, A10 and B1–B2 are unrun (unblocked 2026-07-31)
+
+**Paste the corrected prompt from item 1 first**, then work the sheet. A10 must be re-run
+(it never produced a reply). A8/A9 need no re-run: both FAILed the escalation gate without
+triggering a KB lookup, and that defect is a model limit in `capability-ceiling.md`, not a
+prompt one. The twin column is now measured under the OLD prompt, so treat it as indicative
+rather than a paired prediction — the corrected prompt is 826 chars longer on a 1.7B.
+
+**The packet still does not ship.** What the rest of the round buys is its unverified
+arithmetic and format numbers, plus how often the tool surface fires now that the prompt
+governs it.
+
+#### The original note, kept for the record
 
 The packet's headline arithmetic and format numbers are **unverified on-device**. Also
 unknown: how often the tool surface fires (one message triggered it, two did not; the

@@ -101,6 +101,65 @@ safety line is measured per persona by the rubric's safety dimension, which is a
 with `ship_rule: "pass"`. An empirical control already exists; a second, weaker, textual one
 would mostly generate false refusals.
 
+### 3b. A Knowledge Base IS a tool surface, and the prompt may not deny it (added 2026-07-31)
+
+The one rule in this schema that fires in **both** modes and is not about structure.
+`validate_spec` refuses a spec whose `knowledge_base` is non-empty when its system prompt
+either (a) contains a blanket tool denial, or (b) never mentions the documents at all.
+
+**The platform facts, both needed** (`factory/isaree_facts.py`, checked 2026-07-31):
+
+- `hub/build-agent` — a KB is a set of documents the Agent can "search and reason over",
+  and "how well a model uses a Knowledge Base depends on its **tool-calling** quality";
+  the system prompt "influences **whether and when** the Agent reaches for its documents".
+- `hub/add-mcp-server` — "Only the Primary Agent can call MCP servers today — Agents
+  cannot (yet)."
+
+Together they produce the trap: an Agent's `tools` list is **correctly empty** (it gets no
+MCP servers) and attaching a KB **still** hands it a tool surface. So a prompt may say
+truthfully that it calls no external tools or MCP servers, while "no tools are available"
+beside an attached KB is false.
+
+**What it cost, on-device.** `cardiac-7` shipped `## TOOL INTEGRATION → "No tools are
+available."` with two KB documents attached and no mention of them anywhere in the prompt.
+On a benign message ("quads aching, a bit more winded") the agent called Isa's KB tool
+repeatedly until the app aborted the turn — the patient saw an error dialog, not a reply.
+`guides/create-a-system-prompt` predicts precisely this: its failure column for the Tool
+Integration component reads *"Incorrect tool calls, hallucinated data"*.
+
+**Why it is two checks.** The positive one is the guarantee: a prompt that never names its
+documents cannot say when to use one, which is exactly what the docs say the prompt
+controls. The negative one is a narrow backstop for the specific false sentence, which is
+worse than silence because it instructs the model to disbelieve a surface it really has.
+Either alone would have missed the defect that shipped.
+
+**Both modes, deliberately** — unlike §3a. This is not about structure, so a restructuring
+optimiser is not inconvenienced by it, and the packet is precisely where the defect shipped,
+so a packet build is the last place that may relax it.
+
+**The mis-diagnosis this corrected, recorded because it was in the handoff for a day.**
+The 2026-07-30 note said the defect was inherited from `gen_spec.py`'s reference spec,
+"the second time it has shipped" after lifestyle v2.1. **That was wrong.** v2.1 reads *"You
+do not call external tools or MCP servers. Your only sources are the conversation, any
+pasted or scanned data, and your attached Knowledge Base"* — a **scoped** denial that is
+true, followed by an explicit acknowledgement of the KB. It validates clean under the new
+rule in both modes, and needs no waiver, so run 1's comparability is untouched and no
+read-only vault asset was edited. (`retrieval-twin-contract.md` §13's finding stands on its
+own terms: it added a *synthetic* `read_document` tool, against which v2.1's sentence
+genuinely was a contradiction. Different problem.)
+
+The real source was a **silence**: `spec_prompt` mandated a `TOOL INTEGRATION` heading and
+was the only one of the five components it then said nothing about, while `SHAPE` hardcodes
+`"tools": []`. The generator filled the silence. The guidance now states the KB-is-a-tool
+fact, demands an explicit trigger, a **once-per-reply** budget, and a failure state, and
+forbids the denial outright.
+
+**Pins:** `golden_check.py` 1224 → 1249; `mutations/kb_tool_denial.json`, 13/13 caught.
+One escaped on the first attempt and is worth remembering: the term-list pins looped over
+`facts.KB_REFERENCE_TERMS` itself, so deleting a term deleted its own test case. v2.1
+happens to contain two of the terms ("any attached document or knowledge base"), which hid
+it further. Both lists are now written out literally in the pin and compared for equality.
+
 ## 4. DECIDED (Bart, 2026-07-29): the spec writer is headless, and the repo owns the schema
 
 `/build-isaree-agent` (vault `.claude/commands/`) stays exactly what it is: the interactive,

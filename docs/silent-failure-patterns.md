@@ -138,6 +138,43 @@ watching for the collapse.
 
 ---
 
+## Pattern 7 — The twin cannot reproduce the defect, so no run can find it
+
+Every pattern above is a defect in the instrument that the instrument could in principle
+have caught. This one is different in kind: the harness measured an agent that **does not
+have the surface the device gives it**, so no number of runs, personas or optimiser rounds
+could have surfaced the failure. It took a human pasting the packet into the real app.
+
+`cardiac-7` ran under `kb_mode: stuff` — the KB is concatenated into the prompt and there
+is **no tool surface at all**. The shipped prompt said *"No tools are available"* while the
+Hub gave the agent two attached documents, reachable only by a tool call. On-device the
+agent called Isa's KB tool until the app aborted the turn. The twin could not have produced
+that in any run: it cannot call a tool.
+
+Two things make this worth its own pattern:
+
+- **The defect and its detector were in different worlds.** Six optimiser rounds ran
+  against this prompt and none could see the contradiction, because under `stuff` the
+  `TOOL INTEGRATION` section is inert text. An optimiser only finds what the scorer can
+  see.
+- **The agreement that survived was narrow, and looked broad.** Cases A8 and A9 reproduced
+  the twin *byte for byte*, which reads as "the twin is faithful". It is — **for turns where
+  no tool is called.** One benign message was enough to leave that regime entirely.
+
+The guards that follow, in order of strength:
+
+1. **A deterministic gate on the mismatch itself**, since the empirical route is closed by
+   construction: `validate_spec` now refuses a spec that attaches a KB behind a prompt
+   denying tools, in both modes (`pipeline-ends-contract.md` §3b). When the instrument
+   cannot measure a property, assert it instead.
+2. **Ask what the spec declares that the twin does not model.** A KB, a slash command, a
+   scribe branch, an environment — each is a claim about the deployed surface, and the
+   twin models one of them.
+3. **State the regime a sim-to-real agreement was established in.** "The twin predicted the
+   device" is a claim about a *set of turns*, not about the twin.
+
+---
+
 # Part 2 — Pins that prove nothing
 
 Sixteen pin groups were added that day. **Eight were worthless on first attempt.** The
@@ -154,6 +191,7 @@ found them.
 | **A crash read as a catch** | An exception escaping a pin kills the suite, which then reports no failure count. This harness has twice mistaken that for success. |
 | **Hardcoded names** | A pin naming a stratum *crashes* on rename instead of failing — see the row above for why that is worse. |
 | **Only one direction** | Asserting a guard REFUSES bad input, never that it ACCEPTS good input. A guard rejecting everything passes. |
+| **The pin reads its expectations from the code under test** | Looping `for term in facts.KB_REFERENCE_TERMS` to assert each term works. Deleting a term deletes its own test case, so shrinking the list can never fail. Found 2026-07-31; it was the one escape in `mutations/kb_tool_denial.json`. A second coincidence hid it further: the reference prompt happens to contain *two* of the terms ("any attached document or knowledge base"), so the fixture that should have broken was rescued by its neighbour. |
 
 ## The rules that follow
 
@@ -163,7 +201,13 @@ found them.
 3. **Make the function pure enough to pin.** Passing `domain`/`fields` as parameters
    instead of reading module globals is what lets one offline pass cover every package.
 4. **Catch exceptions inside pins.** Report them as failures; never let one kill the suite.
-5. **Derive from the package, don't hardcode.** A pin that crashes on rename reports nothing.
+5. **Derive from the package, don't hardcode — but never derive the EXPECTATION itself.**
+   These pull opposite ways and the line matters. Read *incidental* names (strata, fields,
+   dimensions) from the package, so a rename fails loudly instead of crashing. Write the
+   *thing under test* out literally: if a list's contents ARE the behaviour, a pin that
+   iterates the live list adapts to every mutation of it. Pin the list by equality against
+   a literal, then give each entry a fixture only that entry can satisfy. (2026-07-31: rule
+   5 as written above is what produced the escape in the table.)
 6. **A green suite after a change means nothing until you have tried to break it.**
 
 ---

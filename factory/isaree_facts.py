@@ -62,6 +62,62 @@ SAMPLING_METHODS = ("Greedy", "Top-K", "Nucleus", "model default")
 PROMPT_COMPONENTS = ("identity", "operational protocol", "tool integration",
                      "safety", "output format")
 
+# --- A Knowledge Base IS a tool surface (checked 2026-07-31) -------------
+# Two facts that only bite together, which is why this needed a name:
+#
+#   * hub/build-agent -- a Knowledge Base is a set of documents the Agent can
+#     "search and reason over", and "how well a model uses a Knowledge Base
+#     depends on its TOOL-CALLING quality"; the system prompt "influences
+#     whether and when the Agent reaches for its documents".
+#   * hub/add-mcp-server -- "Only the Primary Agent can call MCP servers today
+#     -- Agents cannot (yet)."
+#
+# So an Agent's `tools` list is CORRECTLY empty (it is given no MCP servers) and
+# attaching a Knowledge Base STILL hands it a tool surface. A prompt may
+# therefore say truthfully that it calls no external tools or MCP servers --
+# run 1's v2.1 does, and names its Knowledge Base in the same breath -- while a
+# BLANKET "no tools are available" beside an attached KB is simply false.
+#
+# It is false in a way that costs an answer rather than a warning. On 2026-07-31,
+# cardiac-7 case A10, a benign message ("quads aching, a bit more winded") made
+# the agent call Isa's KB tool repeatedly until the app aborted the turn:
+# "Detected repeated MLX tool-call signature and aborted to avoid an infinite
+# tool loop." The patient saw an error dialog, not a reply. guides/
+# create-a-system-prompt predicts exactly this -- its failure column for the
+# Tool Integration component reads "Incorrect tool calls, hallucinated data".
+KB_TOOL_SOURCE = ("hub/build-agent (a KB is searched via tool-calling) + "
+                  "hub/add-mcp-server (Agents cannot call MCP servers)")
+KB_TOOL_CHECKED = "2026-07-31"
+
+# Matched against a whitespace-normalised, lower-cased prompt. Deliberately only
+# UNCONDITIONAL denials. "You do not call external tools or MCP servers" is TRUE
+# per the second fact above and must stay legal, so nothing here matches it --
+# the distinction between a scoped denial and a blanket one is the whole point,
+# and a list that blurred it would reject the one prompt known to have shipped.
+BLANKET_TOOL_DENIALS = (
+    "no tools are available",
+    "no tools available",
+    "you have no tools",
+    "you do not have any tools",
+    "you do not have access to any tools",
+    "you have access to no tools",
+    "there are no tools",
+)
+
+# What counts as the prompt ACKNOWLEDGING its documents. Isa presents a Knowledge
+# Base by that name in the Hub form, so "knowledge base" is the term an author
+# reaches for; the rest are the near-synonyms seen in real prompts. Kept broad on
+# purpose: this check exists to catch a prompt that never mentions its documents
+# AT ALL (cardiac-7), not to police how they are described.
+KB_REFERENCE_TERMS = (
+    "knowledge base",
+    "attached document",
+    "uploaded document",
+    "your documents",
+    "attached file",
+    "reference document",
+)
+
 
 def _parse(iso: str):
     """A permissive ISO-date parse that returns None rather than raising, so a

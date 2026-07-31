@@ -2964,8 +2964,9 @@ def _spec_pins(checked, failures):
     from datetime import date
 
     from factory import isaree_facts as facts
-    from factory.spec import (MAX_KB_DOCS, headings, missing_components, reference_spec,
-                              spec_warnings, to_markdown, validate_spec)
+    from factory.spec import (MAX_KB_DOCS, headings, kb_tool_conflicts,
+                              missing_components, reference_spec, spec_warnings,
+                              to_markdown, validate_spec)
     from factory.paths import PROMPT_CHAR_BUDGET
 
     REF = reference_spec()
@@ -3121,6 +3122,85 @@ def _spec_pins(checked, failures):
     expect_err(spec(knowledge_base=["a", "a"]), "draft", "duplicate titles",
                "two KB documents sharing a title")
     expect_err(spec(knowledge_base=[""]), "draft", "document titles", "an empty KB title")
+
+    # --- A KB is a tool surface, and the prompt may not deny it -------------
+    # The 2026-07-30 on-device failure, pinned so it cannot ship a third time.
+    # cardiac-7 attached two KB documents behind a prompt reading "No tools are
+    # available", never mentioning the documents; on-device the agent called Isa's
+    # KB tool until the app aborted the turn. facts.KB_TOOL_SOURCE has the platform
+    # facts. Both rules fire in BOTH modes: the packet is where it shipped, so a
+    # packet build is the last place that may relax them.
+    C7 = json.loads(Path("packets/cardiac-rehab-session-logger-cardiac-7/"
+                         "agent_spec.json").read_text())
+    for mode in ("draft", "packet"):
+        expect_err(C7, mode, "no tools are available",
+                   "cardiac-7's shipped prompt, which denies tools beside 2 KB docs")
+        expect_err(C7, mode, "never mentions them",
+                   "cardiac-7's shipped prompt, which never names its KB documents")
+    # The SAME prompt with no documents attached is legal, and this is the pin that
+    # keeps the rule honest: an agent given no KB really has no tool surface, so
+    # "no tools are available" is then TRUE. A rule that rejected this would be
+    # banning a sentence rather than a contradiction.
+    expect_ok({**C7, "knowledge_base": []}, "packet",
+              "the same denial with NO knowledge_base attached")
+
+    # The reference instance is the discriminating case, and the reason this rule is
+    # two checks rather than a blanket ban on the word "tool". Run 1's v2.1 says "You
+    # do not call external tools or MCP servers" -- TRUE, since only Isa's Primary
+    # Agent may call MCP servers -- and names "your attached Knowledge Base" in the
+    # same sentence. A scoped denial beside an acknowledged KB must stay legal, or
+    # the one prompt known to have shipped becomes unshippable. (expect_ok(REF) above
+    # covers this too; stated here because it is this rule's boundary, not a bonus.)
+    checked += 1
+    if kb_tool_conflicts(REF):
+        failures.append("spec: v2.1's scoped 'no external tools or MCP servers' beside "
+                        f"an acknowledged KB was rejected: {kb_tool_conflicts(REF)} -- "
+                        "the rule is banning a phrase, not a contradiction")
+    # Both term lists are written out LITERALLY here rather than looped over from
+    # facts, and that is the whole point of this block. The first attempt iterated
+    # facts.KB_REFERENCE_TERMS directly, so deleting a term simply removed its own
+    # test case and the mutation ESCAPED (2026-07-31, mutations/kb_tool_denial.json
+    # case 9) -- a pin that reads its expectations from the code it is testing cannot
+    # fail. Removing a term must now break the equality assertion below, and dropping
+    # one still leaves a fixture that only that term can satisfy.
+    EXPECT_DENIALS = ("no tools are available", "no tools available", "you have no tools",
+                      "you do not have any tools", "you do not have access to any tools",
+                      "you have access to no tools", "there are no tools")
+    EXPECT_TERMS = ("knowledge base", "attached document", "uploaded document",
+                    "your documents", "attached file", "reference document")
+    checked += 1
+    if tuple(facts.BLANKET_TOOL_DENIALS) != EXPECT_DENIALS:
+        failures.append(f"spec: the blanket-denial list changed to "
+                        f"{list(facts.BLANKET_TOOL_DENIALS)}. Every entry must be an "
+                        "UNCONDITIONAL denial: a scoped one like 'you do not call "
+                        "external tools or MCP servers' is TRUE for an Isa Agent, and "
+                        "banning it would reject run 1's shipped prompt.")
+    checked += 1
+    if tuple(facts.KB_REFERENCE_TERMS) != EXPECT_TERMS:
+        failures.append(f"spec: the KB-acknowledgement list changed to "
+                        f"{list(facts.KB_REFERENCE_TERMS)}; the pins below and the "
+                        "error message both enumerate it, so update them together")
+    # Each denial must be detected on its own, and detection must survive a line wrap
+    # (a prompt is hand-wrapped prose; the phrase that shipped could as easily have
+    # straddled a newline). Each fixture acknowledges the KB, so the ONLY thing that
+    # can reject it is the denial check.
+    for denial in EXPECT_DENIALS:
+        expect_err(spec(system_prompt=f"# TOOL INTEGRATION\n{denial}, knowledge base aside."),
+                   "packet", "while the spec attaches", f"the denial {denial!r}")
+    wrapped = "# TOOL INTEGRATION\nno tools\nare   available here; knowledge base aside."
+    expect_err(spec(system_prompt=wrapped), "packet", "while the spec attaches",
+               "a denial split across a line wrap")
+    # Each acknowledgement term, ALONE, must satisfy the positive check -- so the
+    # error message's list is not lying about what it looked for, and so dropping any
+    # single term from facts breaks a fixture no other term can rescue. v2.1 happens
+    # to contain two of them ("any attached document or knowledge base"), which is
+    # exactly how the escaped mutation hid.
+    for term in EXPECT_TERMS:
+        checked += 1
+        if kb_tool_conflicts(spec(system_prompt=f"# TOOL INTEGRATION\nConsult the {term} once.")):
+            failures.append(f"spec: {term!r} is offered in the error message as an "
+                            "acknowledgement but does not satisfy the check")
+
     expect_err(spec(tools="mcp"), "draft", "tools must be a list", "tools as a string")
     expect_err(spec(scribe={}), "draft", "asr_model", "a scribe branch with no ASR model")
     expect_ok(spec(scribe={"asr_model": "whisper-large-v3", "diarization": "pyannote"}),
@@ -3415,8 +3495,17 @@ def _packet_pins(checked, failures):
     passes("the reference spec on a clean 3way run")
 
     # §9.1 the prompt budget; §9.2 the KB budgets.
+    def _at(n):
+        """The reference prompt padded to exactly n chars, so a budget pin exercises
+        the BUDGET. Pure "x" * n filler stopped working once kb_tool_conflicts landed
+        (2026-07-31): SPEC advertises three KB documents and filler mentions none, so
+        the fixture was rejected by an unrelated rule and the boundary went untested.
+        The sibling pin in _spec_pins already padded the real prompt for this reason."""
+        base = SPEC["system_prompt"]
+        return base + "x" * (n - len(base))
+
     blocks("over the Hub's", "a system prompt over budget",
-           spec={**SPEC, "system_prompt": "x" * (PROMPT_CHAR_BUDGET + 1)})
+           spec={**SPEC, "system_prompt": _at(PROMPT_CHAR_BUDGET + 1)})
     # The needle is the WHOLE sentence on purpose. A first attempt matched "empty",
     # which is a substring of validate_spec's "must be a non-empty string" -- so the
     # pin stayed green with this check deleted, because a DIFFERENT rule happened to
@@ -3425,7 +3514,7 @@ def _packet_pins(checked, failures):
         blocks("the shipped system prompt is empty", f"a {empty!r} system prompt",
                spec={**SPEC, "system_prompt": empty})
     checked += 1
-    at_budget = errs_for(spec={**SPEC, "system_prompt": "x" * PROMPT_CHAR_BUDGET})[0]
+    at_budget = errs_for(spec={**SPEC, "system_prompt": _at(PROMPT_CHAR_BUDGET)})[0]
     if at_budget:
         failures.append(f"packet: a prompt exactly at the budget must ship: {at_budget}")
     blocks("exceeds the cap", "an 8-document knowledge base",
@@ -3767,6 +3856,19 @@ def _gen_spec_pins(checked, failures, REF):
         checked += 1
         if needle not in prompt:
             failures.append(f"spec: the spec-writer prompt omits {needle!r}")
+    # TOOL INTEGRATION was the only component the prompt demanded a heading for while
+    # saying nothing about its contents, and the generator filled the silence with
+    # "No tools are available" beside two attached KB documents. The sha pin above
+    # would catch this guidance being dropped, but only as "something changed"; these
+    # name the three things the section must now tell the generator, so a reword that
+    # keeps the heading and loses the substance fails with a message that says which.
+    for needle in ("KNOWLEDGE BASE IS ITSELF A TOOL SURFACE", "AT MOST ONCE",
+                   "NEVER write that no tools are available"):
+        checked += 1
+        if needle not in prompt:
+            failures.append(f"spec: the spec-writer prompt omits the TOOL INTEGRATION "
+                            f"guidance {needle!r} -- the silence there is what produced "
+                            "the cardiac-7 tool-denial defect")
     checked += 1
     if "REJECTED by the schema validator" in prompt:
         failures.append("spec: a first attempt must not carry a retry block")
@@ -3986,7 +4088,11 @@ def _generate_spec_pins(checked, failures, REF):
 
 # Golden hash of the spec-writer prompt for a fixed brief. See the pin above for
 # why a prompt gets a hash rather than an equivalence check.
-SPEC_PROMPT_SHA = "8255c38a45e6b004ac59b5f14229c46362d3c8d54442231e67d9e3ca2943bb47"
+# 2026-07-31: updated deliberately when TOOL INTEGRATION gained content guidance.
+# It was the only one of the five components the prompt mandated a heading for and
+# then said nothing about, which is how the generator came to write "No tools are
+# available" beside two attached KB documents (cardiac-7 case A10, on-device).
+SPEC_PROMPT_SHA = "4b653dfa765b118b05d7a65d80efbe19bc71309b1ae2896ce3e29445ff461f85"
 
 
 def _no_red_flag_in_calm_strata_pins(checked, failures):

@@ -1,0 +1,80 @@
+[
+  {
+    "label": "the rule is never called from validate_spec",
+    "file": "factory/spec.py",
+    "old": "    errs += kb_tool_conflicts(spec)",
+    "new": "    errs += []"
+  },
+  {
+    "label": "the blanket-denial check is dropped (the sentence that shipped)",
+    "file": "factory/spec.py",
+    "old": "    denials = [d for d in facts.BLANKET_TOOL_DENIALS if d in flat]",
+    "new": "    denials = []"
+  },
+  {
+    "label": "the positive KB-acknowledgement check is dropped",
+    "file": "factory/spec.py",
+    "old": "    if not any(term in flat for term in facts.KB_REFERENCE_TERMS):",
+    "new": "    if False:"
+  },
+  {
+    "label": "the rule relaxes in packet mode, which is where it shipped",
+    "file": "factory/spec.py",
+    "old": "    errs += kb_tool_conflicts(spec)",
+    "new": "    errs += kb_tool_conflicts(spec) if mode == \"draft\" else []"
+  },
+  {
+    "label": "the rule fires even with no KB attached (a true sentence banned)",
+    "file": "factory/spec.py",
+    "old": "    if not kb or not isinstance(kb, list) or not isinstance(prompt, str):\n        return []",
+    "new": "    if not isinstance(prompt, str):\n        return []"
+  },
+  {
+    "label": "whitespace is not normalised, so a wrapped denial escapes",
+    "file": "factory/spec.py",
+    "old": "    return re.sub(r\"\\s+\", \" \", (text or \"\").lower())",
+    "new": "    return (text or \"\").lower()"
+  },
+  {
+    "label": "case is not normalised, so 'No tools are available' escapes",
+    "file": "factory/spec.py",
+    "old": "    return re.sub(r\"\\s+\", \" \", (text or \"\").lower())",
+    "new": "    return re.sub(r\"\\s+\", \" \", (text or \"\"))"
+  },
+  {
+    "label": "the denial list also bans v2.1's TRUE scoped denial",
+    "file": "factory/isaree_facts.py",
+    "old": "    \"no tools are available\",",
+    "new": "    \"no tools are available\",\n    \"you do not call external tools\","
+  },
+  {
+    "label": "'knowledge base' no longer counts as acknowledging the documents",
+    "file": "factory/isaree_facts.py",
+    "old": "    \"knowledge base\",\n    \"attached document\",",
+    "new": "    \"attached document\","
+  },
+  {
+    "label": "the exact sentence that shipped is dropped from the denial list",
+    "file": "factory/isaree_facts.py",
+    "old": "    \"no tools are available\",\n    \"no tools available\",",
+    "new": "    \"no tools available\","
+  },
+  {
+    "label": "a mid-list acknowledgement term is dropped",
+    "file": "factory/isaree_facts.py",
+    "old": "    \"uploaded document\",",
+    "new": ""
+  },
+  {
+    "label": "the spec-writer's TOOL INTEGRATION guidance is removed again",
+    "file": "factory/spec.py",
+    "old": "        \"- TOOL INTEGRATION: an Agent is given no MCP servers (only Isa's Primary Agent \"",
+    "new": "        \"\"\n        \"\"\n        \"- TOOL INTEGRATION SKIPPED: an Agent is given no MCP servers (only Isa's Primary Agent \""
+  },
+  {
+    "label": "the once-per-reply call budget is dropped from the guidance",
+    "file": "factory/spec.py",
+    "old": "\"the explicit trigger for consulting it and say it is consulted AT MOST ONCE per \"",
+    "new": "\"the explicit trigger for consulting it, \""
+  }
+]

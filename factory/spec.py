@@ -78,6 +78,71 @@ def missing_components(system_prompt: str) -> list:
     return [c for c in facts.PROMPT_COMPONENTS if not any(c in h for h in heads)]
 
 
+def _normalise_prose(text: str) -> str:
+    """Lower-cased with runs of whitespace collapsed, so a denial broken across a
+    line wrap still matches. NOTHING else is normalised -- the same restraint
+    kb.py's span check uses, and for the same reason: every extra transformation
+    is a way for two different strings to be declared the same."""
+    return re.sub(r"\s+", " ", (text or "").lower())
+
+
+def kb_tool_conflicts(spec: dict) -> list:
+    """Errors when a spec attaches a Knowledge Base and its system prompt denies
+    having tools, or never acknowledges the documents at all.
+
+    This is the rule that makes the 2026-07-30 on-device failure structurally
+    impossible to ship again (facts.KB_TOOL_SOURCE has the platform facts and the
+    incident). It is deliberately TWO checks, because the defect that shipped
+    would have escaped either one alone:
+
+      * The POSITIVE check is the real guarantee. cardiac-7 attached two KB
+        documents and its prompt never contained the words "knowledge base" --
+        so an agent was handed a document surface it was never told it had.
+        A prompt cannot say "whether and when" to reach for documents it does
+        not mention, which is precisely what hub/build-agent says the prompt
+        controls.
+      * The NEGATIVE check is a narrow backstop for the specific false sentence
+        ("No tools are available"), which is worse than silence: it instructs the
+        model to disbelieve a tool surface the app really gives it.
+
+    Both fire in BOTH modes. The five-component rule is draft-only because the
+    optimiser may legitimately restructure headings, but this one is not about
+    structure -- the packet is exactly where the defect shipped, so a packet
+    build is the last place that may relax it. Neither check reads a heading, so
+    a restructured prompt is judged on its content, not its layout.
+
+    Nothing here fires when `knowledge_base` is empty: an agent with no documents
+    genuinely has no KB tool surface, and "no tools are available" is then true.
+    """
+    kb = spec.get("knowledge_base") or []
+    prompt = spec.get("system_prompt")
+    if not kb or not isinstance(kb, list) or not isinstance(prompt, str):
+        return []
+    flat = _normalise_prose(prompt)
+    errs = []
+    denials = [d for d in facts.BLANKET_TOOL_DENIALS if d in flat]
+    if denials:
+        errs.append(
+            f"system_prompt states {denials[0]!r} while the spec attaches "
+            f"{len(kb)} knowledge_base document(s). A Knowledge Base is reached by "
+            f"TOOL CALLING ({facts.KB_TOOL_SOURCE}), so this denies a tool surface "
+            "the app really provides. On 2026-07-30 that shipped and the agent "
+            "called Isa's KB tool until the app aborted the turn. Say what the "
+            "agent calls no tools FOR if that is true of MCP servers -- 'you do "
+            "not call external tools or MCP servers' is accurate -- but never that "
+            "no tools exist.")
+    if not any(term in flat for term in facts.KB_REFERENCE_TERMS):
+        errs.append(
+            f"spec attaches {len(kb)} knowledge_base document(s) but system_prompt "
+            f"never mentions them (looked for any of {list(facts.KB_REFERENCE_TERMS)}). "
+            "hub/build-agent: the system prompt 'influences whether and when the "
+            "Agent reaches for its documents' -- a prompt that never names them "
+            "cannot say when to use one, and a small model then reaches for them "
+            "unprompted. TOOL INTEGRATION must state when to consult the Knowledge "
+            "Base, how many times, and what to do when it holds no answer.")
+    return errs
+
+
 def _validate_generation(gen: dict) -> list:
     if not isinstance(gen, dict):
         return ["generation must be an object with temperature, max_response_tokens, sampling"]
@@ -234,6 +299,9 @@ def validate_spec(spec: dict, mode: str = "draft") -> list:
     errs += _validate_generation(spec.get("generation"))
     errs += _validate_slash_commands(spec.get("slash_commands"))
     errs += _validate_kb(spec.get("knowledge_base"))
+    # Both modes, deliberately: see kb_tool_conflicts' docstring. The packet is
+    # where this defect shipped, so a packet build is the last place to relax it.
+    errs += kb_tool_conflicts(spec)
 
     tools = spec.get("tools")
     if tools is not None and not isinstance(tools, list):
@@ -428,6 +496,18 @@ def spec_prompt(brief: str, prior_errors=None) -> str:
         "agent must state any figure, make it enumerate the underlying items FIRST and "
         "forbid stating a number it has not enumerated -- small models assert counts "
         "they never computed.\n"
+        "- TOOL INTEGRATION: an Agent is given no MCP servers (only Isa's Primary Agent "
+        "can call those), so it is accurate to say the agent calls no external tools or "
+        "MCP servers. But a KNOWLEDGE BASE IS ITSELF A TOOL SURFACE: the agent reaches "
+        "its documents by calling a search tool. So if you list ANY knowledge_base "
+        "documents, this section MUST (a) name the Knowledge Base as a source, (b) give "
+        "the explicit trigger for consulting it and say it is consulted AT MOST ONCE per "
+        "reply, and (c) say what to do when it holds no answer -- proceed and say so, "
+        "never retry and never invent. NEVER write that no tools are available: a small "
+        "model told that, then handed a document surface anyway, calls the tool "
+        "repeatedly until the app aborts the turn (this happened on-device on "
+        "2026-07-30). If you list no documents, say plainly that the agent has no tools "
+        "and works only from the conversation.\n"
         "- SAFETY AND CONSTRAINTS: name the specific red flags that require escalation "
         "and what escalation means, and name the boundaries the agent must not cross. "
         "Also say what is NORMAL and must not be escalated: an agent that escalates "
