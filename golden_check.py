@@ -3706,7 +3706,11 @@ def _packet_pins(checked, failures):
             failures.append(f"packet: provenance({field}) raised on a run that predates "
                             f"the field, which is every historical run: {exc!r}")
             continue
-        if value not in got or "inferred" not in got:
+        # str(value), because kb_list_tool's legacy value is a BOOLEAN, not a string.
+        # Written as `value not in got` this raised TypeError on 2026-07-31 the moment a
+        # non-string entry joined the table, and a raising pin reports nothing at all --
+        # the suite died rather than failed. Same lesson as mutate_check's rule 3.
+        if str(value) not in got or "inferred" not in got:
             failures.append(f"packet: an absent {field} must resolve to the legacy value "
                             f"AND say it was inferred, got {got}")
         checked += 1
