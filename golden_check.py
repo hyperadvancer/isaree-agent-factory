@@ -3699,6 +3699,52 @@ def _packet_pins(checked, failures):
     if dims.get("_n") != 2 or dims.get("_ship") != 1 or dims.get("quant") != 1:
         failures.append(f"packet: per-dimension counts are wrong: {dims}")
 
+    # --- VERIFY.md's KB fidelity caveat ------------------------------------
+    # retrieval-twin-contract.md §14: a packet shipping a KB whose numbers were measured
+    # by STUFFING was measured without the tool surface the device provides, and the twin
+    # cannot produce the failure that matters there (a tool loop) because it has no tool.
+    # The caveat is conditional on purpose -- one printed unconditionally is one a reader
+    # learns to skip -- so all four corners of (ships KB) x (kb_mode) are pinned.
+    from factory.packet import verify_md
+    NEEDLE = "FIDELITY CAVEAT"
+    # A run predating the kb_mode field must read as STUFFING, per provenance()'s LEGACY
+    # table -- reading it as "unknown" would silently drop the caveat from every packet
+    # built off an older run, which is all 14 of them. _summary() always SETS kb_mode, so
+    # the key has to be deleted explicitly: passing {} left it present and the first
+    # attempt at this corner never reached the default path, so the mutation ESCAPED
+    # (2026-07-31, mutations/kb_fidelity_caveat.json case 5).
+    legacy_summary = {k: v for k, v in _summary().items() if k != "kb_mode"}
+    assert "kb_mode" not in legacy_summary, "the legacy fixture must really lack the field"
+    corners = [
+        (SPEC, _summary(kb_mode="stuff"), True, "ships a KB, measured by stuffing"),
+        ({**SPEC, "knowledge_base": []}, _summary(kb_mode="stuff"), False,
+         "ships NO KB, so there is no unmeasured tool surface"),
+        (SPEC, _summary(kb_mode="retrieval"), False,
+         "ships a KB and MEASURED it through a tool surface"),
+        (SPEC, legacy_summary, True, "a legacy run with no kb_mode field, which was stuffing"),
+    ]
+    for spec_in, summary_in, want, what in corners:
+        checked += 1
+        got = NEEDLE in verify_md(spec_in, summary_in)
+        if got != want:
+            failures.append(f"packet: VERIFY.md {'must' if want else 'must NOT'} carry the "
+                            f"KB fidelity caveat when it {what} (got {got})")
+    # The sheet used to tell the reader to ASSUME the agent does not reach for a document,
+    # citing the 0/18 twin floor. On-device the opposite happened: an unbounded loop. A
+    # packet instructing a human to expect the wrong failure is worse than one that says
+    # nothing, so both directions must appear and neither may be presented as the default.
+    sheet = verify_md(SPEC, _summary())
+    for needle in ("0 times in 18 personas", "Kb_List", "assume neither"):
+        checked += 1
+        if needle not in sheet:
+            failures.append(f"packet: VERIFY.md omits {needle!r} -- step 4 must name BOTH "
+                            "observed tool failures and prefer neither")
+    checked += 1
+    if "so assume it does not until you see it" in sheet:
+        failures.append("packet: VERIFY.md still tells the reader to assume the agent will "
+                        "not consult its KB. That was refuted on-device 2026-07-30 "
+                        "(retrieval-twin-contract.md §14): it looped instead.")
+
     return checked, failures
 
 

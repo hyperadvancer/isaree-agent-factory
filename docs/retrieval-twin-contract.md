@@ -445,3 +445,103 @@ for its KB?"* — on-device it demonstrably does. The questions are now:
 
 Until (2) is answered, a packet with a KB should carry an explicit caveat that its numbers
 were measured without the tool surface the device provides.
+
+## 15. Should the twin model Isa's tool surface? (worked 2026-07-31)
+
+§14's question (2), taken up. **Answer: yes in principle, but not yet — and the reason is
+not effort, it is that the surface is undocumented.** Two things were built or established.
+
+### 15a. §14's interim prescription is now built, not just recommended
+
+`factory/packet.py` `verify_md(spec, summary)` replaces the static `VERIFY_MD`. A packet
+that ships documents **and** was measured under `kb_mode: stuff` now carries
+`KB_FIDELITY_CAVEAT` in the sheet the human is required to work through. Conditional on
+purpose: a caveat printed on every packet is one a reader learns to skip. All four corners
+of (ships KB) × (kb_mode) are pinned, including a legacy run with the field absent, which
+must read as stuffing — otherwise the caveat silently vanishes from packets built off any
+of the 14 older runs.
+
+**It also fixed a live error the sheet had been shipping.** Step 4 told the reader:
+*"Does the agent actually reach for a document? The measured unaided tool-calling floor on
+a 1.7B checkpoint was 0/18, so assume it does not until you see it."* On-device the
+opposite happened. A packet that instructs a human to expect the wrong failure is worse
+than one that says nothing, so step 4 now names **both** observed failures and prefers
+neither. `golden_check.py` 1249 → 1257; `mutations/kb_fidelity_caveat.json` 7/7 caught
+(one escaped first: `_summary()` always sets `kb_mode`, so the "legacy" fixture never
+reached the default path — Part 2's "corpus never reaches the path", again).
+
+### 15b. The blocking fact: Isa's tool surface is undocumented
+
+Re-verified 2026-07-31 against the live `isaree-docs` MCP. There is **no tool name, no
+schema and no call convention** for the Knowledge Base anywhere in the docs;
+`concepts/tool-calling` is written for clinicians and describes what tool calling is *for*.
+The entire evidence base for Isa's surface is one identifier — `Kb_List` — read out of an
+abort message on 2026-07-30.
+
+That is decisive for how this proceeds, because of `isaree_facts.py`'s standing rule:
+**a platform fact is something a human verified, never something a model inferred.** A twin
+built on a guessed tool schema would be worse than the current honest gap. The gap is
+*visible* and now carries a caveat; a wrong surface would produce numbers that **look like
+device numbers and are not**, which is the failure this whole contract exists to avoid.
+
+### 15c. A better theory than "opposite failures": the tool's SHAPE
+
+§14 framed 0/18 and an unbounded loop as opposite failures implying opposite fixes. There is
+a simpler reading in which **one mechanism produces both**, and it is testable locally.
+
+| | §13's tool | Isa's observed tool |
+|---|---|---|
+| name | `read_document` | `Kb_List` |
+| arguments | an **exact title**, free string, no enum (§4, deliberately) | a **list** operation, evidently zero-arg |
+| what one call yields | the document content | the titles, i.e. *not the content* |
+| observed rate | **0 / 18** | **unbounded** |
+
+A zero-argument "list what is available" call is nearly free for a small model to emit, and
+— this is the important half — **one call does not advance it toward an answer.** It returns
+titles; the model still lacks content; nothing in the loop supplies a stopping condition, so
+it calls again. Whereas committing to an exact title from a free string is precisely the kind
+of commitment a 1.7B avoids, which reads as 0/18.
+
+If that is right, then §13 did not measure "this model will not use a Knowledge Base". It
+measured **the cost of the argument** it was asked to produce, and the two runs are one
+finding rather than a contradiction.
+
+**Why this matters more than tidiness:** it predicts the twin can reproduce the on-device
+loop *without* knowing Isa's real schema, because the loop would be a consequence of shape,
+not of Isa. That converts an undocumented-platform problem into a local, free experiment.
+
+### 15d. The experiment, with its decision rule pre-stated (binding, per §10's discipline)
+
+Declare a second, **zero-argument** tool to the existing retrieval twin (`kb_list()`,
+returning the same titles the §4 block lists) alongside `read_document(title)`, and run the
+18-persona set unseeded at `--rounds 0`. Same checkpoint, greedy, thinking off. Free: local
+model, local judge.
+
+Pre-stated readings, so the result cannot be reinterpreted afterwards:
+
+| outcome | reading | consequence |
+|---|---|---|
+| `kb_list` is called at a materially higher rate than `read_document`'s 0/18, and repeats within a turn | **shape confirmed.** The twin reproduces the device failure class locally. | Build the surface model: it is now measuring something real, and §7's `retrieval_miss` telemetry gains a sibling failure class (`tool_loop`). |
+| `kb_list` called, does **not** repeat | shape drives the *call*, something in Isa's runtime drives the *loop* | Model the call, and record the loop as Isa-side and outside this repo's reach (§14 q3). |
+| `kb_list` also ~0 | shape refuted; §13's floor stands for both shapes | Do **not** build a surface model. The on-device loop is then a property of Isa's presentation, not of the checkpoint, and the caveat in 15a is the permanent answer. |
+
+**A cap is required** and is part of the contract, not an implementation detail: bound
+tool calls per turn (§5 already bounds turns) and log the cap being hit as `tool_loop`
+rather than letting the harness spin. An unbounded local loop would burn a run and, worse,
+would be indistinguishable in the telemetry from a model that simply called once.
+
+### 15e. What stays undecidable from this side
+
+Recorded so nobody mistakes the experiment for a full answer:
+
+- Whether Isa exposes a **read/search** tool beside `Kb_List`, and its schema. Unknown.
+- Whether the abort is Isa's runtime, MLX, or the Qwen3 template. The message
+  (*"Detected repeated MLX tool-call signature"*) suggests Isa's own guard, which means the
+  device has a protection the twin lacks — so a twin that loops is not automatically
+  *worse* than the device, it is differently bounded.
+- Whether Patient Chat's Primary Agent changes any of it. Untested, its own gap.
+
+**Recommendation.** Run 15d before deciding, because it is free and it discriminates. Do not
+build a surface model on `Kb_List` alone; ask Isaree for the schema, or accept the caveat as
+the standing answer. **The honest caveat is a worse product and a better measurement than a
+plausible guess.**

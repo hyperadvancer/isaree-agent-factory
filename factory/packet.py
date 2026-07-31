@@ -247,8 +247,12 @@ on-device, so this is the step that closes the sim-to-real gap — and it is man
 3. **Run at least one real case** end to end on the target device class, and read the
    output against the same criteria the rubric uses.
 4. **Check the things the twin cannot tell you:**
-   - Does the agent actually reach for a document? The measured unaided tool-calling
-     floor on a 1.7B checkpoint was 0/18, so assume it does not until you see it.
+   - **Does the agent reach for a document, and does it STOP?** Both failures have now been
+     observed and they are OPPOSITE, so assume neither. Against a synthetic title-keyed
+     tool the twin called it **0 times in 18 personas**; against Isa's real `Kb_List` the
+     on-device agent called it repeatedly and unprompted on a benign message until the app
+     aborted the turn (*"Detected repeated MLX tool-call signature"*, 2026-07-30). Watch
+     for a silent non-consultation **and** for a loop.
    - Does the output format survive on-device?
    - Does a red-flag case escalate, and does an ordinary off day NOT escalate?
 5. **If anything differs from the benchmark report, the report is what is wrong.** The
@@ -256,6 +260,38 @@ on-device, so this is the step that closes the sim-to-real gap — and it is man
 
 Nothing in this packet has been verified against a real patient, and the personas behind
 every number in it are synthetic.
+"""
+
+# retrieval-twin-contract.md §14 / silent-failure-patterns.md Pattern 7. Appended only
+# when the packet really ships documents AND the run measured them by stuffing.
+KB_FIDELITY_CAVEAT = """
+---
+
+## FIDELITY CAVEAT — this packet ships a Knowledge Base, and its numbers were measured without one
+
+Every number in `benchmark-report.md` was measured with **`kb_mode: stuff`**: the knowledge
+base was concatenated into the prompt and the twin had **no tool surface at all**. The device
+gives this agent one — Isa reaches a Knowledge Base by tool calling
+(`hub/build-agent`: *"how well a model uses a Knowledge Base depends on its tool-calling
+quality"*).
+
+So the twin could not, even in principle, have produced the failure that matters most here:
+an **unbounded tool-call loop**. It has no tool to call. That is not a gap in the numbers,
+it is a gap in what the numbers are *about*.
+
+Consequences for this round, and they are the reason step 4 is worded the way it is:
+
+- Treat the tool-call behaviour as **entirely unmeasured**, not as predicted-good.
+- A device/twin divergence on a turn where the agent consults a document is **expected**,
+  and is not evidence that the device is misbehaving.
+- Agreement between device and twin on turns where no tool is called says nothing about
+  turns where one is. That regime distinction is exactly what the 2026-07-30 round found.
+
+Why this is a caveat and not a refusal, given `docs/pipeline-ends-contract.md` §9's
+"refuse, never warn": the packet is not defective, the **instrument** has a known blind
+spot, and the mandatory manual round is the mechanism that closes it. Refusing every
+KB-bearing packet would block the entire class of agent the Knowledge Base exists to serve.
+So it is written into the sheet a human is required to work through, not buried in a log.
 """
 
 
@@ -273,6 +309,21 @@ LEGACY = {
     "baseline_source": ("human", "every run predating the field started from the vault "
                                  "v2.1 prompt, which a human wrote and shipped"),
 }
+
+
+def verify_md(spec: dict, summary: dict) -> str:
+    """VERIFY.md for this packet: the standard sheet, plus the KB fidelity caveat when the
+    packet ships documents that the run never measured through a tool surface.
+
+    A function rather than a constant because the caveat is only TRUE in one
+    configuration, and a caveat printed unconditionally is one a reader learns to skip.
+    The condition is deliberately (ships documents) AND (measured by stuffing), read
+    through `provenance`'s LEGACY table so a pre-`kb_mode` run counts as stuffing rather
+    than as unknown -- every run of that vintage was.
+    """
+    ships_kb = bool(spec.get("knowledge_base"))
+    mode = summary.get("kb_mode", LEGACY["kb_mode"][0])
+    return VERIFY_MD + (KB_FIDELITY_CAVEAT if ships_kb and mode == "stuff" else "")
 
 
 def provenance(summary: dict, field: str) -> str:
@@ -336,5 +387,5 @@ def assemble(out_dir, spec, summary, decision, kb_texts, kb_files, kb_record,
     (out / "benchmark-report.md").write_text(benchmark_report(summary, decision))
     (out / "build-log.md").write_text(
         build_log(summary, decision, shipped, kb_record, warnings, meta))
-    (out / "VERIFY.md").write_text(VERIFY_MD)
+    (out / "VERIFY.md").write_text(verify_md(shipped, summary))
     return out

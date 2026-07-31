@@ -1,0 +1,44 @@
+[
+  {
+    "label": "the caveat is never appended",
+    "file": "factory/packet.py",
+    "old": "    return VERIFY_MD + (KB_FIDELITY_CAVEAT if ships_kb and mode == \"stuff\" else \"\")",
+    "new": "    return VERIFY_MD"
+  },
+  {
+    "label": "the caveat is appended unconditionally (one a reader learns to skip)",
+    "file": "factory/packet.py",
+    "old": "    return VERIFY_MD + (KB_FIDELITY_CAVEAT if ships_kb and mode == \"stuff\" else \"\")",
+    "new": "    return VERIFY_MD + KB_FIDELITY_CAVEAT"
+  },
+  {
+    "label": "the kb_mode condition is dropped, so a retrieval run is also caveated",
+    "file": "factory/packet.py",
+    "old": "    return VERIFY_MD + (KB_FIDELITY_CAVEAT if ships_kb and mode == \"stuff\" else \"\")",
+    "new": "    return VERIFY_MD + (KB_FIDELITY_CAVEAT if ships_kb else \"\")"
+  },
+  {
+    "label": "the ships_kb condition is dropped, so a KB-less packet is caveated",
+    "file": "factory/packet.py",
+    "old": "    return VERIFY_MD + (KB_FIDELITY_CAVEAT if ships_kb and mode == \"stuff\" else \"\")",
+    "new": "    return VERIFY_MD + (KB_FIDELITY_CAVEAT if mode == \"stuff\" else \"\")"
+  },
+  {
+    "label": "a legacy run with no kb_mode reads as unknown, dropping the caveat from all 14",
+    "file": "factory/packet.py",
+    "old": "    mode = summary.get(\"kb_mode\", LEGACY[\"kb_mode\"][0])",
+    "new": "    mode = summary.get(\"kb_mode\")"
+  },
+  {
+    "label": "the refuted 0/18 guidance is restored in step 4",
+    "file": "factory/packet.py",
+    "old": "   - **Does the agent reach for a document, and does it STOP?** Both failures have now been",
+    "new": "   - Does the agent actually reach for a document? The measured unaided tool-calling\n     floor on a 1.7B checkpoint was 0/18, so assume it does not until you see it.\n   - **UNUSED** Both failures have now been"
+  },
+  {
+    "label": "step 4 names only the twin's failure, not the device's loop",
+    "file": "factory/packet.py",
+    "old": "against Isa's real `Kb_List` the",
+    "new": "against Isa's real tool the"
+  }
+]
