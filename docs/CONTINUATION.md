@@ -1,9 +1,60 @@
 # Isaree Agent Factory — Continuation / Handoff
 
-**Last worked:** 2026-07-31 (session 2). **`golden_check.py` 1265/1265, exit 0.**
-**Clean tree, everything pushed. HEAD `690e7cf`.**
+**Last worked:** 2026-07-31 (session 3). **`golden_check.py` 1299/1299, exit 0.**
 
 ---
+
+# START HERE (2026-07-31, session 3): E1 is BUILT and RUN — the loop is the TOOL'S SHAPE
+
+`retrieval-twin-contract.md` **§15j** (build) and **§15k** (results) are the full story;
+this is the summary.
+
+**E1, the device-faithful transcript mode, exists** behind `FACTORY_DEVICE_FAITHFUL`
+(default OFF; the sixth comparability key, LEGACY-mapped): assistant tool-call turns
+omitted (L981/L1299-1305 mirrored), the one-repeat abort recorded as `device_abort` with
+an EMPTY answer instead of a nudge, cap 8 (`maxToolIterations`), `Kb_List` casing.
+`twin.generate_conversation` now takes `temperature`/`top_p`/`seed` (seeded sampling is
+reproducible, hence cacheable; greedy path byte-frozen against a literal key hash).
+`golden_check.py` 1265 → **1299**; `mutations/device_faithful.json` **15/15 caught**.
+
+**The probe ran (`e1_probe.py`, results `runs/e1-cardiac-1`, table regenerable via
+`e1_aggregate.py`): 936 draws, and the verdict rewrites our own §15g framing.**
+
+- After a titles-only payload the model repeats the byte-identical `Kb_List` call at
+  **0.92–1.00 in BOTH arrangements** — paired (spec-correct transcript) is the ceiling,
+  156/156. **§15c is CONFIRMED for post-call behaviour, and the orphan is NOT the loop's
+  driver.** One repeat = the device abort: A10 reproduces locally, all 12 personas.
+- Document and error payloads never repeat (0/312 each). Error recovery funnels INTO
+  `Kb_List` (156/156 paired) — every road leads to the titles case.
+- What the orphan measurably does: **silent empty replies** on error payloads (48/156 vs
+  0/156 paired) and premature answering (orphaned/document answers 141/144; paired keeps
+  gathering, 150/156 read the second doc).
+- Consequence: pairing the turns upstream removes real failures but will NOT stop the
+  list-tool abort loop. A zero-arg list tool on a 1.7B under a consecutive-repeat guard
+  is an **abort magnet**. Product answer stays `capability-ceiling.md`'s: determinism
+  app-side.
+
+**The Discord briefing was updated in place** (vault
+`outputs/2026-07/2026-W31/2026-07-31-isaree-kb-tool-loop-briefing.md`): the
+"not reproduced locally" section is replaced with the measured grid, and the suggested
+upstream fix now carries the honest caveat that pairing alone does not end the loop.
+
+## Next actions, in order (session 3 view)
+
+1. **Bart posts the Discord briefing** (updated, above). Optionally file the
+   orphaned-turn defect upstream against `huggingface/AnyLanguageModel` with the §15k
+   grid as the artefact — the empty-reply and premature-answer numbers are the
+   upstream-relevant harm; the repeat loop is a tool-shape issue on their guard.
+2. **Finish the on-device round** (needs Bart in the Isa app; unchanged, see the
+   session-2 block below). Paste the corrected prompt first; run A1–A7, A10, B1–B2.
+3. **Retire the §13 confound** with the 2x2 ({tools, no tools} x {docs stuffed, not}) —
+   the sampled-decoding plumbing E1 added makes the T=0.6, n≥20 arm cheap now.
+4. **Re-measure anything that matters at T=0.6, n≥20.** Greedy reports a mode; the
+   machinery for rates now exists in `generate_conversation`.
+
+---
+
+# The session-2 block (2026-07-31, kept: the root-cause detail is all still true)
 
 # START HERE (2026-07-31): the A10 tool loop is ROOT-CAUSED, and it is not our bug
 
@@ -113,13 +164,16 @@ Two consequences worth keeping in your head:
    ({tools, no tools} x {docs stuffed, not}) before it means anything.
 5. **Re-measure anything that matters at T=0.6, n>=20**, not greedy. Greedy reports a mode.
 
-## Known small defects, logged not fixed
+## Known small defects — ALL THREE CLOSED BY E1 (session 3, §15j)
 
-- `documents_available_block` advertises only `read_document` even when `kb_list` is
-  declared. Fix as part of E1, since E1 rewrites this area.
-- `MAX_TOOL_ROUNDS = 3` plus the forced-final nudge turns the device's hard abort into a
-  scored answer. E1 should mirror the abort instead.
-- Our `Kb_List` casing does not match the device's; match it in device-faithful runs.
+- ~~`documents_available_block` advertises only `read_document` even when `kb_list` is
+  declared.~~ Fixed: the block advertises a declared list tool; pinned byte-identical
+  when none is declared.
+- ~~`MAX_TOOL_ROUNDS = 3` plus the forced-final nudge turns the device's hard abort into
+  a scored answer.~~ Fixed in device-faithful mode: `device_abort` / `device_iteration_cap`
+  with an empty answer, no nudge, cap 8. Default mode unchanged by design (pinned).
+- ~~Our `Kb_List` casing does not match the device's.~~ Fixed in device-faithful mode
+  (`DEVICE_LIST_TOOL_NAME`, deep-copied so kblist-2's constant is untouched).
 
 ---
 

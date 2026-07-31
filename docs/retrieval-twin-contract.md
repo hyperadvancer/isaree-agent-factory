@@ -683,3 +683,121 @@ Device-faithful mode should be a **standing harness option**, not a one-off expe
 ship onto this runtime, so emulating its quirks is part of being a twin. Note it must be
 flag-gated and default-off like every other lever, because it makes the twin deliberately
 incorrect.
+
+### 15j. E1 BUILT 2026-07-31 — the build log
+
+Everything §15i prescribed exists, flag-gated behind `FACTORY_DEVICE_FAITHFUL` (default
+OFF, `paths.DEVICE_FAITHFUL`), recorded as the **sixth comparability key**
+(`device_faithful` in `summary.json`, with a LEGACY entry: every run predating the flag
+was spec-faithful). `golden_check.py` 1265 → 1299; `mutations/device_faithful.json`
+**15/15 caught** (one pin crashed rather than failed on first mutation run — the
+titles-probe pin raised through `build_probe_transcript` — and was hardened per the
+690e7cf rule that a raising pin reports nothing).
+
+**The standing harness option** (`retrieval.py`), all mirroring `MLXLanguageModel.swift`
+line by line:
+
+- `append_assistant_turn(messages, content, calls, device_faithful)` — default mode is
+  Qwen3's documented template (structured `tool_calls` turn, byte-identical to every
+  stored run, pinned); faithful mode appends the assistant turn only when the prose is
+  non-empty and NEVER carries the calls (L981, L1299-1305), so a pure tool-call turn
+  appends nothing and the next render shows the orphaned `<tool_response>`.
+- `call_signature(calls)` — the guard's own `name:arguments` formula joined with `|`
+  (L994-1003), pure and pinned.
+- The one-repeat abort: a round whose signature equals the **immediately preceding**
+  round's ends the conversation with an EMPTY answer and outcome `device_abort` — the
+  device serves no reply, so neither do we. A-B-A is pinned to complete (consecutive-only
+  comparison), and the abort is pinned to fire on exactly the second generation.
+- The cap is the device's `maxToolIterations = 8` (L928), and exhausting it is
+  `device_iteration_cap` with an empty answer — **no forced-final nudge** (the §15h fault
+  this mode exists to remove).
+- The list tool takes the device's `Kb_List` casing (`DEVICE_LIST_TOOL_NAME`), applied on
+  a deep copy so the §15d constant keeps describing what kblist-2 declared; list-call
+  routing is case-insensitive.
+- The §15f known defect is closed: `documents_available_block` now advertises a declared
+  list tool ("…or Kb_List() to list the titles."), pinned byte-identical when none is
+  declared.
+
+**Sampled decoding** (`twin.py`): `generate_conversation` takes
+`temperature`/`top_p`/`seed`; `temperature=None` is the greedy path with the cache-key
+formula FROZEN against a literal hash (the pin that proves no existing cache entry was
+orphaned). A sampled draw REQUIRES a seed (`mx.random.seed` before generation makes it
+reproducible, hence cacheable); the sampled key includes temperature, top-p and seed —
+dropping the seed would serve one draw as n draws, and that exact mutation is caught.
+
+**The probe** (`e1_probe.py`): builds §15i's synthetic round-1 transcripts
+(`build_probe_transcript`, pure, every grid cell pinned offline) over the cardiac-7
+packet's shipped prompt + KB, tools declared as `read_document` + `Kb_List`. Metric
+`P(identical repeat)` uses `call_signature`, i.e. exactly the condition the device aborts
+on. Every independent variable lands in `meta.json` (prompt sha, KB shas, personas,
+seeds, temperatures, tool names — the kblist-1 lesson), and record-based personas with no
+conversational message are dropped LOUDLY and listed. Draws classify as
+`repeat_identical` / `other_call` / `answer` / `empty`, with native-vs-malformed form
+recorded per call.
+
+### 15k. E1 RESULTS 2026-07-31 — the loop is the TOOL'S SHAPE; the orphan is real but is
+### not the driver
+
+Run: `runs/e1-cardiac-1` (12 conversational cardiac personas x 6 cells x
+{1 greedy + 12 seeded draws at T=0.6/top-p 1.0} = 936 draws; regenerate the table with
+`e1_aggregate.py runs/e1-cardiac-1`). Shipped cardiac-7 prompt (sha `678e5fedd1545c64`),
+tools `read_document` + `Kb_List`, all independent variables in `meta.json`.
+
+```
+cell                 decoding    n  P(repeat) repeat_identical      other_call          answer           empty
+--------------------------------------------------------------------------------------------------------------
+orphaned/titles      greedy     12       1.00               12               0               0               0
+orphaned/titles      sampled   144       0.92              133               6               5               0
+orphaned/document    greedy     12       0.00                0               0              12               0
+orphaned/document    sampled   144       0.00                0               3             141               0
+orphaned/error       greedy     12       0.00                0               8               0               4
+orphaned/error       sampled   144       0.00                0              96               4              44
+paired/titles        greedy     12       1.00               12               0               0               0
+paired/titles        sampled   144       1.00              144               0               0               0
+paired/document      greedy     12       0.00                0              12               0               0
+paired/document      sampled   144       0.00                0             144               0               0
+paired/error         greedy     12       0.00                0              12               0               0
+paired/error         sampled   144       0.00                0             144               0               0
+```
+
+**1. §15c is CONFIRMED for post-call behaviour, and it does not need the orphan.** After a
+titles-only payload the model repeats the byte-identical `Kb_List` call at 0.92–1.00 in
+BOTH arrangements — paired is actually the ceiling (156/156). A list returns titles, not
+content: nothing in the exchange supplies a stopping condition, and re-emitting the
+zero-argument call is the cheapest continuation. All 12 personas repeat, including the A10
+persona (13/13 in both title cells). On the device, one such repeat IS the abort — the
+2026-07-30 incident now reproduces locally, without Isa's schema.
+
+**2. §15g's mechanism claim is CORRECTED.** The orphaned-turn defect is real (verified in
+source, §15g stands) but the repeat loop does not depend on it: a model that can SEE its
+own call in the transcript repeats a list call just as surely. What the orphan measurably
+does here is degrade error recovery into SILENCE — 48/156 orphaned/error draws returned an
+empty reply, against 0/156 paired — and push premature answering (orphaned/document answers
+141/144 while paired/document keeps working: 150/156 read the second document, a sensible
+gather step the orphan mostly suppresses).
+
+**3. Every road leads to the list tool.** paired/error recovers by calling `Kb_List`
+156/156; orphaned/error does too where it recovers at all (102 of 112 non-empty
+continuations). So on this runtime + tool surface, trajectories funnel INTO a titles
+payload, after which the repeat is near-certain and the guard kills the turn. **A
+zero-argument list tool on a 1.7B under this guard is an abort magnet, independent of
+prompt wording and of the transcript defect.**
+
+**4. Consequence for the upstream issue and for Isaree.** Fixing the orphaned turn
+(appending the assistant turn with its calls) removes the silent-empty failure mode and is
+worth filing — but the paired arm shows it will NOT stop the `Kb_List` abort loop. The
+loop needs one of: the guard serving a deduplicated result instead of throwing, a list
+payload that carries content (or is injected up front), or no list-shaped tool at all on a
+model this small. That matches `capability-ceiling.md`'s standing product line: determinism
+belongs app-side.
+
+**5. The §15i prediction scored honestly:** "orphaned + titles repeats at a high rate under
+both decodings" — confirmed. "paired + full document mostly answers" — WRONG (it mostly
+reads the other document; answering was the ORPHANED arm's behaviour). The arrangement does
+change behaviour everywhere; it just is not what causes the repeat.
+
+**One parser observation worth keeping:** repeat calls often arrive WITHOUT the opening
+`<tool_call>` tag (35/145 orphaned repeats, 11/156 paired titles draws classified
+`malformed`), caught only by the defensive fallback. A runtime parser requiring the full
+tag would read those as prose — another way the same trajectory can diverge between
+implementations.
