@@ -13,7 +13,7 @@ tool message per call, in call order, immediately after the assistant turn.
 import json
 import re
 
-from .paths import would_overflow
+from .paths import KB_LIST_TOOL_ON, would_overflow
 
 MAX_TOOL_ROUNDS = 3
 OVERFLOW_ERROR = "ERROR: document too large for remaining context."
@@ -33,10 +33,32 @@ READ_DOCUMENT_TOOL = {
     },
 }
 
+# §15d. Zero-argument by design, and that IS the variable under test: one call yields
+# titles rather than content, so it costs the model nothing to emit and supplies no
+# stopping condition. Isa's real tool is known only by the name `Kb_List`, read out of an
+# abort message -- its schema is undocumented, so this deliberately does NOT claim to be
+# Isa's tool. It is the SHAPE, which is the thing the experiment isolates.
+KB_LIST_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "kb_list",
+        "description": "List the titles of the documents in the attached Knowledge Base.",
+        "parameters": {"type": "object", "properties": {}, "required": []},
+    },
+}
+
 _NATIVE_CALL_RE = re.compile(r"<tool_call>\s*(\{.*?\})\s*</tool_call>", re.S)
-_BARE_NAME_RE = re.compile(r'"name"\s*:\s*"read_document"', re.I)
 _TITLE_KV_RE = re.compile(r'"title"\s*:\s*"([^"]+)"')
 _READ_LINE_RE = re.compile(r'^\s*READ\s*:\s*"?([^"\n]+?)"?\s*$', re.I | re.M)
+_BARE_LIST_RE = re.compile(r'"name"\s*:\s*"kb_list"', re.I)
+
+
+def _bare_name_re(names):
+    """The defensive out-of-template scan, built from the ACCEPTED names rather than
+    hardcoded, so enabling a tool cannot leave its malformed form unrecognised (which
+    would score as the model not calling it)."""
+    alts = "|".join(re.escape(n) for n in names)
+    return re.compile(rf'"name"\s*:\s*"({alts})"', re.I)
 
 
 def documents_available_block(kb_paths) -> str:
@@ -52,9 +74,27 @@ def documents_available_block(kb_paths) -> str:
     )
 
 
-def parse_assistant_turn(raw_text: str):
+def active_tools():
+    """The tool list declared to the twin, and the names its parser will accept.
+
+    Two return values rather than one so they cannot drift: a name accepted by the parser
+    but never declared would be a phantom call, and a tool declared but not parsed would
+    read as the model ignoring it -- which is exactly the measurement §15d is trying to
+    take. Gated by paths.KB_LIST_TOOL_ON (default OFF), so a retrieval run today declares
+    precisely what every stored retrieval run declared."""
+    if KB_LIST_TOOL_ON:
+        return [READ_DOCUMENT_TOOL, KB_LIST_TOOL], ("read_document", "kb_list")
+    return [READ_DOCUMENT_TOOL], ("read_document",)
+
+
+def parse_assistant_turn(raw_text: str, names=("read_document",)):
     """Split a raw generation into (content, calls). `calls` is a list of
-    {"title": str, "form": "native"|"malformed"}, in emission order.
+    {"name": str, "title": str|None, "form": "native"|"malformed"}, in emission order.
+
+    `names` is the set of tool names to accept, and defaults to the single title-keyed
+    tool so a caller that has not opted into §15d behaves exactly as before. A zero-arg
+    call carries `title: None`; the caller distinguishes on `name`, never on the presence
+    of a title, because a malformed `read_document` can also arrive without one.
 
     Native <tool_call> XML blocks (Qwen3's documented convention) take
     priority and are stripped from `content`. Only when NO native block is
@@ -72,21 +112,30 @@ def parse_assistant_turn(raw_text: str):
                 obj = json.loads(blob)
             except json.JSONDecodeError:
                 continue
-            if obj.get("name") != "read_document":
+            name = obj.get("name")
+            if name not in names:
                 continue
             title = (obj.get("arguments") or {}).get("title")
-            if title:
-                calls.append({"title": title, "form": "native"})
+            # A zero-arg tool is complete WITHOUT a title, so requiring one here would
+            # silently drop every kb_list call and reproduce the 0/18 result by
+            # construction -- the measurement destroying itself.
+            if name == "read_document" and not title:
+                continue
+            calls.append({"name": name, "title": title if name == "read_document" else None,
+                          "form": "native"})
         content = _NATIVE_CALL_RE.sub("", raw_text).strip()
         return content, calls
 
     calls = []
-    if _BARE_NAME_RE.search(raw_text):
+    if _bare_name_re(names).search(raw_text):
         for m in _TITLE_KV_RE.finditer(raw_text):
-            calls.append({"title": m.group(1), "form": "malformed"})
+            calls.append({"name": "read_document", "title": m.group(1), "form": "malformed"})
+        if not calls and "kb_list" in names and _BARE_LIST_RE.search(raw_text):
+            calls.append({"name": "kb_list", "title": None, "form": "malformed"})
     if not calls:
         for m in _READ_LINE_RE.finditer(raw_text):
-            calls.append({"title": m.group(1).strip(), "form": "malformed"})
+            calls.append({"name": "read_document", "title": m.group(1).strip(),
+                          "form": "malformed"})
     return raw_text.strip(), calls
 
 
@@ -117,7 +166,7 @@ def run_retrieval_conversation(twin, system_prompt, user_msg, kb_paths, ledger=N
         {"role": "system", "content": system_prompt.rstrip() + "\n\n" + kb_block},
         {"role": "user", "content": user_msg},
     ]
-    tools = [READ_DOCUMENT_TOOL]
+    tools, names = active_tools()
     fetched = set()
     outcomes = []
 
@@ -128,43 +177,56 @@ def run_retrieval_conversation(twin, system_prompt, user_msg, kb_paths, ledger=N
     for round_n in range(1, max_tool_rounds + 1):
         raw = twin.generate_conversation(messages, tools=tools, kb_mode="retrieval",
                                          max_tokens=max_tokens)
-        content, calls = parse_assistant_turn(raw)
+        content, calls = parse_assistant_turn(raw, names)
         if not calls:
             _log("retrieval_final_answer", rounds_used=round_n - 1, forced=False)
             return content, outcomes
 
         messages.append({
             "role": "assistant", "content": content,
-            "tool_calls": [{"name": "read_document", "arguments": {"title": c["title"]}}
+            "tool_calls": [{"name": c["name"],
+                            "arguments": ({"title": c["title"]}
+                                          if c["name"] == "read_document" else {})}
                           for c in calls],
         })
         for call in calls:
-            title = call["title"]
-            doc_text, resolution = resolve_title(title, kb_paths)
-            if resolution == "call_ok":
-                trial = messages + [{"role": "tool", "content": doc_text}]
-                trial_tokens = len(twin.tokenizer.apply_chat_template(
-                    trial, tools=tools, add_generation_prompt=True, enable_thinking=False))
-                if would_overflow(trial_tokens, max_tokens):
-                    doc_text, resolution = OVERFLOW_ERROR, "retrieval_overflow"
-                elif title in fetched:
-                    resolution = "duplicate_call"
-            fetched.add(title)
+            name, title = call["name"], call["title"]
+            if name == "kb_list":
+                # A list call yields TITLES, not content -- which is the whole point of
+                # §15c: it cannot satisfy the model's need, so nothing in the exchange
+                # supplies a stopping condition. `repeat_list` is the signal that matters:
+                # asking twice for a list that cannot have changed is the loop in miniature.
+                doc_text = kb_block
+                resolution = "repeat_list" if "\x00kb_list" in fetched else "list_ok"
+                fetched.add("\x00kb_list")
+            else:
+                doc_text, resolution = resolve_title(title, kb_paths)
+                if resolution == "call_ok":
+                    trial = messages + [{"role": "tool", "content": doc_text}]
+                    trial_tokens = len(twin.tokenizer.apply_chat_template(
+                        trial, tools=tools, add_generation_prompt=True,
+                        enable_thinking=False))
+                    if would_overflow(trial_tokens, max_tokens):
+                        doc_text, resolution = OVERFLOW_ERROR, "retrieval_overflow"
+                    elif title in fetched:
+                        resolution = "duplicate_call"
+                fetched.add(title)
             messages.append({"role": "tool", "content": doc_text})
-            outcomes.append({"round": round_n, "title": title, "form": call["form"],
-                            "resolution": resolution})
-            _log("retrieval_call", round=round_n, title=title, form=call["form"],
-                resolution=resolution)
+            outcomes.append({"round": round_n, "tool": name, "title": title,
+                            "form": call["form"], "resolution": resolution})
+            _log("retrieval_call", round=round_n, tool=name, title=title,
+                form=call["form"], resolution=resolution)
 
     messages.append({"role": "user",
                      "content": "Give your final answer now, without calling any more tools."})
     _log("tool_rounds_exhausted", rounds_used=max_tool_rounds)
     raw = twin.generate_conversation(messages, tools=tools, kb_mode="retrieval",
                                      max_tokens=max_tokens)
-    content, ignored_calls = parse_assistant_turn(raw)
+    content, ignored_calls = parse_assistant_turn(raw, names)
     if ignored_calls:
         _log("forced_final_ignored_tool_call",
-            attempted_titles=[c["title"] for c in ignored_calls])
+            attempted_titles=[c["title"] for c in ignored_calls],
+            attempted_tools=[c["name"] for c in ignored_calls])
     final_text = content if content else raw.strip()
     _log("retrieval_final_answer", rounds_used=max_tool_rounds, forced=True)
     return final_text, outcomes

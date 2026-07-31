@@ -383,22 +383,63 @@ def main():
 
     # Pin 4: tool-call parsing — native, bare-JSON and READ: forms all resolve
     # to the same title; the latter two classify as "malformed".
+    # Call dicts gained a "name" key on 2026-07-31 (§15d's second tool). Updated
+    # deliberately: the shape is internal to the module and no stored run holds it.
     checked += 1
     title = KB_PATHS[0].stem
     native = f'<tool_call>\n{{"name": "read_document", "arguments": {{"title": "{title}"}}}}\n</tool_call>'
     _, calls = parse_assistant_turn(native)
-    if calls != [{"title": title, "form": "native"}]:
+    if calls != [{"name": "read_document", "title": title, "form": "native"}]:
         failures.append(f"parse_assistant_turn native form broke: {calls}")
     checked += 1
     bare = f'Let me check.\n{{"name": "read_document", "arguments": {{"title": "{title}"}}}}'
     _, calls = parse_assistant_turn(bare)
-    if calls != [{"title": title, "form": "malformed"}]:
+    if calls != [{"name": "read_document", "title": title, "form": "malformed"}]:
         failures.append(f"parse_assistant_turn bare-JSON form broke: {calls}")
     checked += 1
     read_line = f"READ: {title}\nI'll check this."
     _, calls = parse_assistant_turn(read_line)
-    if calls != [{"title": title, "form": "malformed"}]:
+    if calls != [{"name": "read_document", "title": title, "form": "malformed"}]:
         failures.append(f"parse_assistant_turn READ: form broke: {calls}")
+
+    # --- §15d: the zero-arg tool, and the equivalence that keeps it opt-in ------
+    # golden_check runs with FACTORY_KB_LIST unset, so `active_tools` here is the
+    # configuration EVERY stored retrieval run used. Pinning that is what makes the
+    # experiment a flag flip rather than a change to the instrument's default.
+    from factory.retrieval import KB_LIST_TOOL, active_tools
+    checked += 1
+    tools, names = active_tools()
+    if [t["function"]["name"] for t in tools] != ["read_document"] or \
+            names != ("read_document",):
+        failures.append(f"retrieval: with FACTORY_KB_LIST off the twin must declare "
+                        f"read_document ALONE, got {names} -- a stored retrieval run's "
+                        "numbers would no longer describe the same instrument")
+    # The parser must not accept a tool the twin did not declare. A phantom call would be
+    # attributed to the model rather than to the harness.
+    list_native = '<tool_call>\n{"name": "kb_list", "arguments": {}}\n</tool_call>'
+    checked += 1
+    if parse_assistant_turn(list_native)[1]:
+        failures.append("retrieval: a kb_list call was parsed while only read_document was "
+                        "declared -- the parser and the tool list have drifted")
+    # With the name accepted, a zero-arg call must survive. Requiring a title here is the
+    # bug that would reproduce §13's 0/18 by construction, so it is pinned explicitly.
+    checked += 1
+    _, calls = parse_assistant_turn(list_native, ("read_document", "kb_list"))
+    if calls != [{"name": "kb_list", "title": None, "form": "native"}]:
+        failures.append(f"retrieval: a zero-argument kb_list call must parse with "
+                        f"title None, got {calls}")
+    checked += 1
+    if KB_LIST_TOOL["function"]["parameters"]["required"]:
+        failures.append("retrieval: kb_list must take NO required argument -- the absent "
+                        "argument is the variable §15c is testing")
+    # The malformed fallback is built from the accepted names, so enabling a tool cannot
+    # leave its out-of-template form unrecognised (which would score as "not called").
+    checked += 1
+    _, calls = parse_assistant_turn('Thinking.\n{"name": "kb_list", "arguments": {}}',
+                                    ("read_document", "kb_list"))
+    if calls != [{"name": "kb_list", "title": None, "form": "malformed"}]:
+        failures.append(f"retrieval: a bare-JSON kb_list call must classify malformed and "
+                        f"still be served, got {calls}")
 
     # Pin 5: budget accounting. A synthetic oversized document produces
     # retrieval_overflow (not a crash); a synthetic oversized BASE prompt

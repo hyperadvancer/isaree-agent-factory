@@ -1,0 +1,38 @@
+[
+  {
+    "label": "the zero-arg tool is declared by DEFAULT, changing every stored retrieval run",
+    "file": "factory/retrieval.py",
+    "old": "    if KB_LIST_TOOL_ON:\n        return [READ_DOCUMENT_TOOL, KB_LIST_TOOL], (\"read_document\", \"kb_list\")\n    return [READ_DOCUMENT_TOOL], (\"read_document\",)",
+    "new": "    return [READ_DOCUMENT_TOOL, KB_LIST_TOOL], (\"read_document\", \"kb_list\")"
+  },
+  {
+    "label": "the parser accepts kb_list even when the twin never declared it (phantom call)",
+    "file": "factory/retrieval.py",
+    "old": "def parse_assistant_turn(raw_text: str, names=(\"read_document\",)):",
+    "new": "def parse_assistant_turn(raw_text: str, names=(\"read_document\", \"kb_list\")):"
+  },
+  {
+    "label": "a zero-arg call is dropped for having no title (reproduces 0/18 by construction)",
+    "file": "factory/retrieval.py",
+    "old": "            if name == \"read_document\" and not title:\n                continue",
+    "new": "            if not title:\n                continue"
+  },
+  {
+    "label": "kb_list is given a required argument, destroying the variable under test",
+    "file": "factory/retrieval.py",
+    "old": "        \"parameters\": {\"type\": \"object\", \"properties\": {}, \"required\": []},",
+    "new": "        \"parameters\": {\"type\": \"object\", \"properties\": {\"q\": {\"type\": \"string\"}}, \"required\": [\"q\"]},"
+  },
+  {
+    "label": "the malformed scan stays hardcoded to read_document, so kb_list reads as uncalled",
+    "file": "factory/retrieval.py",
+    "old": "    alts = \"|\".join(re.escape(n) for n in names)",
+    "new": "    alts = \"read_document\""
+  },
+  {
+    "label": "every call is attributed to read_document, so kb_list is invisible in the telemetry",
+    "file": "factory/retrieval.py",
+    "old": "            calls.append({\"name\": name, \"title\": title if name == \"read_document\" else None,\n                          \"form\": \"native\"})",
+    "new": "            calls.append({\"name\": \"read_document\", \"title\": title if name == \"read_document\" else None,\n                          \"form\": \"native\"})"
+  }
+]

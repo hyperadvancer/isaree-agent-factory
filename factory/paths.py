@@ -57,6 +57,14 @@ FACTORY_DOMAIN = os.environ.get("FACTORY_DOMAIN", "lifestyle")
 # FIXTURES (domains/agenda) rather than for product briefs.
 HEALTH_ONLY = os.environ.get("FACTORY_ALLOW_NON_HEALTH", "0") != "1"
 
+# retrieval-twin-contract.md §15d: declare a second, ZERO-ARGUMENT kb_list() tool beside
+# read_document(title), to test whether a tool's SHAPE explains why the twin called the
+# title-keyed tool 0/18 times while the device called Isa's list-shaped `Kb_List` in an
+# unbounded loop. Default OFF, so every stored retrieval run stays byte-identical; the
+# same flag discipline as FACTORY_COLLATERAL / FACTORY_DEV_SIGNAL / FACTORY_WORKED_EXAMPLE,
+# all three of which shipped switched off after their A/B refused to clear the bar.
+KB_LIST_TOOL_ON = os.environ.get("FACTORY_KB_LIST", "0") == "1"
+
 # Frontier model for the OPTIMISER + CRITIC (a handful of calls per run; prompt-
 # engineering quality matters, cost is small). Runs via `claude -p`.
 FACTORY_MODEL = os.environ.get("FACTORY_MODEL", "claude-sonnet-5")

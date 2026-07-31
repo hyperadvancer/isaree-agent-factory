@@ -183,13 +183,17 @@ def retrieval_table(records, kb_mode):
     from collections import Counter
     calls = [r for r in records if r["event"] == "retrieval_call"]
     if not calls:
-        return "(no read_document calls were made in this run)"
+        return "(no tool calls were made in this run)"
     by_resolution = Counter(r["resolution"] for r in calls)
     by_form = Counter(r["form"] for r in calls)
+    # Per tool, because §15d's whole question is whether the SHAPE drives the call rate.
+    # A run predating the field logged read_document only, so that is the default.
+    by_tool = Counter(r.get("tool", "read_document") for r in calls)
     exhausted = sum(1 for r in records if r["event"] == "tool_rounds_exhausted")
     ignored = [r for r in records if r["event"] == "forced_final_ignored_tool_call"]
     lines = [
-        f"- total read_document calls: {len(calls)}",
+        f"- total tool calls: {len(calls)}",
+        "- by tool: " + ", ".join(f"{k} {v}" for k, v in by_tool.most_common()),
         "- by outcome: " + ", ".join(f"{k} {v}" for k, v in by_resolution.most_common()),
         "- by form: " + ", ".join(f"{k} {v}" for k, v in by_form.most_common()),
         f"- forced-final nudges (tool rounds exhausted, contract §5): {exhausted}",
