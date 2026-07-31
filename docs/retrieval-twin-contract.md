@@ -801,3 +801,31 @@ change behaviour everywhere; it just is not what causes the repeat.
 `malformed`), caught only by the defensive fallback. A runtime parser requiring the full
 tag would read those as prose — another way the same trajectory can diverge between
 implementations.
+
+### 15l. E2 pre-registration 2026-07-31 — the 2x2 that retires the §13 confound
+
+§13 concluded "declaring a tool collapses format compliance" from a comparison that
+changed TWO variables at once (tool declared AND ~4 KB of stuffed documents left the
+context); §15h flagged it against the Phase F watch-out. E2 separates them. Design and
+decision rule are pre-stated here and in `e2_disclaimer_2x2.py`'s docstring, committed
+BEFORE the run is read.
+
+Cells, on §13's exact prompt (unseeded v2.1) and set (`sets/lifestyle-18.json`, all 18),
+single assistant turn, greedy anchor + T=0.6/top-p 1.0 x 12 seeds (pooled n=216/cell):
+
+| cell | docs | tool | status |
+|---|---|---|---|
+| A | stuffed | none | §13's stuffing arm (historical 12/12 disclaimer) |
+| B | stuffed | `read_document` | NEW — isolates the tool declaration |
+| C | listed | `read_document` | §13's retrieval arm (historical 0/18) |
+| D | listed | none | NEW — isolates the tool declaration against C |
+
+The docs axis deliberately bundles what §13 bundled (stuffed context vs the
+documents-available listing): the question is which of §13's two changes did the damage.
+
+**Decision rule:** metric is P(visible content contains "not medical advice",
+case-insensitive — the domain `required_phrase` hint). A high + B collapsed → the tool
+declaration drives it. B high + D collapsed → the context change drives it. Anything
+mixed → interaction: report all four rates, make no single-cause claim. Greedy anchors
+against §13; if the sampled ordering disagrees with greedy, the sampled arm wins (a mode
+is not a rate, §15g). Tool calls in B/C are recorded either way.
