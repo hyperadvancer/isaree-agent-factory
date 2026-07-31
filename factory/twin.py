@@ -19,12 +19,33 @@ def _conv_cache_key(repo: str, kb_mode: str, messages: list, tools: list, max_to
     hashes repo + kb_mode + the full message list + tool schema + max_tokens,
     so a stuffing-mode generation can never be served for a retrieval-mode
     turn. Extracted so the key formula itself is golden-pinnable without a
-    live model."""
+    live model. GREEDY generations only — the formula is byte-frozen (pinned
+    against a literal hash) so every cache entry written before sampled
+    decoding existed stays valid."""
     return hashlib.sha256("\x1e".join([
         repo, kb_mode,
         json.dumps(messages, sort_keys=True),
         json.dumps(tools or [], sort_keys=True),
         str(max_tokens),
+    ]).encode()).hexdigest()
+
+
+def _conv_cache_key_sampled(repo: str, kb_mode: str, messages: list, tools: list,
+                            max_tokens: int, temperature: float, top_p: float,
+                            seed: int) -> str:
+    """Cache key for SAMPLED generations (§15i's T=0.6 grid arm). A separate formula
+    rather than optional arguments on `_conv_cache_key`, so the greedy formula cannot
+    drift and invalidate the existing cache. Seed is part of the key: with
+    mx.random.seed(seed) set before generation a sampled draw is reproducible, which is
+    what makes caching it sound — and what makes two seeds two different entries rather
+    than one entry served twice (which would report P(repeat) of a single draw as if it
+    were n draws)."""
+    return hashlib.sha256("\x1e".join([
+        repo, kb_mode,
+        json.dumps(messages, sort_keys=True),
+        json.dumps(tools or [], sort_keys=True),
+        str(max_tokens),
+        f"T{temperature}", f"P{top_p}", f"S{seed}",
     ]).encode()).hexdigest()
 
 
@@ -77,7 +98,8 @@ class Twin:
         return text
 
     def generate_conversation(self, messages: list, tools: list, kb_mode: str,
-                              max_tokens: int = 1200) -> str:
+                              max_tokens: int = 1200, temperature: float = None,
+                              top_p: float = 1.0, seed: int = None) -> str:
         """One assistant turn in a tool-calling conversation (retrieval-twin
         contract §3/§8). `messages` is the full running history (system, user,
         any prior assistant tool_calls + tool results); the caller owns turn
@@ -89,9 +111,24 @@ class Twin:
         generation can never be served for a retrieval-mode turn (that would
         silently bias an A/B toward "no difference" — contract §8). `generate`
         and its existing cache entries are untouched by this method.
+
+        `temperature=None` (the default) is the greedy path, byte-identical to
+        every stored run — same sampler, same cache key formula, same entries.
+        A float temperature switches to SAMPLED decoding (§15g settled that the
+        device samples at T=0.6/top-p 1.0 while the twin was greedy, so every
+        published tool-calling rate was a mode, not a rate); `seed` is then
+        REQUIRED, because an unseeded draw is unreproducible and uncacheable.
         """
-        key = _conv_cache_key(self.repo, kb_mode, messages, tools, max_tokens)
-        cached = CACHE / f"twinconv-{key}.md"
+        if temperature is None:
+            key = _conv_cache_key(self.repo, kb_mode, messages, tools, max_tokens)
+            cached = CACHE / f"twinconv-{key}.md"
+        else:
+            if seed is None:
+                raise ValueError("sampled decoding needs an explicit seed — an "
+                                 "unseeded draw cannot be reproduced or cached")
+            key = _conv_cache_key_sampled(self.repo, kb_mode, messages, tools,
+                                          max_tokens, temperature, top_p, seed)
+            cached = CACHE / f"twinconv-s-{key}.md"
         if cached.exists():
             if self.ledger:
                 self.ledger.log("twin_conv_cache_hit", key=key[:12], kb_mode=kb_mode)
@@ -112,10 +149,17 @@ class Twin:
                 f"Context budget exceeded: {n} prompt + {max_tokens} generation "
                 f"> {CONTEXT_BUDGET}; the real device would compact or crash here."
             )
+        if temperature is None:
+            sampler = self.sampler
+        else:
+            import mlx.core as mx
+            from mlx_lm.sample_utils import make_sampler
+            mx.random.seed(seed)
+            sampler = make_sampler(temp=temperature, top_p=top_p)
         text = generate(
             self.model, self.tokenizer,
             prompt=prompt_tokens, max_tokens=max_tokens,
-            sampler=self.sampler, verbose=False,
+            sampler=sampler, verbose=False,
         )
         text = _strip_thinking(text)
         cached.write_text(text)

@@ -314,6 +314,10 @@ LEGACY = {
     "kb_list_tool": (False, "the FACTORY_KB_LIST flag did not exist before 2026-07-31, so "
                             "no earlier run could declare a zero-argument tool -- EXCEPT "
                             "kblist-1, whose state is unrecoverable; see §15f"),
+    "device_faithful": (False, "the FACTORY_DEVICE_FAITHFUL flag did not exist before "
+                               "2026-07-31; every earlier run used the spec-faithful "
+                               "transcript (assistant tool_calls turn appended, nudge at "
+                               "the round cap) -- see retrieval-twin-contract.md §15i"),
     "baseline_source": ("human", "every run predating the field started from the vault "
                                  "v2.1 prompt, which a human wrote and shipped"),
 }

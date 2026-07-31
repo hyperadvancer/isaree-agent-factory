@@ -65,6 +65,18 @@ HEALTH_ONLY = os.environ.get("FACTORY_ALLOW_NON_HEALTH", "0") != "1"
 # all three of which shipped switched off after their A/B refused to clear the bar.
 KB_LIST_TOOL_ON = os.environ.get("FACTORY_KB_LIST", "0") == "1"
 
+# retrieval-twin-contract.md §15i: DEVICE-FAITHFUL transcript mode (E1). Default OFF.
+# The runtime Isa ships on (huggingface/AnyLanguageModel, MLX backend) drops the
+# assistant's tool-call turn from the chat it re-renders (§15g), so after any tool call
+# the model sees an orphaned tool response; its guard aborts on the first consecutive
+# identical call. With this flag on, the twin reproduces that behaviour: assistant
+# tool-call turns are omitted from the transcript, the one-repeat abort is a recorded
+# outcome instead of a nudge, the round cap is the device's 8, and the list tool takes
+# the device's `Kb_List` casing. Deliberately INCORRECT per Qwen3's documented template
+# — which is exactly why it must be opt-in: fidelity to the spec made the twin blind to
+# the device's defect (§15h, silent-failure-patterns.md Pattern 7).
+DEVICE_FAITHFUL = os.environ.get("FACTORY_DEVICE_FAITHFUL", "0") == "1"
+
 # Frontier model for the OPTIMISER + CRITIC (a handful of calls per run; prompt-
 # engineering quality matters, cost is small). Runs via `claude -p`.
 FACTORY_MODEL = os.environ.get("FACTORY_MODEL", "claude-sonnet-5")

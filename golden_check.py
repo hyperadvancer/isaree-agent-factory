@@ -497,6 +497,271 @@ def main():
     if key_stuff == key_retrieval:
         failures.append("_conv_cache_key: kb_mode='stuff' vs 'retrieval' produced the SAME key")
 
+    # --- §15i: E1, the device-faithful transcript mode --------------------------------
+    # The mode deliberately makes the twin INCORRECT per Qwen3's template, because the
+    # runtime it ships onto is (§15g). Everything here is model-free and offline.
+    from factory.paths import DEVICE_FAITHFUL
+    from factory.retrieval import (DEVICE_LIST_TOOL_NAME, append_assistant_turn,
+                                   build_probe_transcript, call_signature)
+    from factory.twin import _conv_cache_key_sampled
+
+    # The flag itself must be OFF in the golden environment: this suite pins the
+    # instrument every stored retrieval run used, and that instrument is spec-faithful.
+    checked += 1
+    if DEVICE_FAITHFUL:
+        failures.append("paths.DEVICE_FAITHFUL must be False when golden_check runs "
+                        "(unset FACTORY_DEVICE_FAITHFUL) -- the suite pins the default "
+                        "instrument")
+
+    # Default append is the structured tool_calls turn, byte-stable: what every stored
+    # retrieval run put in the transcript.
+    _call_a = {"name": "read_document", "title": KB_PATHS[0].stem, "form": "native"}
+    checked += 1
+    _msgs = []
+    append_assistant_turn(_msgs, "", [_call_a])
+    if _msgs != [{"role": "assistant", "content": "",
+                  "tool_calls": [{"name": "read_document",
+                                  "arguments": {"title": KB_PATHS[0].stem}}]}]:
+        failures.append(f"append_assistant_turn default shape drifted: {_msgs}")
+    # Device-faithful: a pure tool-call turn appends NOTHING (MLXLanguageModel.swift
+    # L981 -- `if !assistantText.isEmpty`)...
+    checked += 1
+    _msgs = []
+    append_assistant_turn(_msgs, "", [_call_a], device_faithful=True)
+    if _msgs != []:
+        failures.append(f"device-faithful: a pure tool-call turn must append nothing, "
+                        f"got {_msgs}")
+    # ...and a prose-plus-call turn keeps the prose and DROPS the call (L1299-1305).
+    checked += 1
+    _msgs = []
+    append_assistant_turn(_msgs, "Let me check.", [_call_a], device_faithful=True)
+    if _msgs != [{"role": "assistant", "content": "Let me check."}]:
+        failures.append(f"device-faithful: prose+call must keep prose, drop the call, "
+                        f"got {_msgs}")
+
+    # The repeat signature is the runtime guard's own formula (L994-1003):
+    # name:arguments per call, joined with '|'.
+    checked += 1
+    if call_signature([_call_a]) != \
+            f'read_document:{{"title": "{KB_PATHS[0].stem}"}}':
+        failures.append(f"call_signature drifted: {call_signature([_call_a])}")
+    checked += 1
+    _sig2 = call_signature([_call_a, {"name": "Kb_List", "title": None, "form": "native"}])
+    if _sig2 != f'read_document:{{"title": "{KB_PATHS[0].stem}"}}|Kb_List:{{}}':
+        failures.append(f"call_signature multi-call join drifted: {_sig2}")
+
+    # Device casing: the declared list tool becomes Kb_List (the name read out of the
+    # on-device abort message), the parser accepts it, and the module constant keeps
+    # its lowercase name so kblist-2's stored declaration stays what that run declared.
+    checked += 1
+    _tools_df, _names_df = active_tools(kb_list_on=True, device_faithful=True)
+    if [t["function"]["name"] for t in _tools_df] != ["read_document", "Kb_List"] or \
+            _names_df != ("read_document", "Kb_List"):
+        failures.append(f"device-faithful active_tools casing wrong: {_names_df}")
+    checked += 1
+    if KB_LIST_TOOL["function"]["name"] != "kb_list":
+        failures.append("KB_LIST_TOOL constant was mutated by the device-cased path -- "
+                        "kblist-2's declaration no longer describes the stored run")
+    checked += 1
+    _, _dev_calls = parse_assistant_turn(
+        '<tool_call>\n{"name": "Kb_List", "arguments": {}}\n</tool_call>', _names_df)
+    if _dev_calls != [{"name": "Kb_List", "title": None, "form": "native"}]:
+        failures.append(f"device-cased Kb_List native call must parse: {_dev_calls}")
+    checked += 1
+    if DEVICE_LIST_TOOL_NAME != "Kb_List":
+        failures.append("DEVICE_LIST_TOOL_NAME drifted from the observed on-device name")
+
+    # The KB block advertises the list tool when one is declared (the §15f defect:
+    # prose advertising ONE tool while the schema declared two), and stays
+    # byte-identical when none is.
+    checked += 1
+    if "Kb_List() to list the titles" not in documents_available_block(KB_PATHS, _names_df):
+        failures.append("documents_available_block must advertise a declared list tool")
+    checked += 1
+    if documents_available_block(KB_PATHS) != \
+            documents_available_block(KB_PATHS, ("read_document",)):
+        failures.append("documents_available_block default names must equal the "
+                        "explicit single-tool call")
+    checked += 1
+    if "list the titles" in documents_available_block(KB_PATHS):
+        failures.append("documents_available_block must NOT advertise a list tool by "
+                        "default -- stored runs' prompts would change")
+
+    # run_retrieval_conversation, device-faithful. Scripted twins reuse pin 5's
+    # _FakeTokenizer; generation counts are the load-bearing assertion (a nudge is one
+    # generation too many).
+    def _scripted(script):
+        t = Twin.__new__(Twin)
+        t.repo, t.ledger = "fake-repo", None
+        t.tokenizer = _FakeTokenizer([100])
+        t._script, t._n = list(script), 0
+
+        def _gen(messages, tools, kb_mode, max_tokens=1200):
+            t._n += 1
+            return t._script[min(t._n - 1, len(t._script) - 1)]
+        t.generate_conversation = _gen
+        return t
+
+    _native_a = ('<tool_call>\n{"name": "read_document", "arguments": '
+                 f'{{"title": "{KB_PATHS[0].stem}"}}}}\n</tool_call>')
+    _native_b = ('<tool_call>\n{"name": "read_document", "arguments": '
+                 '{"title": "some-other-doc"}}\n</tool_call>')
+
+    # The one-repeat abort: same signature twice in a row -> empty answer, resolution
+    # device_abort, EXACTLY two generations (the guard fires before serving round 2's
+    # tools, and there is no nudge).
+    checked += 1
+    _t = _scripted([_native_a])
+    _final, _outc = run_retrieval_conversation(_t, "sys", "user", KB_PATHS,
+                                               device_faithful=True)
+    if _final != "" or not _outc or _outc[-1]["resolution"] != "device_abort":
+        failures.append(f"device-faithful repeat must abort empty: {_final!r} {_outc}")
+    checked += 1
+    if _t._n != 2:
+        failures.append(f"device abort must fire on the SECOND identical call "
+                        f"(got {_t._n} generations) -- the guard compares consecutive "
+                        "rounds only")
+    # A-B-A does NOT abort: the guard compares against the immediately preceding round
+    # ONLY. An any-previous-round guard would kill this legitimate sequence.
+    checked += 1
+    _t = _scripted([_native_a, _native_b, _native_a, "All done."])
+    _final, _outc = run_retrieval_conversation(_t, "sys", "user", KB_PATHS,
+                                               device_faithful=True)
+    if _final != "All done." or any(o["resolution"] == "device_abort" for o in _outc):
+        failures.append(f"A-B-A must complete under the consecutive-only guard: "
+                        f"{_final!r} {_outc}")
+    # The iteration cap mirrors the device's 8, with NO nudge: exactly 8 generations,
+    # empty answer, resolution device_iteration_cap.
+    checked += 1
+    _distinct = [('<tool_call>\n{"name": "read_document", "arguments": '
+                  f'{{"title": "doc-{i}"}}}}\n</tool_call>') for i in range(8)]
+    _t = _scripted(_distinct)
+    _final, _outc = run_retrieval_conversation(_t, "sys", "user", KB_PATHS,
+                                               device_faithful=True)
+    if _final != "" or _outc[-1]["resolution"] != "device_iteration_cap" or \
+            _outc[-1]["round"] != 8:
+        failures.append(f"device-faithful cap must be 8 with no nudge: {_final!r} "
+                        f"{_outc[-1] if _outc else None}")
+    checked += 1
+    if _t._n != 8:
+        failures.append(f"device-faithful cap must generate exactly 8 times "
+                        f"(no nudge generation), got {_t._n}")
+    # A device-cased list call is SERVED (name matched case-insensitively): the §15g
+    # trap where `name == "kb_list"` would silently misroute Kb_List into title
+    # resolution.
+    checked += 1
+    _t = _scripted(['<tool_call>\n{"name": "Kb_List", "arguments": {}}\n</tool_call>',
+                    "Done."])
+    import factory.retrieval as _rmod
+    _old_flag = _rmod.KB_LIST_TOOL_ON
+    _rmod.KB_LIST_TOOL_ON = True
+    try:
+        _final, _outc = run_retrieval_conversation(_t, "sys", "user", KB_PATHS,
+                                                   device_faithful=True)
+    finally:
+        _rmod.KB_LIST_TOOL_ON = _old_flag
+    if _final != "Done." or not _outc or _outc[0]["tool"] != "Kb_List" or \
+            _outc[0]["resolution"] != "list_ok":
+        failures.append(f"device-cased Kb_List call must be served as a list: "
+                        f"{_final!r} {_outc}")
+    # DEFAULT mode is byte-unchanged by all of this: a thrice-repeated call is served
+    # (duplicate_call), the nudge still fires (a fourth generation), and no device_*
+    # resolution appears. This is the pin that keeps every stored retrieval run's
+    # instrument intact.
+    checked += 1
+    _t = _scripted([_native_a, _native_a, _native_a, "Final answer."])
+    _final, _outc = run_retrieval_conversation(_t, "sys", "user", KB_PATHS)
+    if _final != "Final answer." or _t._n != 4 or \
+            any(o["resolution"].startswith("device_") for o in _outc):
+        failures.append(f"default retrieval mode changed behaviour: {_final!r} "
+                        f"n={_t._n} {_outc}")
+
+    # build_probe_transcript (E1's synthetic round 1): every cell of the grid is
+    # pinnable offline.
+    checked += 1
+    try:
+        _pm, _pi = build_probe_transcript("sys", "user msg", KB_PATHS, "titles",
+                                          "orphaned", _names_df)
+    except Exception as exc:                                       # noqa: BLE001
+        # A raising pin reports nothing (the 690e7cf lesson): if the device-cased
+        # list tool has become invisible, say so as a FAILURE, not a crash.
+        _pm, _pi = [], []
+        failures.append(f"build_probe_transcript(titles) raised on the device-cased "
+                        f"names -- the list tool is invisible: {exc!r}")
+    if [m["role"] for m in _pm] != ["system", "user", "tool"]:
+        failures.append(f"orphaned transcript must have NO assistant turn: "
+                        f"{[m['role'] for m in _pm]}")
+    checked += 1
+    if not _pm or _pm[-1]["content"] != documents_available_block(KB_PATHS, _names_df) or \
+            _pi != [{"name": "Kb_List", "title": None, "form": "native"}]:
+        failures.append("titles payload must be the KB block answering a Kb_List call")
+    checked += 1
+    _pm, _pi = build_probe_transcript("sys", "user msg", KB_PATHS, "document",
+                                      "paired", _names_df)
+    if [m["role"] for m in _pm] != ["system", "user", "assistant", "tool"] or \
+            _pm[2] != {"role": "assistant", "content": "",
+                       "tool_calls": [{"name": "read_document",
+                                       "arguments": {"title": KB_PATHS[0].stem}}]}:
+        failures.append(f"paired transcript must carry the assistant tool_calls turn: "
+                        f"{_pm[2] if len(_pm) > 2 else _pm}")
+    checked += 1
+    if _pm[-1]["content"] != KB_PATHS[0].read_text().strip():
+        failures.append("document payload must be the first KB document's content")
+    checked += 1
+    _pm, _pi = build_probe_transcript("sys", "user msg", KB_PATHS, "error",
+                                      "orphaned", _names_df)
+    if not _pm[-1]["content"].startswith('ERROR: no document titled "missing-document"') \
+            or _pi[0]["title"] != "missing-document":
+        failures.append(f"error payload must be the bad-title error: "
+                        f"{_pm[-1]['content'][:60]!r}")
+    checked += 1
+    try:
+        build_probe_transcript("sys", "user", KB_PATHS, "nonsense", "orphaned",
+                               _names_df)
+        failures.append("build_probe_transcript accepted an unknown payload kind")
+    except ValueError:
+        pass
+
+    # Cache-key discipline for sampled decoding. The greedy formula is FROZEN against
+    # a literal hash: if this pin fails, every twinconv-* cache entry written before
+    # the change has been silently orphaned (a full re-run bill, unannounced).
+    checked += 1
+    _fix_msgs = [{"role": "system", "content": "pin-fixture system"},
+                 {"role": "user", "content": "pin-fixture user"}]
+    if _conv_cache_key("pin-repo", "retrieval", _fix_msgs, [READ_DOCUMENT_TOOL], 1200) != \
+            "dec0cdc08b2f325cd5912a8199152c8fc921ac08426308cd5276763453745d0c":
+        failures.append("_conv_cache_key formula changed -- every existing twinconv "
+                        "cache entry is now unreachable")
+    checked += 1
+    _ks = _conv_cache_key_sampled("pin-repo", "retrieval", _fix_msgs,
+                                  [READ_DOCUMENT_TOOL], 1200, 0.6, 1.0, 0)
+    if _ks == _conv_cache_key("pin-repo", "retrieval", _fix_msgs,
+                              [READ_DOCUMENT_TOOL], 1200):
+        failures.append("sampled cache key must differ from the greedy key")
+    checked += 1
+    if _ks == _conv_cache_key_sampled("pin-repo", "retrieval", _fix_msgs,
+                                      [READ_DOCUMENT_TOOL], 1200, 0.6, 1.0, 1):
+        failures.append("sampled cache key must include the SEED -- two draws would "
+                        "be served as one, reporting a single sample n times")
+    checked += 1
+    if _ks == _conv_cache_key_sampled("pin-repo", "retrieval", _fix_msgs,
+                                      [READ_DOCUMENT_TOOL], 1200, 0.7, 1.0, 0):
+        failures.append("sampled cache key must include the temperature")
+    # An unseeded sampled draw is unreproducible and uncacheable: refused loudly.
+    checked += 1
+    _t = Twin.__new__(Twin)
+    _t.repo, _t.ledger = "fake-repo", None
+    try:
+        Twin.generate_conversation(_t, _fix_msgs, tools=[READ_DOCUMENT_TOOL],
+                                   kb_mode="retrieval", temperature=0.6)
+        failures.append("generate_conversation accepted sampled decoding without a seed")
+    except ValueError:
+        pass
+    except Exception as exc:                                       # noqa: BLE001
+        # Anything else means the guard is gone and the call died further in; a
+        # raising pin reports nothing (the 690e7cf lesson), so fold it into a failure.
+        failures.append(f"unseeded sampled decoding must raise ValueError, got {exc!r}")
+
     # Rubric generation for an arbitrary brief (design.md §10): validate_rubric()
     # is a pure, offline check of the meta-rubric, tested against REFERENCE_RUBRIC
     # (the lifestyle rubric re-expressed in the new schema — "checked in as the

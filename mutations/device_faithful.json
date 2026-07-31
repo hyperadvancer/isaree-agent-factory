@@ -1,0 +1,92 @@
+[
+ {
+  "label": "faithful append keeps the tool_calls turn (orphan emulation silently off)",
+  "file": "factory/retrieval.py",
+  "old": "    if device_faithful:\n        if content:\n            messages.append({\"role\": \"assistant\", \"content\": content})\n        return",
+  "new": "    if device_faithful and False:\n        if content:\n            messages.append({\"role\": \"assistant\", \"content\": content})\n        return"
+ },
+ {
+  "label": "default append drops tool_calls (changes every stored retrieval run's transcript)",
+  "file": "factory/retrieval.py",
+  "old": "    messages.append({\n        \"role\": \"assistant\", \"content\": content,\n        \"tool_calls\": [{\"name\": c[\"name\"],\n                        \"arguments\": ({\"title\": c[\"title\"]}\n                                      if c[\"name\"] == \"read_document\" else {})}\n                      for c in calls],\n    })",
+  "new": "    messages.append({\"role\": \"assistant\", \"content\": content})"
+ },
+ {
+  "label": "repeat signature ignores arguments (name-only, aborts on any two same-tool calls)",
+  "file": "factory/retrieval.py",
+  "old": "        parts.append(f'{c[\"name\"]}:{json.dumps(args, sort_keys=True)}')",
+  "new": "        parts.append(f'{c[\"name\"]}')"
+ },
+ {
+  "label": "guard compares against EVERY previous round instead of the immediately preceding one",
+  "file": "factory/retrieval.py",
+  "old": "        if device_faithful:\n            signature = call_signature(calls)\n            if signature == prev_signature:",
+  "new": "        if device_faithful:\n            signature = call_signature(calls)\n            seen = getattr(twin, \"_e1_seen\", set())\n            twin._e1_seen = (seen | {prev_signature}) if prev_signature else seen\n            if signature in twin._e1_seen:"
+ },
+ {
+  "label": "the one-repeat abort is disabled (loop runs to the cap)",
+  "file": "factory/retrieval.py",
+  "old": "            if signature == prev_signature:",
+  "new": "            if False and signature == prev_signature:"
+ },
+ {
+  "label": "device-faithful cap reverts to MAX_TOOL_ROUNDS=3 instead of the device's 8",
+  "file": "factory/retrieval.py",
+  "old": "        max_tool_rounds = (DEVICE_MAX_TOOL_ITERATIONS if device_faithful\n                           else MAX_TOOL_ROUNDS)",
+  "new": "        max_tool_rounds = MAX_TOOL_ROUNDS"
+ },
+ {
+  "label": "device-faithful mode nudges past the iteration cap (the exact §15h fault)",
+  "file": "factory/retrieval.py",
+  "old": "    if device_faithful:\n        # The device errors out at maxToolIterations; there is no nudge and no answer.\n        # Converting that into a scored reply is exactly the §15h fault this mode exists\n        # to remove.\n        outcomes.append({\"round\": max_tool_rounds, \"tool\": None, \"title\": None,\n                         \"form\": None, \"resolution\": \"device_iteration_cap\"})\n        _log(\"device_iteration_cap\", rounds_used=max_tool_rounds)\n        return \"\", outcomes",
+  "new": "    if device_faithful:\n        outcomes.append({\"round\": max_tool_rounds, \"tool\": None, \"title\": None,\n                         \"form\": None, \"resolution\": \"device_iteration_cap\"})\n        _log(\"device_iteration_cap\", rounds_used=max_tool_rounds)"
+ },
+ {
+  "label": "paired arrangement silently builds the orphaned transcript (grid arms identical)",
+  "file": "factory/retrieval.py",
+  "old": "    append_assistant_turn(messages, \"\", injected,\n                          device_faithful=(arrangement == \"orphaned\"))",
+  "new": "    append_assistant_turn(messages, \"\", injected, device_faithful=True)"
+ },
+ {
+  "label": "sampled cache key drops the seed (one draw served as n draws)",
+  "file": "factory/twin.py",
+  "old": "        f\"T{temperature}\", f\"P{top_p}\", f\"S{seed}\",",
+  "new": "        f\"T{temperature}\", f\"P{top_p}\","
+ },
+ {
+  "label": "KB block stops advertising a declared list tool (the §15f defect reintroduced)",
+  "file": "factory/retrieval.py",
+  "old": "    tail = (\n        f\"Call read_document(title) to read one in full, or {list_name}() to \"\n        \"list the titles.\"\n        if list_name else\n        \"Call read_document(title) to read one in full.\"\n    )",
+  "new": "    tail = \"Call read_document(title) to read one in full.\""
+ },
+ {
+  "label": "device casing never applied (parser drops every call the device would serve)",
+  "file": "factory/retrieval.py",
+  "old": "        if device_faithful:\n            list_tool = copy.deepcopy(KB_LIST_TOOL)\n            list_tool[\"function\"][\"name\"] = DEVICE_LIST_TOOL_NAME",
+  "new": "        if False:\n            list_tool = copy.deepcopy(KB_LIST_TOOL)\n            list_tool[\"function\"][\"name\"] = DEVICE_LIST_TOOL_NAME"
+ },
+ {
+  "label": "device casing mutates the shared KB_LIST_TOOL constant (kblist-2's declaration rewritten)",
+  "file": "factory/retrieval.py",
+  "old": "            list_tool = copy.deepcopy(KB_LIST_TOOL)\n            list_tool[\"function\"][\"name\"] = DEVICE_LIST_TOOL_NAME",
+  "new": "            list_tool = KB_LIST_TOOL\n            list_tool[\"function\"][\"name\"] = DEVICE_LIST_TOOL_NAME"
+ },
+ {
+  "label": "unseeded sampled decoding silently defaults to seed 0 instead of refusing",
+  "file": "factory/twin.py",
+  "old": "            if seed is None:\n                raise ValueError(\"sampled decoding needs an explicit seed — an \"\n                                 \"unseeded draw cannot be reproduced or cached\")",
+  "new": "            seed = seed if seed is not None else 0"
+ },
+ {
+  "label": "list-call routing is case-sensitive again (Kb_List misrouted into title resolution)",
+  "file": "factory/retrieval.py",
+  "old": "            if name.lower() == \"kb_list\":",
+  "new": "            if name == \"kb_list\":"
+ },
+ {
+  "label": "_list_tool_name is case-sensitive (device-cased Kb_List invisible to block and parser)",
+  "file": "factory/retrieval.py",
+  "old": "        if n.lower() == \"kb_list\":",
+  "new": "        if n == \"kb_list\":"
+ }
+]

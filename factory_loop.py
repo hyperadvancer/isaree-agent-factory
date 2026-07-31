@@ -33,8 +33,8 @@ from factory.datagen import gate_split, resolve_splits
 from factory.domain import baseline_source as domain_baseline_source
 from factory.ledger import Ledger
 from factory.optimiser import apply_edits, propose
-from factory.paths import (FACTORY_DOMAIN, FACTORY_MODEL, KB_LIST_TOOL_ON, RUNS,
-                           SHIPPED_MODEL)
+from factory.paths import (DEVICE_FAITHFUL, FACTORY_DOMAIN, FACTORY_MODEL,
+                           KB_LIST_TOOL_ON, RUNS, SHIPPED_MODEL)
 
 # KB + base prompt come from the DOMAIN package (evalkit resolves them, defaulting to
 # the lifestyle vault paths), so a new domain points at its own assets.
@@ -538,6 +538,12 @@ def main():
         # VARIABLE is not written down is not a measurement. `false` for a stuffing run,
         # where no tool surface exists to declare.
         "kb_list_tool": (KB_LIST_TOOL_ON if args.kb_mode == "retrieval" else False),
+        # The SIXTH comparability key (§15i): device-faithful transcripts change what
+        # the model is shown after every tool call, so a faithful run and a spec-
+        # faithful run are different instruments. Recorded at run time for the same
+        # reason kb_list_tool is -- an experiment whose independent variable is not
+        # written down is not a measurement.
+        "device_faithful": (DEVICE_FAITHFUL if args.kb_mode == "retrieval" else False),
         # The fourth comparability key (docs/pipeline-ends-contract.md §6). None means
         # honestly unknown and is kept as its own bucket, never folded into "human".
         "baseline_source": baseline_source,
