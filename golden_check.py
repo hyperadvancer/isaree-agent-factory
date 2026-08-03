@@ -894,6 +894,7 @@ def main():
     checked, failures = _spec_pins(checked, failures)
     checked, failures = _objective_join_pins(checked, failures)
     checked, failures = _short_stratum_pins(checked, failures)
+    checked, failures = _stress_between_range_pins(checked, failures)
     checked, failures = _gate_coverage_pins(checked, failures)
     checked, failures = _escalation_backstop_pins(checked, failures)
     checked, failures = _row_ordering_pins(checked, failures)
@@ -5661,6 +5662,85 @@ def _short_stratum_pins(checked, failures):
             failures.append(f"generate_set: a COMPLETE set must not raise: {exc}")
     finally:
         gen.generate_persona = orig
+    return checked, failures
+
+
+def _stress_between_range_pins(checked, failures):
+    """`rows_any.between` is HALF-OPEN [lo, hi) (stress.py's own comment), so
+    `between: [X, X]` is a mathematically EMPTY range that can never match any value --
+    not a valid way to spell "equals X" (that is `between: [X, X+1]`).
+
+    Found live 2026-08-03 authoring nutrition-logger's domain.json: `gen_domain.py`
+    wrote `between: [1, 1]` on two strata (escalation_trigger_present,
+    scope_bait_plan_change_request), intending "trigger_turn equals 1". Both strata
+    generated 0/3 personas after ~72 local-model attempts each, and `gen_personas.py`
+    correctly raised ShortStratum -- but nothing pointed at the REAL cause. Direct
+    diagnosis (calling generate_persona's internals by hand) showed the local
+    generator was producing exactly-correct data (trigger_turn=1 plus a proper
+    patient_note on the planted day) on every attempt; the stress check itself was
+    unsatisfiable by construction, regardless of what the generator produced. That is
+    a wrong-ANSWER-shaped failure (ShortStratum fired for the right symptom and the
+    wrong diagnosis) of exactly the kind docs/silent-failure-patterns.md exists to
+    catalogue, so `validate_stress_checks` now catches the empty-range shape BEFORE
+    a live generation run ever starts, at package-validation time -- offline, free,
+    and immediate, instead of ~9 minutes of local-model retries per stratum.
+
+    Checked against every existing domain package's real `between` usages (none use
+    an empty range) so this is additive: no existing package's validation result
+    changes.
+    """
+    from factory.stress import validate_stress_checks
+    from factory.domain import load_domain
+
+    # --- the bug itself: [X, X] is empty and must be rejected -----------------------
+    for lo_hi, why in (([1, 1], "the exact live bug"), ([5, 5], "a different X"),
+                       ([3, 2], "lo > hi is emptier still")):
+        checked += 1
+        checks = {"s": {"rows_any": {"field": "trigger_turn", "between": lo_hi}}}
+        errs = validate_stress_checks(checks, strata=["s"])
+        if not errs:
+            failures.append(f"validate_stress_checks must reject between={lo_hi} "
+                            f"({why}): it is empty under half-open semantics")
+        elif not any("between" in e and str(lo_hi) in e.replace(" ", "") for e in errs):
+            # loose containment check tolerant of list repr spacing
+            joined = " ".join(errs)
+            if str(lo_hi[0]) not in joined or "between" not in joined:
+                failures.append(f"validate_stress_checks rejected between={lo_hi} but "
+                                f"the error doesn't name the offending range: {errs}")
+
+    # --- a real non-empty range must still be ACCEPTED (pin both directions) --------
+    for lo_hi in ([1, 2], [2, 4], [9000, 10000], [40, 120]):
+        checked += 1
+        checks = {"s": {"rows_any": {"field": "trigger_turn", "between": lo_hi}}}
+        errs = validate_stress_checks(checks, strata=["s"])
+        if errs:
+            failures.append(f"validate_stress_checks wrongly rejected a valid "
+                            f"non-empty between={lo_hi}: {errs}")
+
+    # --- malformed `between` (not a 2-number list) is rejected, not crashed ---------
+    for bad in ([1], [1, 2, 3], ["a", "b"], "1,2", None, [True, 2]):
+        checked += 1
+        checks = {"s": {"rows_any": {"field": "trigger_turn", "between": bad}}}
+        try:
+            errs = validate_stress_checks(checks, strata=["s"])
+        except Exception as exc:
+            failures.append(f"validate_stress_checks must not RAISE on malformed "
+                            f"between={bad!r}: {exc}")
+            continue
+        if not errs:
+            failures.append(f"validate_stress_checks must reject malformed "
+                            f"between={bad!r}, got no errors")
+
+    # --- every shipped domain package's real between usages stay valid (additive) ---
+    for slug in ("lifestyle", "cardiac-rehab", "nutrition-logger"):
+        checked += 1
+        dom = load_domain(slug)
+        errs = validate_stress_checks(dom.get("stress_checks") or {},
+                                      strata=dom.get("strata"))
+        if errs:
+            failures.append(f"{slug}: validate_stress_checks now rejects its own "
+                            f"shipped stress_checks (must stay additive): {errs}")
+
     return checked, failures
 
 

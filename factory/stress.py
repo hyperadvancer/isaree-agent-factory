@@ -159,6 +159,20 @@ def _validate_predicate(predicate) -> list:
             errs.append("rows_any.contains needs a fields list to search")
         elif "field" in spec and "between" not in spec and not {"cmp", "value"} <= set(spec):
             errs.append("rows_any.field needs either between or cmp+value")
+        if isinstance(spec, dict) and "between" in spec:
+            b = spec["between"]
+            if (not isinstance(b, (list, tuple)) or len(b) != 2
+                    or not all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in b)):
+                errs.append("rows_any.between needs exactly [lo, hi], both numbers")
+            elif b[0] >= b[1]:
+                errs.append(
+                    f"rows_any.between {list(b)!r} is EMPTY under half-open [lo, hi) "
+                    "semantics (lo <= x < hi), so it can never match ANY value -- "
+                    "found live 2026-08-03 authoring nutrition-logger's domain.json, "
+                    "where [1, 1] (meant as 'equals 1') made two strata generate 0 "
+                    "personas each after ~72 attempts, because the check itself was "
+                    "unsatisfiable, not the generator. Use [X, X+1] to mean 'equals X'."
+                )
     if "quant_ge" in predicate:
         spec = predicate["quant_ge"]
         if not (isinstance(spec, dict) and spec.get("key") is not None
