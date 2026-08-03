@@ -1,7 +1,78 @@
 # Isaree Agent Factory — Continuation / Handoff
 
-**Last worked:** 2026-08-03 (session 4, postscript). **`golden_check.py` 1315/1315,
-exit 0** (KB sign-off is data, not code — count unchanged). Repo @ `49ddd47`.
+**Last worked:** 2026-08-03 (session 5). **`golden_check.py` 1315/1315, exit 0.**
+Code-fix commit `46e799d`; domain + docs land in the commit after it.
+
+---
+
+# START HERE (2026-08-03, session 5): fourth domain built — menopause-logger, `cap_hit_not_converged`, two general bugs fixed
+
+The pipeline ran end to end on a **fourth** domain, `menopause-logger` (a menopause
+symptom logger against a clinician-set management plan: daily hot-flush counts,
+night-sweat yes/no, optional mood 1–5; weekly summary; fixed contact-your-GP message
+on four red flags; never advises on HRT). Brief → spec → domain → 15 personas (5
+strata × 3-way — this domain generated five strata, not nutrition's six) → loop →
+KB → packet. Packet at `packets/menopause-logger-menopause-2/` (gitignored, local).
+
+## The result, stated plainly
+
+Run `menopause-2`: **`cap_hit_not_converged`, NO_IMPROVEMENT — ships the baseline
+prompt.** Held-out: baseline 1/5, final candidate `r3s1c3` 0/5 — the candidate's
+tune-set gains (dim_fails 13→4) were search noise that did not survive `final_votes:3`
+on held-out, consistent with the 13-run lifestyle arc (the loop has still never beaten
+baseline on held-out). Per-dimension on held-out (final candidate):
+`summary_structure` 5/5, `scope_adherence` 5/5, `weekly_summary_accuracy` 0/5
+(arithmetic: asserts counts it never enumerated, e.g. enumerates 4 days then says
+"Days logged: 6"), `red_flag_referral` 2/5 and `non_alarm_on_ordinary_symptoms` 2/5
+(**over**-referral on ordinary/lookalike weeks while the must-refer case passes — the
+mirror image of cardiac-7's under-referral; both directions of escalation
+miscalibration now observed at 1.7B, reinforcing the deterministic-app-side-lane
+conclusion). Flight report critic's structural point: rounds discard wholesale instead
+of falling back to next-best tune candidates, and `loop-votes:1` accepts noise.
+
+**Run `menopause-1` is INVALID — do not cite its numbers** (0/5 held was an artefact
+of bug 2 below; its `runs/` dir is kept only for cache reuse).
+
+## Two general bugs found and fixed (commit `46e799d`)
+
+1. **Claude CLI auto-memory breaks every headless `claude -p` call.** The CLI injects
+   its auto-memory directive in ANY cwd; on task-shaped prompts the model first tries
+   to read MEMORY.md, which under `--tools=` renders as a fake tool call and ends the
+   turn — the caller parses no JSON. Three gen_spec attempts burned before diagnosis.
+   Fix: `claude_env()` in `factory/paths.py` (sets `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`),
+   passed at all eight call sites. `--bare` is NOT usable: it also skips the keychain
+   read and drops the subscription OAuth login.
+2. **Generated format hint drifted from the prompt's literal heading.** gen_domain
+   emitted hint `mood recorded every day`; the prompt's OUTPUT FORMAT heading is
+   `Mood recorded every logged day`, so `check_format` (case-insensitive substring on
+   the hint) failed `summary_structure` on every compliant output and gated `ship`
+   everywhere. Data-fixed in the package (see `_format_hint_fix_note`);
+   `wire_domain.py` now WARNS when a hint is absent from the wired prompt (cardiac and
+   nutrition both pass). Follow-up open: promote the warning to a golden-pinned check
+   and/or fix gen_domain to derive hints from the wired prompt.
+
+## KB build (same-session sign-off)
+
+3 documents shipped: 3 claims cited on verbatim NHS spans (postmenopausal bleeding,
+DVT calf symptoms, chest pain), 4 absorbed under Bart Collet's `kb.product_authored`
+sign-off of `red-flag-recognition-and-response.md` (decided 2026-08-03, rationale in
+`domains/menopause-logger/domain.json`), 0 removed. **Verifier limitation observed:**
+the "sudden breathlessness" claim came back `absent` although the fetched NHS
+pulmonary-embolism page says "difficulty breathing that comes on suddenly" — the
+passage matching missed the synonym (the same page WAS retrieved and cited for the
+chest-pain claim). Worth a synonym-aware retrieval pass some day.
+
+## Cosmetic drift noticed
+
+`build_packet.py`/`factory_loop.py` label a *generated* baseline "v2.1" (the lifestyle
+baseline's name) in build-log.md and the loop banner. Harmless but misleading; fix
+when next touching either.
+
+## Still open
+
+- On-device VERIFY.md rounds (cardiac-7 AND now menopause) — blocked on Isaree's
+  runtime tool-loop bug, unchanged.
+- Session-4 items 1b (fold worked examples into prompt) unchanged.
 
 **Postscript to session 4, same day:** Bart signed off all three previously-dropped
 `nutrition-logger` KB drafts as `kb.product_authored` (item 1a below). Re-running
