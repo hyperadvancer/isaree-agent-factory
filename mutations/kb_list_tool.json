@@ -2,8 +2,8 @@
   {
     "label": "the zero-arg tool is declared by DEFAULT, changing every stored retrieval run",
     "file": "factory/retrieval.py",
-    "old": "    if KB_LIST_TOOL_ON:\n        return [READ_DOCUMENT_TOOL, KB_LIST_TOOL], (\"read_document\", \"kb_list\")\n    return [READ_DOCUMENT_TOOL], (\"read_document\",)",
-    "new": "    return [READ_DOCUMENT_TOOL, KB_LIST_TOOL], (\"read_document\", \"kb_list\")"
+    "old": "    if kb_list_on:\n        list_tool = KB_LIST_TOOL",
+    "new": "    if True:\n        list_tool = KB_LIST_TOOL"
   },
   {
     "label": "the parser accepts kb_list even when the twin never declared it (phantom call)",
