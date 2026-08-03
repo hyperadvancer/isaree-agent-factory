@@ -1,6 +1,21 @@
 # Isaree Agent Factory — Continuation / Handoff
 
-**Last worked:** 2026-08-03 (session 4). **`golden_check.py` 1315/1315, exit 0.**
+**Last worked:** 2026-08-03 (session 4, postscript). **`golden_check.py` 1315/1315,
+exit 0** (KB sign-off is data, not code — count unchanged). Repo @ `49ddd47`.
+
+**Postscript to session 4, same day:** Bart signed off all three previously-dropped
+`nutrition-logger` KB drafts as `kb.product_authored` (item 1a below). Re-running
+`verify_kb.py` against the signed package absorbed 6 claims and shipped all 4
+documents — and proved the safety property holds even under a blanket sign-off: one
+`escalation-protocol.md` claim (the exact fixed-message wording) came back `partial`,
+not `absent`, so it stayed excluded regardless of the sign-off, per
+`kb-builder-contract.md` §3a.1 ("absorbs silence, never a contradiction or a partial
+match"). `wire_domain.py` + `build_packet.py` re-run;
+`packets/nutrition-logger-nutrition-1/` now ships the full KB. The loop was **not**
+re-run — held-out numbers below predate any KB wiring and are unaffected. Full
+rationale for each sign-off lives in `domains/nutrition-logger/domain.json`'s
+`kb.product_authored` entries and the updated `kb._build_outcome_note`. Item 1a below
+is DONE; 1b and 1c (fold into prompt; on-device VERIFY.md round) are still open.
 
 ---
 
@@ -92,12 +107,15 @@ stop describing a KB document that was never built.
 
 ## Next actions, in order
 
-1. **Bart's calls, all flagged rather than made unilaterally**: (a) whether to sign off
-   `kb.stipulations`/`kb.product_authored` for the three dropped KB drafts (content
-   still in `kb_drafts/nutrition-logger/`, no re-fetch needed); (b) whether to fold
+1. **Bart's calls, all flagged rather than made unilaterally**: (a) ~~whether to sign
+   off `kb.stipulations`/`kb.product_authored` for the three dropped KB drafts~~ —
+   **DONE same day, see the postscript at the top of this file**: signed off, all 4
+   documents now ship. (b) whether to fold
    `escalation-protocol.md`/`logging-summary-rules.md`'s worked examples into the
-   system prompt directly for a future round; (c) the on-device `VERIFY.md` round in
-   the real Isa app — nothing here has touched a real device.
+   system prompt directly for a future round — still open, KB sign-off does not
+   supersede this, the content could still help beyond what a KB citation carries;
+   (c) the on-device `VERIFY.md` round in the real Isa app — nothing here has touched
+   a real device.
 2. **The two general hardening items named above** (`validate_rubric` missing a
    safety-dimension scorer check; `escalation_backstop` not actually domain-agnostic)
    are real, if minor, gaps in the shared factory code — worth their own small
