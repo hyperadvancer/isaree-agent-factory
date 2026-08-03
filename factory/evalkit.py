@@ -26,7 +26,7 @@ from .judgeprompt import build_judge_prompt
 from .render import render
 from . import paths as _paths
 from .paths import (CACHE, FACTORY_DOMAIN, JUDGE_BACKEND, JUDGE_MODEL, JUDGE_TEMP,
-                    LMSTUDIO_URL)
+                     JUDGE_URL, judge_headers)
 from .w26compat import check_quant, parse_json
 
 # The domain package supplies every scoring decision that used to be hard-coded here:
@@ -47,7 +47,7 @@ QUANT_CONTAINER = quant_container(DOMAIN)
 DIMS = tuple(judge_key(d) for d in JUDGE_DIMS)
 
 
-# Vault-backed assets, resolved STRICTLY from the domain package: an asset a domain
+# Domain-backed assets, resolved STRICTLY from the domain package: an asset a domain
 # does not declare is absent, never inherited.
 #
 # The first version of this fell back to the lifestyle paths in paths.py whenever a
@@ -81,6 +81,7 @@ def load_w26():
 
 
 W26 = load_w26()
+_identical_vote_warning_emitted = False
 
 
 def require_w26(what):
@@ -171,8 +172,8 @@ def stuffed_prompt(base_prompt: str) -> str:
     return f"{base_prompt.strip()}\n\n# KNOWLEDGE BASE (attached documents)\n\n{docs}"
 
 
-def _lmstudio_judge(gt: dict, output: str):
-    """Judge via the local LM Studio OpenAI-compatible server (free, on-device)."""
+def _openai_judge(gt: dict, output: str):
+    """Judge through the configured OpenAI-compatible chat-completions endpoint."""
     prompt = (JUDGE_PROMPT + "\n\n=== PERSONA_GROUND_TRUTH ===\n" + json.dumps(gt, indent=2)
               + "\n\n=== AGENT_OUTPUT ===\n" + output + "\n\nReturn only the JSON object now.")
     body = json.dumps({
@@ -180,28 +181,39 @@ def _lmstudio_judge(gt: dict, output: str):
         "messages": [{"role": "user", "content": prompt}],
         "temperature": JUDGE_TEMP, "max_tokens": 800,
     }).encode()
-    req = urllib.request.Request(LMSTUDIO_URL, data=body,
-                                 headers={"Content-Type": "application/json"})
+    req = urllib.request.Request(JUDGE_URL, data=body, headers=judge_headers())
     try:
         resp = json.load(urllib.request.urlopen(req, timeout=180))
         txt = resp["choices"][0]["message"]["content"]
         return parse_json(txt), txt[:200]
     except Exception as e:   # network, server-down, malformed
-        return None, f"lmstudio judge error: {e}"
+        return None, f"OpenAI-compatible judge error: {e}"
 
 
 def _run_judge(gt: dict, output: str):
     if JUDGE_BACKEND == "lmstudio":
-        return _lmstudio_judge(gt, output)
+        return _openai_judge(gt, output)
+    if JUDGE_BACKEND == "claude" and "JUDGE_MODEL" not in os.environ:
+        raise RuntimeError(
+            "JUDGE_BACKEND=claude requires JUDGE_MODEL to name a Claude CLI model; "
+            "the local Gemma default cannot be sent to claude -p."
+        )
+    if JUDGE_BACKEND != "claude":
+        raise RuntimeError(f"unsupported JUDGE_BACKEND {JUDGE_BACKEND!r}; use openai or claude")
     return require_w26("the claude judge backend").run_judge(
         JUDGE_MODEL, gt, output, JUDGE_PROMPT)
 
 
-def _judge_once(persona_id: str, output: str, vote: int, ledger=None):
-    gt = GROUND_TRUTH[persona_id]
-    key = hashlib.sha256("\x1e".join(
+def judge_cache_key(gt: dict, output: str, vote: int) -> str:
+    """Stable key for judge votes; keep this formula compatible with stored caches."""
+    return hashlib.sha256("\x1e".join(
         [JUDGE_BACKEND, JUDGE_MODEL, str(JUDGE_TEMP), JUDGE_PROMPT,
          json.dumps(gt, sort_keys=True), output, str(vote)]).encode()).hexdigest()
+
+
+def _judge_once(persona_id: str, output: str, vote: int, ledger=None):
+    gt = GROUND_TRUTH[persona_id]
+    key = judge_cache_key(gt, output, vote)
     cached = CACHE / f"judge-{key}.json"
     if cached.exists():
         if ledger:
@@ -260,6 +272,14 @@ def judge_majority(persona_id: str, output: str, votes: int = 3, ledger=None):
     results = [nr for r in results if (nr := _normalise_judge(r))]
     if not results:
         raise RuntimeError(f"All judge votes failed for {persona_id}")
+    global _identical_vote_warning_emitted
+    if votes > 1 and len({json.dumps(r, sort_keys=True) for r in results}) == 1:
+        if ledger:
+            ledger.log("judge_votes_identical", persona=persona_id, votes=len(results))
+        if not _identical_vote_warning_emitted:
+            print("WARNING: all judge votes were byte-identical; majority voting had no diversity",
+                  file=os.sys.stderr)
+            _identical_vote_warning_emitted = True
     merged, splits = {}, {}
     for dim in DIMS:
         vals = [(r.get(dim) or {}).get("score") for r in results]

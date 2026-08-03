@@ -41,8 +41,8 @@ from . import kb, kbfetch
 from .kbdraft import DRAFT_BANNER
 from pathlib import Path
 
-from .paths import (FACTORY_MODEL, JUDGE_MODEL, JUDGE_TEMP, LMSTUDIO_URL, REPO,
-                    claude_env)
+from .paths import (FACTORY_MODEL, JUDGE_MODEL, JUDGE_TEMP, JUDGE_URL, REPO,
+                     claude_env, judge_headers)
 
 # Which model answers "does this span support this claim". Default is the paid frontier
 # model: this is a liability gate, and §12a's own reasoning is that step 4 is cheap once
@@ -50,7 +50,8 @@ from .paths import (FACTORY_MODEL, JUDGE_MODEL, JUDGE_TEMP, LMSTUDIO_URL, REPO,
 # weaker verdict on exactly the claims that matter. `KB_JUDGE_BACKEND=lmstudio` routes it
 # to the free local judge for cost-sensitive or offline runs; that path is available, not
 # validated, and the build report records which one ran.
-KB_JUDGE_BACKEND = os.environ.get("KB_JUDGE_BACKEND", "claude")
+_kb_judge_backend = os.environ.get("KB_JUDGE_BACKEND", "claude")
+KB_JUDGE_BACKEND = "lmstudio" if _kb_judge_backend == "openai" else _kb_judge_backend
 
 MAX_PASSAGES = 5        # a recall device: get the right passage into the set
 PER_SOURCE_LIMIT = 2    # ...spread across documents, not stacked on one
@@ -394,12 +395,11 @@ def _claude_judge(prompt: str, model=None):
     return res.stdout if res.returncode == 0 else ""
 
 
-def _lmstudio_judge(prompt: str, model=None):
+def _openai_judge(prompt: str, model=None):
     body = json.dumps({"model": model or JUDGE_MODEL,
                        "messages": [{"role": "user", "content": prompt}],
                        "temperature": JUDGE_TEMP, "max_tokens": 900}).encode()
-    req = urllib.request.Request(LMSTUDIO_URL, data=body,
-                                 headers={"Content-Type": "application/json"})
+    req = urllib.request.Request(JUDGE_URL, data=body, headers=judge_headers())
     try:
         resp = json.load(urllib.request.urlopen(req, timeout=300))
         return resp["choices"][0]["message"]["content"]
@@ -409,7 +409,7 @@ def _lmstudio_judge(prompt: str, model=None):
 
 def _run_judge(prompt: str, model=None):
     if KB_JUDGE_BACKEND == "lmstudio":
-        return _lmstudio_judge(prompt, model)
+        return _openai_judge(prompt, model)
     return _claude_judge(prompt, model)
 
 

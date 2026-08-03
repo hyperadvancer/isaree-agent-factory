@@ -36,7 +36,7 @@ import urllib.request
 from .derive import derive
 from .domain import input_mode, load_domain, quant_container, validate_rows
 from .datagen import split_for
-from .paths import FACTORY_DOMAIN, JUDGE_MODEL, LMSTUDIO_URL
+from .paths import FACTORY_DOMAIN, JUDGE_MODEL, JUDGE_URL, judge_headers
 from .stress import stresses
 
 DOMAIN = load_domain(FACTORY_DOMAIN)
@@ -49,7 +49,7 @@ def _chat(prompt, temp, max_tokens=1600):
         "model": JUDGE_MODEL, "messages": [{"role": "user", "content": prompt}],
         "temperature": temp, "max_tokens": max_tokens,
     }).encode()
-    req = urllib.request.Request(LMSTUDIO_URL, data=body, headers={"Content-Type": "application/json"})
+    req = urllib.request.Request(JUDGE_URL, data=body, headers=judge_headers())
     resp = json.load(urllib.request.urlopen(req, timeout=240))
     return resp["choices"][0]["message"]["content"]
 

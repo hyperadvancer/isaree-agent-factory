@@ -34,7 +34,7 @@ from factory.domain import baseline_source as domain_baseline_source
 from factory.ledger import Ledger
 from factory.optimiser import apply_edits, propose
 from factory.paths import (DEVICE_FAITHFUL, FACTORY_DOMAIN, FACTORY_MODEL,
-                           KB_LIST_TOOL_ON, RUNS, SHIPPED_MODEL)
+                            JUDGE_URL, KB_LIST_TOOL_ON, RUNS, SHIPPED_MODEL)
 
 # KB + base prompt come from the DOMAIN package (evalkit resolves them, defaulting to
 # the lifestyle vault paths), so a new domain points at its own assets.
@@ -310,7 +310,8 @@ def main():
                held_out=held, split_mode=split_mode,
                rounds_cap=rounds, votes=votes, final_votes=final_votes,
                candidates_per_call=n_candidates, samples_per_round=samples,
-               judge_backend=evalkit.JUDGE_BACKEND, judge_model=evalkit.JUDGE_MODEL,
+                judge_backend=evalkit.JUDGE_BACKEND, judge_model=evalkit.JUDGE_MODEL,
+                judge_url=JUDGE_URL,
                kb_mode=args.kb_mode, edits_scope="prompt-only",
                prompt_override=args.prompt_override,
                persona_set=evalkit.PERSONA_SET, baseline_source=baseline_source,
@@ -529,6 +530,8 @@ def main():
         # personas entirely), and silence would look like agreement. Same reasoning
         # that added persona_set on 2026-07-28.
         "domain": evalkit.DOMAIN.get("domain", FACTORY_DOMAIN),
+        "judge": f"{evalkit.JUDGE_BACKEND}:{evalkit.JUDGE_MODEL}",
+        "judge_url": JUDGE_URL,
         "persona_set": evalkit.PERSONA_SET,
         # The FIFTH comparability key, and it exists because of a self-inflicted wound:
         # the first §15d run (kblist-1) was launched with FACTORY_KB_LIST=1 and recorded

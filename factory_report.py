@@ -13,6 +13,7 @@ import argparse
 import json
 import subprocess
 import sys
+from urllib.parse import urlparse
 
 from factory.domain import dim_keys, load_domain
 from factory.ledger import read_ledger
@@ -126,7 +127,14 @@ def cost_table(records):
     n = lambda ev: sum(1 for r in records if r["event"] == ev)
     wall = (records[-1]["ts"] - records[0]["ts"]) / 60 if len(records) > 1 else 0
     start = next((r for r in records if r["event"] == "run_start"), {})
-    judge_local = start.get("judge_backend") == "lmstudio"
+    judge_backend = start.get("judge_backend")
+    judge_host = urlparse(start.get("judge_url", "")).hostname
+    if judge_backend == "claude":
+        judge_cost = "API, paid"
+    elif judge_host in {"localhost", "127.0.0.1", "::1"}:
+        judge_cost = "local/free"
+    else:
+        judge_cost = "remote endpoint"
     # kb_mode="stuff" logs twin_generate/twin_cache_hit (Twin.generate); "retrieval"
     # logs twin_conv_generate/twin_conv_cache_hit (Twin.generate_conversation) —
     # separate event names by design (contract §8), summed here so the cost table
@@ -134,7 +142,7 @@ def cost_table(records):
     return {
         "twin generations (local, free)": n("twin_generate") + n("twin_conv_generate"),
         "twin cache hits": n("twin_cache_hit") + n("twin_conv_cache_hit"),
-        f"judge calls ({'local/free' if judge_local else 'API'})": n("judge_call"),
+        f"judge calls ({judge_cost})": n("judge_call"),
         "judge cache hits": n("judge_cache_hit"), "judge failures": n("judge_failed"),
         "optimiser calls (Sonnet, paid)": n("optimiser_call"),
         "carried-forward evals": n("carry_forward"), "wall-clock (min)": round(wall, 1),
