@@ -1,11 +1,10 @@
 """Scoring: every dimension of the active DOMAIN package, majority-vote judging,
 and a single flat evaluate() row.
 
-The canonical W26 eval kit still lives in the vault, is read-only, and is
-golden-pinned — but it is now OPTIONAL rather than an import-time dependency. Its
+The canonical lifestyle eval kit is vendored, read-only and checksum-pinned. Its
 domain-agnostic helpers (check_quant, parse_json) come from w26compat, pinned equal
 to the originals; its lifestyle-specific parts (safety_backstop, the claude judge
-backend) resolve it lazily via require_w26. A brand-new brief has no vault eval kit
+backend) resolve it lazily via require_w26. A brand-new brief has no reference eval kit
 at all, and must still be able to import and run (contract §13).
 """
 import hashlib
@@ -42,7 +41,7 @@ JUDGE_DIMS = judge_dims(DOMAIN)
 # The single ground-truth key holding derived objective values. For lifestyle this
 # is "quant_facts", exactly what the objective dimension already named.
 QUANT_CONTAINER = quant_container(DOMAIN)
-# Judge JSON keys, which are NOT the row keys: the canonical vault judge prompt says
+# Judge JSON keys, which are NOT the row keys: the canonical reference judge prompt says
 # pattern_recall / nudge_quality where the row says pattern / nudge.
 DIMS = tuple(judge_key(d) for d in JUDGE_DIMS)
 
@@ -58,14 +57,14 @@ DIMS = tuple(judge_key(d) for d in JUDGE_DIMS)
 # imported, which reported `W26 loaded: True` and three lifestyle KB documents.
 # Lifestyle is unaffected because domains/lifestyle declares all four explicitly.
 _ASSETS = resolve_assets(DOMAIN)
-EVAL_DIR = _ASSETS.get("eval_dir")            # None => no vault eval kit for this domain
+EVAL_DIR = _ASSETS.get("eval_dir")            # None => no reference eval kit for this domain
 KB_PATHS = _ASSETS.get("kb") or []            # empty => nothing to stuff or retrieve
 PROMPT_PATH = _ASSETS.get("prompt")           # None => the caller must pass --prompt-override
 PERSONAS_NOTE = _ASSETS.get("personas_note")  # None => this domain runs from a generated set
 
 
 def load_w26():
-    """The canonical vault scorer, or None when this domain has no eval kit.
+    """The canonical reference scorer, or None when this domain has no eval kit.
 
     Returning None rather than raising is deliberate: only the lifestyle-specific
     entry points need it (`safety_backstop` via an opt-in domain backstop, and
@@ -87,14 +86,14 @@ _identical_vote_warning_emitted = False
 def require_w26(what):
     if W26 is None:
         raise RuntimeError(
-            f"{what} needs the vault eval kit, but domain '{FACTORY_DOMAIN}' declares "
+            f"{what} needs the reference eval kit, but domain '{FACTORY_DOMAIN}' declares "
             f"no readable assets.eval_dir (looked in {EVAL_DIR}). It is lifestyle-only "
             "machinery; a new domain should not be reaching it.")
     return W26
 
 
 def _load_judge_prompt():
-    """A domain may pin a verbatim judge prompt; lifestyle pins the canonical vault
+    """A domain may pin a verbatim judge prompt; lifestyle pins the canonical reference
     file, so run 1's judging is untouched and stays comparable. Only a domain that
     declares none gets the generic builder -- see judgeprompt.py's caveat."""
     path = resolve_assets(DOMAIN).get("judge_prompt")

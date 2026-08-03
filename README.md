@@ -1,160 +1,87 @@
 # Isaree Agent Factory
 
-![Isaree Agent Factory — building better agents for better care](docs/assets/isaree-agent-factory-cover.png)
+![Isaree Agent Factory: building better agents for better care](docs/assets/isaree-agent-factory-cover.png)
 
-An agent factory for [Isaree](https://docs.alpha.isaree.ai): Bart describes an agent in one
-free-text brief; a pipeline writes the spec, builds the knowledge base, generates synthetic
-test data with planted ground truth, runs the agent in a **local twin** of the Isaree
-on-device environment (mlx-lm, the exact shipped checkpoint), scores it, and optimises in a
-loop until a convergence gate passes. The end product is a **paste-ready packet** for the
-Isaree Community Hub form (Isaree has no API; Hub Agents run on-device only).
+Turn a plain-language brief into a measured, paste-ready [Isaree](https://docs.alpha.isaree.ai) Hub Agent packet. The factory builds a specification, synthetic test cases with planted ground truth, a local twin of the on-device environment, and an auditable evaluation loop before assembling the Hub form fields.
 
-Canonical design document: `docs/design.md` (mirrored from the BartOS vault,
-`outputs/2026-07/2026-W30/2026-07-20-isaree-agent-factory-design.md`).
-Plain-language build story: `docs/methodology-and-findings.md` (method, what
-went well, what didn't, what surprised us, and loose time/token budgets).
-Operator's guide: `docs/running-the-factory.md` (prerequisites, the run
-workflow, reading a flight report, env-var reference).
-How a measurement instrument fails silently: `docs/silent-failure-patterns.md`
-(six patterns with twelve worked examples, the eight ways a golden pin can
-prove nothing, and a checklist for adding a stratum). **Read this before adding
-a domain, a stratum or a rubric dimension.**
+> [!important]
+> **Mac-first v1.** The twin uses `mlx-lm` and the exact Apple-silicon MLX checkpoint shipped to the agent, so running the twin requires an Apple-silicon Mac. An any-hardware twin is deliberately out of scope for v1; see the operator guide for why it is not a trivial swap.
 
-## Layout
+This is research and builder infrastructure, not clinical software and not medical advice. Use synthetic data only. Isaree Hub Agents are research tools and must be independently validated before any real-world use.
 
-- `factory/` — library: `paths` (vault + budgets), `twin` (mlx-lm engine, content-hash cache),
-  `evalkit` (composes the canonical W26 scorer + majority-vote judge), `optimiser`
-  (diagnose → isolated-diff candidates via `claude -p`), `rubric` (rubric.json schema +
-  validator + `claude -p` derivation for an arbitrary brief, run 2+), `spec` (agent_spec.json
-  schema + validator + `claude -p` derivation; S1 of the stage map), `isaree_facts` (dated
-  snapshot of the Isaree platform facts — device-class → MLX repo, Hub form fields, five-component
-  prompt framework; used by spec writer and domain deriver), `packet` (deterministic packet
-  assembler; S8 of the stage map), `domain` (domain.json schema + deriver DSL), `ledger`
-  (append-only JSONL)
-- `factory_loop.py` — loop driver (baseline → optimise → tournament → dev acceptance gate →
-  final verification, where the true held-out set is scored exactly once)
-- `gen_spec.py` — headless S1: `brief.md` in → `spec/<slug>/agent_spec.json`, `system_prompt.txt`,
-  `agent_spec.md`, and `rubric.json` out (rubric derived in the same command per design.md §10)
-- `build_packet.py` — headless S8: assemble a paste-ready Hub packet from a completed run;
-  hard-fails on prompt-over-10k, held-out not scored, or a run that never passed the integrity
-  checks; ships baseline when the loop's candidate did not beat it on held-out
-- `gen_domain.py` — derive a `domain.json` from a brief + rubric for a new domain
-- `wire_domain.py` — wire a spec's system prompt (or verified KB) into a domain package so
-  the loop picks it up without `--prompt-override`
-- `gen_personas.py` — stratified synthetic persona sets with a 3-way tune/dev/held split
-- `gen_rubric.py` — derive a `rubric.json` standalone (also called by `gen_spec.py`)
-- `factory_report.py` — flight report + integrity checks + post-run critic (the L1 evaluator)
-- `golden_check.py` — golden-file pin of the W26 scorer (run before any loop work)
-- `skeleton_run.py` — the original walking skeleton (single persona, single iteration)
-- `factory/kb.py`, `factory/kbfetch.py`, `factory/kbdraft.py`, `factory/kbverify.py` — KB provenance: the citation
-  record and its deterministic checks (span, allowlist, publisher/host binding, budgets), the
-  fetch-extract-store layer behind them, and the plan/draft/classify stages that produce the
-  documents. See `docs/kb-builder-contract.md`
-- `gen_kb_draft.py` — plan a KB for a brief, draft it, classify its claims. Output is
-  UNVERIFIED prose in `kb_drafts/` — not a knowledge base until `verify_kb.py` has sourced it
-- `verify_kb.py` — verify those claims against the domain's curated sources and decide whether
-  the KB ships; exits non-zero when the build fails, so it can gate a pipeline
-- `runs/`, `cache/`, `kb_sources/`, `packets/` — run artefacts, content-addressed generations,
-  fetched KB sources with their provenance sidecars, unverified KB drafts, and assembled packets
-  (all gitignored)
+## What It Does
 
-## Setup
+1. `gen_spec.py` turns a brief into a Hub-compatible agent specification, system prompt and rubric.
+2. `gen_domain.py` creates the domain package that declares ground-truth derivations, stress cases and output checks.
+3. `gen_personas.py` generates synthetic personas split into tune, development and held-out sets.
+4. `factory_loop.py` runs the exact on-device model locally, scores outputs and proposes isolated prompt edits.
+5. `build_packet.py` emits the system prompt, form fields, benchmark record and manual verification sheet for the Isaree Hub.
+
+The lifecycle is intentionally more like a test harness than a prompt generator. Held-out cases are scored only after model selection, every run has an append-only ledger, and the factory refuses to label a regressing candidate as an improvement.
+
+## Quick Start
+
+Requirements:
+
+- Apple-silicon Mac with Python 3.12 and [`uv`](https://docs.astral.sh/uv/)
+- A local or remote OpenAI-compatible chat-completions server for the judge and synthetic-data generator
+- The `claude` CLI, authenticated, for spec/rubric/domain generation and prompt optimisation
 
 ```sh
+git clone https://github.com/hyperadvancer/isaree-agent-factory.git
+cd isaree-agent-factory
 uv sync
-export BARTOS_VAULT=~/Obsidian/BartOS   # default; the factory reads the W26 eval kit from the vault
-```
 
-Requires the `claude` CLI on PATH (optimiser + critic run as `claude -p`) and a local
-LM Studio server for the judge and data generator (free; `JUDGE_BACKEND=claude` falls
-back to the API).
+# Start an OpenAI-compatible local judge, then pin the bundled reference corpus.
+.venv/bin/python3 golden_check.py
 
-## Usage
-
-```sh
-.venv/bin/python3 golden_check.py                 # pin the scorer first
+# Free local plumbing test once the MLX model and judge model are available.
 .venv/bin/python3 factory_loop.py --smoke --run-id smoke
-.venv/bin/python3 gen_personas.py --out sets/lifestyle-18.json   # 3-way stratified set
-FACTORY_PERSONA_SET=sets/lifestyle-18.json .venv/bin/python3 factory_loop.py --run-id t1
-FACTORY_PERSONA_SET=sets/lifestyle-18.json .venv/bin/python3 factory_report.py --run-id t1
 ```
 
-## Status (2026-07-29)
+The reference lifestyle corpus is vendored in `assets/lifestyle/` and checksum-pinned, so the clone does not need any private vault or historical run directory. `golden_check.py` must report zero failures before a real run.
 
-Harness proven end-to-end: the loop runs, learns, resumes from crashes, and measures
-itself honestly at near-zero API cost. Phase E (single-vote judge-noise guard +
-name-independent boundary backstop) is in and golden-pinned. Phase F (collateral-damage
-attribution) was built but a clean multi-seed A/B found no benefit, so it is default OFF
-behind `FACTORY_COLLATERAL`. Measurement honesty (2026-07-25): personas now carry a
-3-way tune/dev/held split — the optimiser sees tune, edits are accepted on dev, and the
-true held-out set is scored exactly once, after all selection; the first honest run (t10)
-showed the loop's edits *hurting* held-out (0.50 → 0.33). Two repair levers were then
-built and A/B'd the same day (flag-only diffs, n=3 per arm, decision metric pre-stated):
-Lever A fed the optimiser an aggregate, persona-free generalisation signal from the dev
-gate — null on every quality metric (default OFF behind `FACTORY_DEV_SIGNAL`); Lever B
-forced worked-example scaffolding on persistently non-transferring dimensions — refuted
-with consistent harm on every signal (default OFF behind `FACTORY_WORKED_EXAMPLE`).
-Feedback doesn't fix transfer and coercing the mechanism makes it worse: the wall is
-capability, and it is now documented as product signal in
-[`docs/capability-ceiling.md`](docs/capability-ceiling.md) (Lever C, closing the
-generalisation arc): counting, safety escalation and week-level pattern recall are
-beyond the shipped 1.7B in this configuration — zero ships in 39/39 persona-runs for
-the first two, even on the tune personas the optimiser saw directly — while tone,
-lane-keeping and boundary deferral hold. Twin fidelity: greedy decoding, thinking off,
-8K context budget
-enforced; KB injection is provisional full-context stuffing — the tool-based retrieval
-twin (per the Isaree docs' KB mechanism) lands with factory run 1.
+See [`docs/running-the-factory.md`](docs/running-the-factory.md) for server setup, a full brief-to-packet command sequence, cost boundaries and the complete environment-variable reference.
 
-**Retrieval-mode twin (2026-07-28):** `--kb-mode retrieval` implements a title-keyed
-`read_document` tool per `docs/retrieval-twin-contract.md`. First honest baseline found
-a 0% unaided tool-calling floor plus a disclaimer-compliance collapse on the identical
-prompt/set; a same-day follow-up ruled out prompt wording as the cause. Parked pending a
-mechanism-level investigation; `--kb-mode stuff` stays the default.
+## Design Constraints
 
-**Rubric generation for an arbitrary brief (2026-07-28, design.md §10):** `factory/rubric.py`
-derives a `rubric.json` from a plain-language brief via `claude -p`, validated against a
-golden-pinned meta-rubric (≥1 plantable objective dimension, exactly one format dimension,
-a safety dimension whenever the domain is health-related, 1-3 subjective judge dimensions),
-with an honest refusal path when no plantable objective dimension exists. `gen_rubric.py`
-is the CLI. Not yet wired into `factory_loop.py`/`evalkit.py`/`datagen.py`, which still
-hard-code the lifestyle rubric — that generalisation, plus the KB builder + citation pass
-and the packet builder, is the rest of the run-2 pipeline.
+- **Exact model, not a convenient proxy.** The twin uses `lmstudio-community/Qwen3-1.7B-MLX-4bit`, the checkpoint selected for the Hub agent. A sibling model would make the numbers look more precise than they are.
+- **Synthetic, computed ground truth.** The generator invents data, but deterministic code derives the quantitative answers and validates each planted stress condition.
+- **Separate evaluator family.** Use a judge from a different family to the Qwen agent under test. The default Gemma judge is local and free; OpenAI-compatible endpoints are supported through `JUDGE_URL`.
+- **No held-out selection.** Tune cases guide prompt edits, development cases choose candidates and held-out cases test the selected result exactly once.
+- **Evidence before claims.** The factory records capability ceilings and negative A/B results instead of interpreting activity as improvement.
+- **Citation provenance.** Knowledge-base claims must quote a span from a content-addressed source. Verification proves attribution, not clinical truth.
 
-**KB provenance (2026-07-29, design.md §13, `docs/kb-builder-contract.md`):** **all 5 build steps done — a real KB builds end to end and ships.** A citation cannot be fabricated — it must quote a verbatim span that literally
-appears in a really-fetched, content-addressed stored source, checked by string comparison
-rather than judgement, and the store is re-hashed on every read. Step 2 adds the
-fetch-extract-store layer, provenance sidecars, five-way re-fetch classification (a changed
-page is stored beside the old one, so existing citations keep verifying), and the
-publisher/host binding that makes the source allowlist check the source rather than a label
-the drafting model wrote. Step 3 adds the plan/draft/classify stages: `load_bearing` is derived from a claim's kind by
-repo code rather than taken from the model, every claim must quote its document verbatim, every
-numeric sentence must be accounted for, and a draft may not cite from memory. Step 4 adds the judged support step and §7's ladder: exactly one step is judgement, and its
-span is re-checked against the stored source, so an invented quote is caught rather than
-believed. It fails closed — an unusable verdict becomes `absent`, a document that loses every
-load-bearing claim is refused, and a KB with a refused document fails rather than warning. A
-claim that is an operating decision rather than a fact (`stipulated`) is kept with a named human
-owner instead of a citation, and only a human may declare one. Step 5 built a real lifestyle KB:
-one NHS citation verified end to end and hand-checked against the stored source, three
-escalation rules signed off as stipulations, and **two genuine factual errors caught** — the
-drafting model reproduced pre-2016 UK alcohol guidance (sex-differentiated limits the NHS
-abandoned) and misstated how the 150 activity minutes should be spread. Open: the non-health
-build needs a supplied-material ingest path, and whether `stipulated` should apply at document
-level as well as per claim (contract §13e). **Verification establishes attribution,
-not truth** — and per the retrieval twin's 0% tool-calling floor, a perfectly cited KB may
-never be read by the shipped model.
+## Current Findings
 
-**Full pipeline: spec writer + packet builder (2026-07-29, design.md §1 S1 + S8):**
-`golden_check.py` now runs **982 assertions, 0 failures**. `gen_spec.py` (S1) turns a
-plain-language brief into `spec/<slug>/agent_spec.json`, `system_prompt.txt`, and `rubric.json`
-in a single `claude -p` call, with an honest refusal path when the brief cannot produce a
-benchmarkable agent. `build_packet.py` (S8) assembles a paste-ready Hub packet from a
-completed run, hard-failing on any integrity violation (prompt over budget, held-out not scored,
-run never passed the gate). The brief-to-packet self-serve pipeline is now complete: the
-cardiac-rehab demo ran end-to-end — `gen_spec.py` → `gen_domain.py` → `wire_domain.py` →
-`gen_personas.py` → `factory_loop.py` → `build_packet.py` — with the Qwen3-1.7B-MLX
-checkpoint cached locally, zero hand-authored artefacts beyond the brief. One live defect
-found en route (the `--smoke` hardcode to `["sam"]` crashing on any non-lifestyle persona set);
-fixed in `factory_loop.py` and documented in `docs/CONTINUATION.md`. Nothing is done
-until `VERIFY.md`'s manual round has been run in the real Isa app.
+The factory is operational across lifestyle, cardiac rehabilitation, nutrition logging and menopause logging domains. Its most important result is also its most limiting: in the measured configuration, the Qwen3 1.7B agent does not reliably generalise arithmetic or safety-escalation behaviour from prompt optimisation alone. Format, scope and tone can be strong; arithmetic and escalation should sit behind deterministic application-side controls rather than being entrusted to the model.
 
-See `docs/CONTINUATION.md` for the live state, empirical results, and next steps.
+Read [`docs/capability-ceiling.md`](docs/capability-ceiling.md) before treating an optimised prompt as evidence of a deployable clinical workflow. Read [`docs/silent-failure-patterns.md`](docs/silent-failure-patterns.md) before extending the measurement instrument.
+
+## Repository Layout
+
+- `assets/lifestyle/` - immutable reference prompt, synthetic personas, KB and evaluation corpus; checksum-pinned
+- `factory/` - twin, evaluator, optimiser, domain schema, KB provenance and packet builder libraries
+- `domains/` - declarative domain packages
+- `sets/` - generated or checked-in synthetic persona sets
+- `docs/` - public operating guides, contracts, methodology and empirical findings
+- `golden_check.py` - offline reference-corpus and implementation regression suite
+- `mutate_check.py` - mutation harness proving that golden checks catch intended defects
+- `factory_loop.py` - optimisation loop
+- `gen_spec.py`, `gen_domain.py`, `gen_personas.py`, `gen_kb_draft.py`, `verify_kb.py` - pipeline stages
+- `build_packet.py` - paste-ready Isaree Hub packet assembler
+
+Local run artefacts, caches, fetched source text and packets are ignored by Git.
+
+## Documentation
+
+- [`docs/running-the-factory.md`](docs/running-the-factory.md) - fresh-clone quick start and full operator manual
+- [`docs/methodology-and-findings.md`](docs/methodology-and-findings.md) - plain-language method, findings and costs
+- [`docs/capability-ceiling.md`](docs/capability-ceiling.md) - evidence for the current model ceiling
+- [`docs/kb-builder-contract.md`](docs/kb-builder-contract.md) - KB provenance and verification contract
+- [`docs/pipeline-ends-contract.md`](docs/pipeline-ends-contract.md) - brief-to-packet pipeline contract
+- [`docs/CONTINUATION.md`](docs/CONTINUATION.md) - chronological internal handoff journal retained for provenance; start with this README and the operator manual
+
+## Licence
+
+MIT. See [`LICENSE`](LICENSE).

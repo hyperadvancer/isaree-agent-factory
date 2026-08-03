@@ -377,7 +377,7 @@ def judge_dims(domain: dict) -> list:
 
 def judge_key(dim: dict) -> str:
     """The key this dimension takes in the judge's JSON. Defaults to the rubric key;
-    lifestyle overrides it because the canonical vault judge prompt says
+    lifestyle overrides it because the canonical reference judge prompt says
     pattern_recall / nudge_quality where the row says pattern / nudge."""
     return dim.get("judge_key") or dim["key"]
 

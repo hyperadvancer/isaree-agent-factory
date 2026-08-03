@@ -1,5 +1,10 @@
 # Isaree Agent Factory — Continuation / Handoff
 
+> **Public provenance note:** this is a chronological internal handoff journal retained
+> as a research record. External builders should start with the repository README and
+> [`running-the-factory.md`](running-the-factory.md); historical entries below may refer
+> to superseded local paths, experimental states and dated assertion counts.
+
 **Last worked:** 2026-08-03 (session 5). **`golden_check.py` 1315/1315, exit 0.**
 Code-fix commit `46e799d`; domain + docs land in the commit after it.
 
@@ -1389,16 +1394,15 @@ round in the real app. Nothing is auto-published.
 - **Twin (agent-under-test):** local mlx-lm, the EXACT shipped repo (`lmstudio-community/Qwen3-1.7B-MLX-4bit`). Greedy, thinking off, 8K context enforced. Content-hash cached.
 - **Judge + data generator:** local LM Studio Gemma (`gemma-4-26b-a4b-it`, different family from the Qwen agent → no self-preference). **Free.** Judge fan-out is the cost bomb; keeping it local is why a full run is ~2% of plan, not ~90%.
 - **Optimiser + critic:** Sonnet via `claude -p` (`FACTORY_MODEL`). ~3–6 calls/run — the only paid part.
-- Env overrides: `JUDGE_BACKEND` (lmstudio|claude), `JUDGE_MODEL`, `FACTORY_MODEL`, `FACTORY_PERSONA_SET`, `BARTOS_VAULT`.
+- Env overrides: `JUDGE_BACKEND` (`openai`/`lmstudio`|`claude`), `JUDGE_URL`, `JUDGE_MODEL`, `FACTORY_MODEL`, `FACTORY_PERSONA_SET`; `BARTOS_VAULT` is maintainer-only for explicitly vault-rooted domains.
 
 ## How to run
 
 ```sh
-cd ~/gits/isaree-agent-factory && uv sync
-export BARTOS_VAULT=~/Obsidian/BartOS          # reads the W26 eval kit from the vault
-.venv/bin/python3 golden_check.py              # ALWAYS run first — 982/982 as of 2026-07-29
+uv sync
+.venv/bin/python3 golden_check.py              # ALWAYS run first; see the current count in the output
 
-# a run on the canonical 6-persona vault set (legacy 2-way: gate falls back to held):
+# a run on the canonical 6-persona reference set (legacy 2-way: gate falls back to held):
 .venv/bin/python3 factory_loop.py --run-id tN
 # a run on a generated 3-way stratified set (the honest generalisation test):
 .venv/bin/python3 gen_personas.py --out sets/lifestyle-18.json      # local, free, ~5 min

@@ -1,7 +1,7 @@
 # Conversational-Mode Contract
 
 **Date:** 2026-07-30 | **Status:** LOCKED, NO CODE WRITTEN. §11 DECIDED (same persona
-set). §4 amended with the format dimension. Awaiting Bart's go-ahead to build.
+set). §4 amended with the format dimension. Built and verified 2026-07-30.
 **Pattern:** contract-before-code, following `retrieval-twin-contract.md`,
 `domain-package-contract.md` and `kb-builder-contract.md`
 

@@ -5,7 +5,7 @@ Contract: `docs/domain-package-contract.md` §13 (slice 4).
 The canonical eval kit lives in the vault at `lifestyle-eval/score.py`, is read-only,
 and is golden-pinned. `evalkit` loaded it at import time, which was fine while the only
 domain WAS lifestyle -- but it means a brand-new domain cannot even import the factory,
-because it has no vault eval kit to load. That is the last hard blocker on running a
+because it has no reference eval kit to load. That is the last hard blocker on running a
 non-lifestyle brief end to end.
 
 Two of the vault scorer's functions are not lifestyle-specific at all:

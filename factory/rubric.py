@@ -272,7 +272,7 @@ REFERENCE_RUBRIC = {
          "ground_truth_field": "quant_facts",
          "description": "Agent-stated counts match the derived ground truth exactly.",
          "question": None},
-        # `judge_key` is a legacy-compat field: the canonical vault judge prompt names
+        # `judge_key` is a legacy-compat field: the canonical reference judge prompt names
         # these dimensions pattern_recall / nudge_quality, not pattern / nudge. It
         # defaults to `key`, so a newly generated rubric never needs to set it.
         {"key": "pattern", "label": "Pattern recall", "dim_type": "subjective",

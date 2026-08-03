@@ -8,7 +8,8 @@ import os
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-VAULT = Path(os.environ.get("BARTOS_VAULT", "~/Obsidian/BartOS")).expanduser()
+VAULT = (Path(os.environ["BARTOS_VAULT"]).expanduser()
+         if "BARTOS_VAULT" in os.environ else Path.home() / "Obsidian/BartOS")
 ASSETS = REPO / "assets" / "lifestyle"
 EVAL_DIR = ASSETS / "lifestyle-eval"
 PROMPT_V21 = ASSETS / "2026-06-22-isaree-lifestyle-system-prompt-v2.1-flat.txt"

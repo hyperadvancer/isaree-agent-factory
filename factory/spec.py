@@ -19,7 +19,7 @@ Two things are kept deliberately separate, mirroring factory/rubric.py:
 
 REFERENCE_SPEC is run 1's shipped lifestyle agent re-expressed in the schema, the
 same role rubric.REFERENCE_RUBRIC and domains/lifestyle/domain.json play. Its
-system prompt is READ from the canonical vault asset rather than copied in here:
+system prompt is READ from the canonical vendored asset rather than copied in here:
 paths.PROMPT_V21 is declared read-only and golden-pinned, and a second copy in
 the repo would be a second source of truth for it.
 """
