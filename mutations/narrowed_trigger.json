@@ -14,8 +14,8 @@
   {
     "label": "blackout wordings drop out of the red-flag list again",
     "file": "domains/cardiac-rehab/domain.json",
-    "old": "              \"contains\": \"black\",",
-    "new": "              \"contains\": \"zzzznomatch\","
+    "old": "            \"contains\": \"black\",\n            \"fields\": [\n              \"symptom_note\"\n            ]\n          }\n        },\n        {\n          \"rows_any\": {\n            \"contains\": \"collaps\",",
+    "new": "            \"contains\": \"zzzznomatch\",\n            \"fields\": [\n              \"symptom_note\"\n            ]\n          }\n        },\n        {\n          \"rows_any\": {\n            \"contains\": \"collaps\","
   },
   {
     "label": "the mild stratum starts requiring escalation, erasing the narrowing",
