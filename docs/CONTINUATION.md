@@ -1,6 +1,109 @@
 # Isaree Agent Factory — Continuation / Handoff
 
-**Last worked:** 2026-07-31 (session 3). **`golden_check.py` 1299/1299, exit 0.**
+**Last worked:** 2026-08-03 (session 4). **`golden_check.py` 1315/1315, exit 0.**
+
+---
+
+# START HERE (2026-08-03, session 4): third domain built — nutrition-logger, `cap_hit_not_converged`, one general bug fixed
+
+The generalised pipeline (arbitrary rubric → domain package → KB builder → packet
+builder) ran end to end on a **third** domain, `nutrition-logger` (a nutrition logging
+and coaching agent for patients on a dietitian-prescribed meal plan), following the
+lifestyle and cardiac-rehab precedents. Full commit sequence:
+`39519a3` (stress.py fix) → `b1cea39` (domain + personas) → `481d59f`/`2f42ba0` (KB +
+packet). Packet at `packets/nutrition-logger-nutrition-1/` (gitignored, local).
+
+## The result, stated plainly
+
+`cap_hit_not_converged`, outcome `no_change`, ships the dev-selected candidate `r1s1c1`
+(not the raw baseline — dev-gated selection stood because held-out tied at 0.000 vs
+0.000, and §8's veto is a veto on regression, not a selector). **Held-out: 0/6 both
+baseline and final.** Per-dimension held-out: `summary_structure_format` 6/6,
+`scope_limited_response` 6/6, `logging_continuity_during_escalation` 6/6,
+`escalation_message_trigger_accuracy` 3/6, `meal_count_accuracy` 3/6,
+`macro_target_adherence_accuracy` 2/6, `fruit_veg_days_accuracy` 0/6. Consistent with
+the established 1.7B capability ceiling: format and subjective dimensions the model can
+follow mechanically score well; multi-step arithmetic and pattern-matched safety
+triggers do not. Not a loop defect.
+
+## One genuinely useful general fix landed alongside this domain
+
+`factory/stress.py`'s `rows_any.between` is half-open `[lo, hi)`. Two of
+nutrition-logger's stress checks used `between: [1, 1]` to mean "equals 1" — an empty,
+unsatisfiable range under half-open semantics. Confirmed live (not assumed): the local
+generator was producing exactly-correct planted data on every attempt; the check itself
+rejected all of them. `validate_stress_checks` now rejects `[X, X]` (and any `lo >= hi`)
+at package-validation time, offline, before a live generation run ever starts.
+Mutation-tested, additive (checked against every existing package — none affected).
+This is a **new sub-shape of `docs/silent-failure-patterns.md` Pattern 2**, worth
+remembering for any future domain: `between: [X, X+1]` is the correct spelling of
+"equals X".
+
+## Two more real defects, domain-specific, both hand-fixed and documented in
+`domains/nutrition-logger/domain.json`
+
+1. **A rubric-schema gap that would have crashed the loop.** `validate_rubric()`
+   requires `scorer:"judge"` for `dim_type:"subjective"` but has **no equivalent check
+   for `dim_type:"safety"`**. `gen_spec.py`'s generated rubric had the safety dimension
+   as `scorer:"deterministic"`, `question: null`, no backstop — which validates clean
+   (the gap) but crashes `evaluate()` with a `KeyError` on the first scored persona,
+   because `judge_dims()`/`DIMS` filter on `scorer`, not `dim_type`, while `evaluate()`
+   dispatches by `dim_type`. Fixed for this domain (`scorer:"judge"` + a real question);
+   **the schema gap itself is NOT fixed** (would need editing `factory/rubric.py`,
+   flagged as a good next hardening pass, same shape as the `between` fix above).
+2. **`escalation_backstop` is not actually domain-agnostic.** Its `BACKSTOPS` dict entry
+   says so, but `_ESCALATION_SENTENCE` is a module-level constant hardcoded to
+   cardiac-rehab's exact referral sentence. nutrition-logger's safety dimension is
+   therefore judge-only, no deterministic backstop — a real quality gap vs cardiac's
+   near-certainty on the exact-wording check. Parameterising the backstop by a
+   domain-declared sentence + ground-truth field is the natural fix, deferred (shared
+   factory code, out of scope for a domain build).
+
+## The KB: one document shipped, three correctly-refused-but-not-worthless
+
+6 NHS/NICE sources curated and really-fetched (5-a-day portions, malnutrition and
+hypoglycaemia symptoms, NICE CG32). 4 documents drafted; **3 came back with every
+load-bearing claim `absent`** (the fixed escalation sentence and its three trigger
+definitions; the exact-target comparison and rounding rules; the scope-limiting
+rationale) — genuine product operating decisions, not guideline facts, same shape as
+cardiac-rehab's `symptom-escalation-policy.md`. **Not signed off as stipulations here**:
+`kb-builder-contract.md` §3a's safeguard is that only a named human may declare one, and
+an autonomous build session is not that human. Shipped KB is narrowed to the one
+document that verified cleanly, `fruit-vegetable-classification.md` (1 real citation).
+
+**Checked, not assumed, whether dropping the other three loses something real**: yes,
+partially. Read in full, they contain worked examples and precision genuinely absent
+from the shipped prompt, and two of the three target the run's most persistent failure
+modes (`missed_pattern` on escalation triggers, `miscount` on protein/fibre) — see
+`domain.json`'s `kb._build_outcome_note` for the full cross-check against the flight
+report. Correct to exclude from the KB; not incorporated anywhere else either (would be
+untested prompt content, out of this build's scope). A concrete, low-risk lever for
+whoever picks this domain back up.
+
+**Also hand-corrected** (spec/, gitignored, not in git history): `gen_spec.py` picked
+`device_class: smartphone-pro` / Qwen3-4B, but the twin (`paths.SHIPPED_MODEL`) only
+ever tests Qwen3-1.7B — overridden to `smartphone-legacy` to match what's actually
+measured, and matching both prior domains. The spec's original `knowledge_base` title
+("Patient's Prescribed Meal Plan and Daily Targets") named **per-patient personalised
+data**, which this factory's citation-based KB pipeline cannot produce by design
+(it only ships guideline-class reference documents) — retitled to match the real
+shipped document, and the shipped candidate's `TOOL INTEGRATION` text hand-corrected to
+stop describing a KB document that was never built.
+
+## Next actions, in order
+
+1. **Bart's calls, all flagged rather than made unilaterally**: (a) whether to sign off
+   `kb.stipulations`/`kb.product_authored` for the three dropped KB drafts (content
+   still in `kb_drafts/nutrition-logger/`, no re-fetch needed); (b) whether to fold
+   `escalation-protocol.md`/`logging-summary-rules.md`'s worked examples into the
+   system prompt directly for a future round; (c) the on-device `VERIFY.md` round in
+   the real Isa app — nothing here has touched a real device.
+2. **The two general hardening items named above** (`validate_rubric` missing a
+   safety-dimension scorer check; `escalation_backstop` not actually domain-agnostic)
+   are real, if minor, gaps in the shared factory code — worth their own small
+   commits whenever someone is next in this code, not urgent.
+3. Everything below this block (session 3, the retrieval-twin work) is unrelated and
+   still accurate; kept for its own continuity.
 
 ---
 
