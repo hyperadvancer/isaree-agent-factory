@@ -3840,6 +3840,15 @@ def _packet_pins(checked, failures):
         return warnings
 
     passes("the reference spec on a clean 3way run")
+    # Packet mode deliberately permits an optimiser to restructure the prompt. This
+    # fixture is valid in packet mode but fails draft mode's five-section framework,
+    # so it proves check_packet passes the intended mode rather than merely validating
+    # a reference spec both modes accept.
+    restructured = {**SPEC, "system_prompt": SPEC["system_prompt"].split("# OUTPUT FORMAT")[0]}
+    checked += 1
+    if errs_for(spec=restructured)[0]:
+        failures.append("packet: a prompt restructured by the optimiser must be accepted in "
+                        "packet mode; check_packet may not apply draft-mode headings")
 
     # §9.1 the prompt budget; §9.2 the KB budgets.
     def _at(n):
