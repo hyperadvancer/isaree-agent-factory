@@ -1,12 +1,11 @@
 #!/bin/zsh
-# Lever A multi-seed A/B: generalisation signal (FACTORY_DEV_SIGNAL) ON vs OFF,
+# Historical Lever A multi-seed A/B: generalisation signal (FACTORY_DEV_SIGNAL) ON vs OFF,
 # identical settings, 18-persona 3-way set, n=3 fresh runs per arm. Interleaved
 # so an interruption still leaves balanced samples from both configs.
 # Decision metric (stated BEFORE the runs): the honest held delta
 # (final_held_rate - baseline_held_rate). Burden of proof is on ON.
 set -u
-cd ~/gits/isaree-agent-factory || exit 1
-export BARTOS_VAULT=~/Obsidian/BartOS
+cd "$(dirname "$0")" || exit 1
 export FACTORY_PERSONA_SET=sets/lifestyle-18.json
 PROG=runs/ab-devsig-progress.log
 PY=.venv/bin/python3

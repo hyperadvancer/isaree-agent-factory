@@ -1,10 +1,9 @@
 #!/bin/zsh
-# Phase F multi-seed A/B: collateral attribution ON vs OFF, identical settings.
+# Historical Phase F multi-seed A/B: collateral attribution ON vs OFF, identical settings.
 # ON samples = {t9 (existing), abon2, abon3}; OFF samples = {aboff1, aboff2, aboff3}.
 # Interleaved so an interruption still leaves balanced samples from both configs.
 set -u
-cd ~/gits/isaree-agent-factory || exit 1
-export BARTOS_VAULT=~/Obsidian/BartOS
+cd "$(dirname "$0")" || exit 1
 export FACTORY_PERSONA_SET=sets/lifestyle-12.json
 PROG=runs/ab-progress.log
 PY=.venv/bin/python3

@@ -1,11 +1,10 @@
 #!/bin/zsh
-# Continuation of ab_devsig.sh after the driver was killed mid-dsoff2
+# Historical continuation of ab_devsig.sh after the driver was killed mid-dsoff2
 # (2026-07-26 ~15:40): resume dsoff2 from state.json, then run the remaining
 # dson3 / dsoff3. Appends to the same progress log so the tail -f monitor and
 # ab_devsig_aggregate.py keep working unchanged.
 set -u
-cd ~/gits/isaree-agent-factory || exit 1
-export BARTOS_VAULT=~/Obsidian/BartOS
+cd "$(dirname "$0")" || exit 1
 export FACTORY_PERSONA_SET=sets/lifestyle-18.json
 PROG=runs/ab-devsig-progress.log
 PY=.venv/bin/python3
