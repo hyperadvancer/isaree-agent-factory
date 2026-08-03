@@ -2,12 +2,15 @@
 __pycache__/
 *.pyc
 .DS_Store
-runs/
-cache/
-kb_sources/
-kb_drafts/
+/runs/
+/cache/
+/kb_sources/
+/kb_drafts/
 
-packets/
-spec/*/
+/packets/
+/spec/*/
 !spec/.gitkeep
-kb/
+# The cardiac-rehab reference spec is intentionally tracked as a worked example.
+!spec/cardiac-rehab/
+!spec/cardiac-rehab/**
+/kb/
