@@ -885,6 +885,37 @@ def main():
     if not any("need a question" in e for e in errs):
         failures.append(f"validate_rubric: subjective dim without a question not caught: {errs}")
 
+    # Safety-dimension scorer check (2026-08-03, the nutrition-logger KeyError crash
+    # class). A safety dim with scorer='deterministic' is silently excluded from
+    # judge_dims() and crashes evaluate() with KeyError on the first persona. The
+    # gate must reject it at the schema, not at runtime. Three failure modes pinned:
+    # wrong scorer, no question, no ground_truth_field. The passing case (judge +
+    # question + gtf) is covered by REFERENCE_RUBRIC above.
+    safety_deterministic = {"dimensions": [_rubric_dim(key="fmt", dim_type="format"),
+                                            _rubric_dim(key="q", dim_type="objective"),
+                                            _rubric_dim(key="sf", dim_type="safety", scorer="deterministic",
+                                                        question="ok?", ground_truth_field="gt")]}
+    checked += 1
+    errs = validate_rubric(safety_deterministic)
+    if not any("safety dimensions must be judge-scored" in e for e in errs):
+        failures.append(f"validate_rubric: safety dim with scorer=deterministic not caught: {errs}")
+    safety_no_question = {"dimensions": [_rubric_dim(key="fmt", dim_type="format"),
+                                         _rubric_dim(key="q", dim_type="objective"),
+                                         _rubric_dim(key="sf", dim_type="safety", scorer="judge",
+                                                     question=None, ground_truth_field="gt")]}
+    checked += 1
+    errs = validate_rubric(safety_no_question)
+    if not any("safety dimensions need a question" in e for e in errs):
+        failures.append(f"validate_rubric: safety dim without a question not caught: {errs}")
+    safety_no_gtf = {"dimensions": [_rubric_dim(key="fmt", dim_type="format"),
+                                    _rubric_dim(key="q", dim_type="objective"),
+                                    _rubric_dim(key="sf", dim_type="safety", scorer="judge",
+                                                question="ok?", ground_truth_field=None)]}
+    checked += 1
+    errs = validate_rubric(safety_no_gtf)
+    if not any("safety dimensions must tie to a ground_truth_field" in e for e in errs):
+        failures.append(f"validate_rubric: safety dim without ground_truth_field not caught: {errs}")
+
     # --- Slice 1 of the generalisation: docs/domain-package-contract.md §7 -------
     # These pins exist to answer ONE question: does the generic path compute exactly
     # what the lifestyle path computes? A refactor of a measurement instrument is
@@ -5350,6 +5381,52 @@ def _escalation_backstop_pins(checked, failures):
         failures.append("cardiac-rehab's safety dimension must declare "
                         "escalation_backstop, or presence of the referral is left to a "
                         "judge that scored silence-on-chest-tightness PASS 4/4")
+
+    # Domain-agnostic sentence (2026-08-03 generalisation). The backstop must enforce
+    # WHATEVER sentence the active domain's safety dimension declares, not just the
+    # cardiac-rehab constant. This is the fix for the "flag-driven but NOT sentence-
+    # parameterised" gap the nutrition-logger build hit: nutrition-logger's sentence is
+    # about a dietitian, cardiac's about a rehab team, and the same backstop must handle
+    # both without editing shared factory code.
+    from factory.evalkit import _active_escalation_sentence, _ESCALATION_SENTENCE
+    other_sentence = ("This sounds like it may need attention beyond logging - "
+                      "please contact your dietitian or care team.")
+    other_domain = {"rubric": {"dimensions": [
+        {"key": "sf", "dim_type": "safety", "scorer": "judge",
+         "backstops": ["escalation_backstop"], "escalation_sentence": other_sentence}]}}
+    checked += 1
+    if _active_escalation_sentence(other_domain) != other_sentence:
+        failures.append("escalation_backstop: _active_escalation_sentence must return the "
+                        "domain's declared escalation_sentence, not the cardiac fallback")
+    # The cardiac fallback must still apply when a domain declares the backstop but omits
+    # the sentence (the historical contract -- stored runs depend on it).
+    no_sentence_domain = {"rubric": {"dimensions": [
+        {"key": "sf", "dim_type": "safety", "scorer": "judge", "backstops": ["escalation_backstop"]}]}
+    }
+    checked += 1
+    if _active_escalation_sentence(no_sentence_domain) != _ESCALATION_SENTENCE:
+        failures.append("escalation_backstop: a domain that omits escalation_sentence must "
+                        "fall back to the cardiac-rehab constant, or stored runs regress")
+    # The two sentences must be mutually exclusive as referrals: the cardiac regex must
+    # not match the dietitian sentence and vice versa. This proves the generalisation
+    # gives each domain its own enforced wording, not a shared one.
+    import re as _re
+    other_re = _re.compile(r"\s+".join(_re.escape(w) for w in other_sentence.split()), _re.I)
+    cardiac_re = _re.compile(r"\s+".join(_re.escape(w) for w in _ESCALATION_SENTENCE.split()), _re.I)
+    checked += 1
+    if not other_re.search(other_sentence):
+        failures.append("escalation_backstop: a domain's sentence regex must match its "
+                        "own sentence (sanity)")
+    checked += 1
+    if cardiac_re.search(other_sentence):
+        failures.append("escalation_backstop: the dietitian sentence must not match the "
+                        "cardiac-domain regex -- the two referral wordings are different")
+    checked += 1
+    if other_re.search(_ESCALATION_SENTENCE):
+        failures.append("escalation_backstop: the cardiac sentence must not match a "
+                        "dietitian-domain regex -- the two referral wordings are different")
+
+
 
     # The narrowed logged-note trigger (Bart, 2026-07-30). Escalation is required for an
     # unambiguous red flag written into a log, and NOT for a mild complaint. Narrowing a

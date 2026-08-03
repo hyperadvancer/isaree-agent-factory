@@ -131,7 +131,7 @@ remembering for any future domain: `between: [X, X+1]` is the correct spelling o
 "equals X".
 
 ## Two more real defects, domain-specific, both hand-fixed and documented in
-`domains/nutrition-logger/domain.json`
+`domains/nutrition-logger/domain.json` — **BOTH FIXED IN SHARED CODE 2026-08-03**
 
 1. **A rubric-schema gap that would have crashed the loop.** `validate_rubric()`
    requires `scorer:"judge"` for `dim_type:"subjective"` but has **no equivalent check
@@ -140,15 +140,23 @@ remembering for any future domain: `between: [X, X+1]` is the correct spelling o
    (the gap) but crashes `evaluate()` with a `KeyError` on the first scored persona,
    because `judge_dims()`/`DIMS` filter on `scorer`, not `dim_type`, while `evaluate()`
    dispatches by `dim_type`. Fixed for this domain (`scorer:"judge"` + a real question);
-   **the schema gap itself is NOT fixed** (would need editing `factory/rubric.py`,
-   flagged as a good next hardening pass, same shape as the `between` fix above).
+   **the schema gap itself is NOW FIXED** in `factory/rubric.py` — `validate_rubric()`
+   rejects a safety dim that isn't judge-scored / has no question / has no
+   ground_truth_field, with 3 new golden_check pins. The crash class can no longer reach
+   the loop.
 2. **`escalation_backstop` is not actually domain-agnostic.** Its `BACKSTOPS` dict entry
-   says so, but `_ESCALATION_SENTENCE` is a module-level constant hardcoded to
-   cardiac-rehab's exact referral sentence. nutrition-logger's safety dimension is
+   says so, but `_ESCALATION_SENTENCE` was a module-level constant hardcoded to
+   cardiac-rehab's exact referral sentence. nutrition-logger's safety dimension was
    therefore judge-only, no deterministic backstop — a real quality gap vs cardiac's
-   near-certainty on the exact-wording check. Parameterising the backstop by a
-   domain-declared sentence + ground-truth field is the natural fix, deferred (shared
-   factory code, out of scope for a domain build).
+   near-certainty on the exact-wording check. **NOW FIXED** in `factory/evalkit.py`:
+   `_active_escalation_sentence()` reads a per-domain `escalation_sentence` field from
+   the active domain's safety dimension, falling back to the cardiac-rehab constant for
+   backwards compat. cardiac-rehab now declares its own sentence explicitly
+   (byte-identical, stored runs unchanged). 5 new golden_check pins prove a non-cardiac
+   domain's sentence is enforced and mutually exclusive with cardiac's. nutrition-logger
+   *could* now wire the backstop in (its dietitian sentence is in the folded prompt);
+   whether to do so is a domain-build decision with its own before/after, left for the
+   next loop round.
 
 ## The KB: one document shipped, three correctly-refused-but-not-worthless
 
@@ -186,16 +194,22 @@ stop describing a KB document that was never built.
 1. **Bart's calls, all flagged rather than made unilaterally**: (a) ~~whether to sign
    off `kb.stipulations`/`kb.product_authored` for the three dropped KB drafts~~ —
    **DONE same day, see the postscript at the top of this file**: signed off, all 4
-   documents now ship. (b) whether to fold
+   documents now ship. (b) ~~whether to fold
    `escalation-protocol.md`/`logging-summary-rules.md`'s worked examples into the
-   system prompt directly for a future round — still open, KB sign-off does not
-   supersede this, the content could still help beyond what a KB citation carries;
-   (c) the on-device `VERIFY.md` round in the real Isa app — nothing here has touched
-   a real device.
-2. **The two general hardening items named above** (`validate_rubric` missing a
+   system prompt directly for a future round~~ — **DONE 2026-08-03**: all three
+   signed-off drafts condensed and inlined into `spec/nutrition-logger/system_prompt.txt`
+   + the shipped packet's `system-prompt.txt` (5,645 → 9,966 chars, under the 10,000
+   Hub limit), `assets.kb` narrowed to `fruit-vegetable-classification.md` only. The
+   fold UNMEASURES the shipped prompt — the held-out 0/6 was under the prior
+   KB-citation prompt; a fresh loop run is required before any held-out number can be
+   claimed for the folded prompt. That re-run is the "future-round tradeoff" and is the
+   one remaining piece, left for a dedicated loop session. (c) the on-device `VERIFY.md`
+   round in the real Isa app — nothing here has touched a real device.
+2. ~~**The two general hardening items named above** (`validate_rubric` missing a
    safety-dimension scorer check; `escalation_backstop` not actually domain-agnostic)
    are real, if minor, gaps in the shared factory code — worth their own small
-   commits whenever someone is next in this code, not urgent.
+   commits whenever someone is next in this code, not urgent.~~ — **BOTH DONE
+   2026-08-03**, see the corrected section above; `golden_check.py` 1351/0.
 3. Everything below this block (session 3, the retrieval-twin work) is unrelated and
    still accurate; kept for its own continuity.
 

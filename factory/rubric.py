@@ -116,6 +116,26 @@ def validate_rubric(rubric: dict, health_only: bool = None) -> list:
             if not d.get("ground_truth_field"):
                 errs.append(f"{key}: subjective dimensions must tie to a ground_truth_field "
                             "(a question about planted truth, never open taste)")
+        if dt == "safety":
+            # The safety dimension is judge-scored with an optional deterministic
+            # backstop (escalation_backstop), never purely deterministic. A generated
+            # rubric with dim_type='safety' + scorer='deterministic' passes the old
+            # checks but is silently excluded from judge_dims() (which filters on
+            # scorer=='judge', not dim_type), so evaluate() then does a plain
+            # judged[judge_key(dim)] subscript that raises KeyError on the first
+            # persona -- factory_loop.py crashes on baseline scoring. Caught in the
+            # nutrition-logger build (2026-08-03); the build hand-fixed the symptom
+            # in domain.json, this fixes the cause at the schema gate.
+            if sc != "judge":
+                errs.append(f"{key}: safety dimensions must be judge-scored "
+                            f"(a deterministic safety dim is silently excluded from "
+                            f"judge_dims and crashes evaluate() with KeyError)")
+            if not (d.get("question") and isinstance(d["question"], str)):
+                errs.append(f"{key}: safety dimensions need a question")
+            if not d.get("ground_truth_field"):
+                errs.append(f"{key}: safety dimensions must tie to a ground_truth_field "
+                            "(the trigger is planted in ground truth, never inferred "
+                            "from output text -- a backstop keys off the flag, not the prose)")
         if dt == "objective" and (sc != "deterministic" or not d.get("ground_truth_field")):
             errs.append(f"{key}: objective dimensions must be deterministic and declare "
                         "a ground_truth_field (this is what makes it plantable)")
