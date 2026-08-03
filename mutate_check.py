@@ -83,6 +83,11 @@ def main():
         print(f"{base[0]} assertions, {base[1]} FAILURES")
         print("\nRefusing to run: the baseline must be green, or every mutation looks caught.")
         return 2
+    if base[0] < 500:
+        print(f"{base[0]} assertions, 0 failures")
+        print("\nRefusing to run: the baseline is implausibly small, so a missing asset "
+              "could make every mutation look caught.")
+        return 2
     print(f"{base[0]} assertions, 0 failures\n")
 
     caught, escaped, crashed = [], [], []

@@ -11,8 +11,8 @@ than a code change.
 
 `domains/lifestyle/domain.json` is the REFERENCE INSTANCE, exactly as
 rubric.REFERENCE_RUBRIC is for the rubric schema: hand-authored, checked in, and
-the target every equivalence pin measures against. It points at the vault assets;
-nothing under outputs/2026-06/2026-W26/ is copied or modified.
+the target every equivalence pin measures against. It points at immutable,
+checksum-pinned repository assets.
 
 Sections consumed in slice 1: rubric, data_schema, derivers, format_spec, assets.
 Sections declared but not yet consumed: plants, stress_checks, render (slice 3).
@@ -64,8 +64,8 @@ BASELINE_SOURCES = {"human", "generated"}
 def assets_root(domain: dict) -> Path:
     """Which tree a domain's relative asset paths hang off.
 
-    Run 1's assets are canonical read-only artefacts in the BartOS vault. A domain
-    built from a brief has no vault presence at all: its base system prompt is
+    A domain may use immutable repository assets or a maintainer-supplied BartOS vault.
+    A domain built from a brief has no vault presence at all: its base system prompt is
     written by the spec writer into `spec/<slug>/` and its knowledge base by the KB
     builder into the repo. So the root is DECLARED rather than assumed, and
     validate_domain requires the declaration from any package that actually has
@@ -77,8 +77,8 @@ def assets_root(domain: dict) -> Path:
 def resolve_assets(domain: dict) -> dict:
     """Relative asset pointers -> absolute paths, under the domain's declared root.
     Kept relative in the JSON so the package is portable and the vault location
-    stays a single env-var decision (paths.VAULT), never a path baked into a
-    checked-in artefact."""
+    stays portable: a vault root is a single maintainer env-var decision, never a
+    path baked into a checked-in artefact."""
     assets = domain.get("assets") or {}
     root = assets_root(domain)
     out = {}

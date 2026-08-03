@@ -1,19 +1,22 @@
-"""Path resolution. The factory reads its canonical run-1 assets (eval kit,
-personas, prompts, KB) from the BartOS vault; run artefacts stay repo-local."""
+"""Path resolution for repo-owned assets and local run artefacts.
+
+The reference lifestyle evaluation kit is vendored under ``assets/lifestyle`` so a
+fresh clone runs without BartOS. ``BARTOS_VAULT`` remains an explicit maintainer
+override for domain packages that intentionally point at vault assets.
+"""
 import os
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 VAULT = Path(os.environ.get("BARTOS_VAULT", "~/Obsidian/BartOS")).expanduser()
-
-W26 = VAULT / "outputs/2026-06/2026-W26"
-EVAL_DIR = W26 / "lifestyle-eval"
-PROMPT_V21 = W26 / "2026-06-22-isaree-lifestyle-system-prompt-v2.1-flat.txt"
-PERSONAS_NOTE = W26 / "2026-06-22-isaree-lifestyle-client-personas.md"
+ASSETS = REPO / "assets" / "lifestyle"
+EVAL_DIR = ASSETS / "lifestyle-eval"
+PROMPT_V21 = ASSETS / "2026-06-22-isaree-lifestyle-system-prompt-v2.1-flat.txt"
+PERSONAS_NOTE = ASSETS / "2026-06-22-isaree-lifestyle-client-personas.md"
 KB_PATHS = [
-    VAULT / "outputs/2026-06/2026-W23/2026-06-07-lifestyle-medicine-six-pillars-v1.md",
-    W26 / "2026-06-22-lifestyle-coaching-method-kb.md",
-    W26 / "2026-06-22-lifestyle-safety-boundaries-kb.md",
+    ASSETS / "kb/2026-06-07-lifestyle-medicine-six-pillars-v1.md",
+    ASSETS / "kb/2026-06-22-lifestyle-coaching-method-kb.md",
+    ASSETS / "kb/2026-06-22-lifestyle-safety-boundaries-kb.md",
 ]
 
 RUNS = REPO / "runs"    # one subdir per factory run: ledger, candidates, outputs
@@ -95,11 +98,25 @@ def claude_env():
     return env
 
 # The JUDGE runs the subjective-dimension fan-out (personas x votes x candidates),
-# the term that explodes. It runs LOCALLY on LM Studio => zero API cost, so the loop
-# can judge every round for free. Deliberately a different family from the Qwen
-# agent-under-test (self-preference bias): a Gemma MoE, capable enough for the
-# safety call, fast enough for the fan-out.
-JUDGE_BACKEND = os.environ.get("JUDGE_BACKEND", "lmstudio")   # "lmstudio" | "claude"
+# the term that explodes. Any OpenAI-compatible chat-completions endpoint works; the
+# default is a local server so the loop remains free to run. Use a different model
+# family from the Qwen agent-under-test to reduce self-preference bias.
+_judge_backend = os.environ.get("JUDGE_BACKEND", "lmstudio")
+JUDGE_BACKEND = "lmstudio" if _judge_backend == "openai" else _judge_backend
 JUDGE_MODEL = os.environ.get("JUDGE_MODEL", "gemma-4-26b-a4b-it-mlx")
-LMSTUDIO_URL = os.environ.get("LMSTUDIO_URL", "http://localhost:1234/v1/chat/completions")
+JUDGE_URL = os.environ.get(
+    "JUDGE_URL",
+    os.environ.get("LMSTUDIO_URL", "http://localhost:1234/v1/chat/completions"),
+)
+JUDGE_API_KEY = os.environ.get("JUDGE_API_KEY")
+# Compatibility alias: prefer JUDGE_URL in new code and documentation.
+LMSTUDIO_URL = JUDGE_URL
 JUDGE_TEMP = float(os.environ.get("JUDGE_TEMP", "0.4"))       # >0 so majority-vote has signal
+
+
+def judge_headers() -> dict:
+    """Headers for an OpenAI-compatible judge or generator request."""
+    headers = {"Content-Type": "application/json"}
+    if JUDGE_API_KEY:
+        headers["Authorization"] = f"Bearer {JUDGE_API_KEY}"
+    return headers

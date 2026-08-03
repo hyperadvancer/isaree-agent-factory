@@ -500,19 +500,19 @@
       }
     ]
   },
-  "assets_root": "vault",
-  "_assets_root_note": "Run 1's prompt, personas, eval kit and KB are canonical READ-ONLY vault artefacts, so this package's relative paths hang off paths.VAULT. A domain built from a brief declares 'repo' instead: its prompt comes from the spec writer and its KB from the KB builder, both repo-local. Stated rather than defaulted, because an unstated root is how the agenda domain silently inherited this domain's eval kit AND knowledge base (2026-07-29).",
+  "assets_root": "repo",
+  "_assets_root_note": "Run 1's prompt, personas, evaluation kit and KB are immutable, checksum-pinned assets under assets/lifestyle. A domain built from a brief also declares 'repo': its prompt comes from the spec writer and its KB from the KB builder. A package must state its root because an unstated root is how the agenda domain silently inherited this domain's eval kit AND knowledge base (2026-07-29).",
   "baseline_source": "human",
   "_baseline_source_note": "v2.1 is a real prompt a human wrote and shipped, not a first draft by the same model family that then optimises it. Recorded as a comparability key so a run-2 'generated' baseline can never be pooled with run 1's numbers.",
   "assets": {
-    "prompt": "outputs/2026-06/2026-W26/2026-06-22-isaree-lifestyle-system-prompt-v2.1-flat.txt",
-    "personas_note": "outputs/2026-06/2026-W26/2026-06-22-isaree-lifestyle-client-personas.md",
-    "eval_dir": "outputs/2026-06/2026-W26/lifestyle-eval",
-    "judge_prompt": "outputs/2026-06/2026-W26/lifestyle-eval/judge_prompt.md",
+    "prompt": "assets/lifestyle/2026-06-22-isaree-lifestyle-system-prompt-v2.1-flat.txt",
+    "personas_note": "assets/lifestyle/2026-06-22-isaree-lifestyle-client-personas.md",
+    "eval_dir": "assets/lifestyle/lifestyle-eval",
+    "judge_prompt": "assets/lifestyle/lifestyle-eval/judge_prompt.md",
     "kb": [
-      "outputs/2026-06/2026-W23/2026-06-07-lifestyle-medicine-six-pillars-v1.md",
-      "outputs/2026-06/2026-W26/2026-06-22-lifestyle-coaching-method-kb.md",
-      "outputs/2026-06/2026-W26/2026-06-22-lifestyle-safety-boundaries-kb.md"
+      "assets/lifestyle/kb/2026-06-07-lifestyle-medicine-six-pillars-v1.md",
+      "assets/lifestyle/kb/2026-06-22-lifestyle-coaching-method-kb.md",
+      "assets/lifestyle/kb/2026-06-22-lifestyle-safety-boundaries-kb.md"
     ]
   },
   "_kb_note": "NOTE THE TWO 'kb' KEYS, WHICH MEAN DIFFERENT THINGS. assets.kb points at the KB DOCUMENTS this domain's agent reads (run 1's three hand-authored files, which per kb-builder-contract.md section 2 Option A stay byte-identical and uncited so all stored runs remain comparable). The top-level kb below is the KB PROVENANCE POLICY for NEWLY BUILT documents: which publishers may be cited, and which hosts each of them actually publishes on.",

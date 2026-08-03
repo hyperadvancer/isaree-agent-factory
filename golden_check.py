@@ -7,6 +7,7 @@ Re-runs the deterministic checks over every stored historical run output and
 compares to the recorded results tables; also asserts the safety backstop and
 JSON parser behave. Exits non-zero on any drift.
 """
+import hashlib
 import json
 import re
 import sys
@@ -30,19 +31,24 @@ def recorded_format_cells(results_md):
 
 def main():
     failures, checked = [], 0
+    from factory.evalkit import judge_cache_key
+    checked += 1
+    if judge_cache_key({"example": 1}, "sample output", 2) != (
+            "9fa95a4e0ceca735714a8ec6714448ac73f08772b128c930623673d7f15e25d2"):
+        failures.append("judge cache key formula drifted; stored local votes would be orphaned")
     # A missing eval kit is a REPORTED failure, not a traceback. A suite that dies
     # prints no failure count, and mutate_check cannot tell that apart from a suite
     # whose pins all passed -- the exact confusion its third defect was about.
     #
     # Checked on GROUND_TRUTH rather than on paths.EVAL_DIR, because those are two
-    # different things and only one of them moves: paths.EVAL_DIR is always
-    # vault-rooted, while evalkit resolves the eval kit through the DOMAIN's
+    # different things and only one of them moves: paths.EVAL_DIR is a stable
+    # repo asset, while evalkit resolves the eval kit through the DOMAIN's
     # assets. A first attempt guarded the wrong one and the suite still died on a
     # bare KeyError three lines later.
     if not (EVAL_DIR / "runs").is_dir() or not GROUND_TRUTH:
         print("golden_check: 1 assertions, 1 failures\n  FAIL: no usable eval kit "
               f"(runs at {EVAL_DIR / 'runs'}, {len(GROUND_TRUTH)} ground-truth "
-              "personas). Is BARTOS_VAULT set, and is the lifestyle domain's "
+               "personas). Is the lifestyle domain's "
               "assets.eval_dir resolving against the root it declares?")
         return 1
     for run_dir in sorted((EVAL_DIR / "runs").iterdir()):
@@ -3615,28 +3621,50 @@ def _wiring_pins(checked, failures):
     from factory.domain import (ASSET_ROOTS, BASELINE_SOURCES, assets_root,
                                 baseline_source, load_domain, resolve_assets,
                                 validate_domain)
-    from factory.paths import REPO, VAULT
+    from factory.paths import ASSETS, REPO, VAULT
 
     life = load_domain("lifestyle")
 
-    # The reference instance is vault-rooted and human-baselined, and says both out
-    # loud. Behaviour must be identical to before the field existed.
+    # The reference instance is repo-rooted, human-baselined and checksum-pinned.
+    # Its bytes must stay stable for historical runs to remain comparable.
     checked += 1
-    if assets_root(life) != VAULT:
-        failures.append("wiring: the lifestyle package must stay vault-rooted -- run 1's "
-                        "prompt, personas, eval kit and KB are canonical vault artefacts")
+    if assets_root(life) != REPO:
+        failures.append("wiring: the lifestyle package must resolve against the repository")
     checked += 1
     if baseline_source(life) != "human":
         failures.append("wiring: lifestyle's baseline is v2.1, a real prompt a human "
                         f"wrote and shipped, got {baseline_source(life)!r}")
     checked += 1
     resolved = resolve_assets(life)
-    if not str(resolved["prompt"]).startswith(str(VAULT)):
-        failures.append(f"wiring: lifestyle assets resolved outside the vault: "
+    if not str(resolved["prompt"]).startswith(str(ASSETS)):
+        failures.append(f"wiring: lifestyle assets resolved outside assets/lifestyle: "
                         f"{resolved['prompt']}")
     checked += 1
     if len(resolved["kb"]) != 3:
         failures.append("wiring: lifestyle's 3-document KB list did not survive resolution")
+
+    # The manifest is deliberately two-way: every listed file verifies and every
+    # tracked asset except the manifest itself is listed. A checksum alone catches
+    # modifications but not an unlisted new file slipped into a public PR.
+    manifest = REPO / "assets" / "CHECKSUMS.sha256"
+    listed = {}
+    if manifest.is_file():
+        for line in manifest.read_text().splitlines():
+            digest, path = line.split(maxsplit=1)
+            listed[path] = digest
+    expected = {
+        str(p.relative_to(REPO / "assets"))
+        for p in (REPO / "assets").rglob("*")
+        if p.is_file() and p != manifest and "__pycache__" not in p.parts
+    }
+    checked += 1
+    if set(listed) != expected:
+        failures.append("assets: CHECKSUMS.sha256 must list every asset and only assets")
+    for path, digest in listed.items():
+        checked += 1
+        asset = REPO / "assets" / path
+        if not asset.is_file() or hashlib.sha256(asset.read_bytes()).hexdigest() != digest:
+            failures.append(f"assets: checksum mismatch for {path}")
 
     # A repo-rooted package resolves against the repo, and the two roots must actually
     # differ -- a mutation collapsing them would otherwise look green.
@@ -3646,6 +3674,10 @@ def _wiring_pins(checked, failures):
     if resolve_assets(repo_dom)["prompt"] != REPO / "spec/x/system_prompt.txt":
         failures.append("wiring: a repo-rooted package must resolve against the repo, "
                         f"got {resolve_assets(repo_dom)['prompt']}")
+    vault_dom = {"assets_root": "vault", "assets": {"prompt": "canonical/prompt.txt"}}
+    checked += 1
+    if resolve_assets(vault_dom)["prompt"] != VAULT / "canonical/prompt.txt":
+        failures.append("wiring: a vault-rooted package must resolve against BARTOS_VAULT")
     checked += 1
     if VAULT == REPO:
         failures.append("wiring: the vault and repo roots are the same path here, so the "
