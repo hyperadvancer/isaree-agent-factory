@@ -16,7 +16,7 @@ import sys
 
 from factory.domain import dim_keys, load_domain
 from factory.ledger import read_ledger
-from factory.paths import FACTORY_DOMAIN, FACTORY_MODEL, RUNS
+from factory.paths import FACTORY_DOMAIN, FACTORY_MODEL, RUNS, claude_env
 
 # Derived from the active domain package, NOT hardcoded. This line used to read
 #   DIM_KEYS = ("format", "quant", "pattern", "safety", "nudge", "tone")
@@ -225,7 +225,8 @@ def critic_pass(records, summary):
     )
     try:
         res = subprocess.run(["claude", "-p", "--model", FACTORY_MODEL, prompt],
-                             capture_output=True, text=True, timeout=300)
+                             capture_output=True, text=True, timeout=300,
+                             env=claude_env())
         return res.stdout.strip() if res.returncode == 0 else f"(critic failed: {res.stderr[:200]})"
     except (FileNotFoundError, subprocess.TimeoutExpired) as e:
         return f"(critic unavailable: {e})"

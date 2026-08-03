@@ -14,7 +14,7 @@ import subprocess
 import sys
 
 from factory import evalkit
-from factory.paths import EVAL_DIR, PROMPT_V21, SHIPPED_MODEL
+from factory.paths import EVAL_DIR, PROMPT_V21, SHIPPED_MODEL, claude_env
 from factory.twin import Twin
 
 
@@ -68,7 +68,8 @@ def main():
             "No rewrites, no options: one diff."
         )
         try:
-            r = subprocess.run(["claude", "-p", prompt], capture_output=True, text=True, timeout=300)
+            r = subprocess.run(["claude", "-p", prompt], capture_output=True, text=True,
+                               timeout=300, env=claude_env())
             body = r.stdout.strip() if r.returncode == 0 else f"claude -p failed: {r.stderr[:300]}"
         except (FileNotFoundError, subprocess.TimeoutExpired) as e:
             body = f"claude -p unavailable ({e}); raw failures:\n" + "\n".join(failures)

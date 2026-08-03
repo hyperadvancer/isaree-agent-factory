@@ -41,7 +41,8 @@ from . import kb, kbfetch
 from .kbdraft import DRAFT_BANNER
 from pathlib import Path
 
-from .paths import (FACTORY_MODEL, JUDGE_MODEL, JUDGE_TEMP, LMSTUDIO_URL, REPO)
+from .paths import (FACTORY_MODEL, JUDGE_MODEL, JUDGE_TEMP, LMSTUDIO_URL, REPO,
+                    claude_env)
 
 # Which model answers "does this span support this claim". Default is the paid frontier
 # model: this is a liability gate, and §12a's own reasoning is that step 4 is cheap once
@@ -388,7 +389,8 @@ def support_prompt(claim: str, passages, prior_errors=None) -> str:
 def _claude_judge(prompt: str, model=None):
     res = subprocess.run(["claude", "-p", "--model", model or FACTORY_MODEL,
                           "--tools=", prompt],
-                         capture_output=True, text=True, timeout=600)
+                         capture_output=True, text=True, timeout=600,
+                         env=claude_env())
     return res.stdout if res.returncode == 0 else ""
 
 

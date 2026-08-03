@@ -29,7 +29,7 @@ import subprocess
 from pathlib import Path
 
 from . import isaree_facts as facts
-from .paths import FACTORY_MODEL, PROMPT_CHAR_BUDGET, PROMPT_V21
+from .paths import FACTORY_MODEL, PROMPT_CHAR_BUDGET, PROMPT_V21, claude_env
 
 MAX_KB_DOCS = 7                      # design.md §12
 SLUG_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
@@ -542,7 +542,8 @@ def generate_spec(brief: str, ledger=None, model=None) -> dict:
         # an unconstrained rubric call wrote a scratch script into the repo cwd).
         res = subprocess.run(["claude", "-p", "--model", model or FACTORY_MODEL,
                               "--tools=", spec_prompt(brief, errors)],
-                             capture_output=True, text=True, timeout=CALL_TIMEOUT)
+                             capture_output=True, text=True, timeout=CALL_TIMEOUT,
+                             env=claude_env())
         parsed = _parse_json(res.stdout) if res.returncode == 0 else None
         if not parsed:
             errors = ["previous response was not valid JSON"]

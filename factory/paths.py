@@ -81,6 +81,19 @@ DEVICE_FAITHFUL = os.environ.get("FACTORY_DEVICE_FAITHFUL", "0") == "1"
 # engineering quality matters, cost is small). Runs via `claude -p`.
 FACTORY_MODEL = os.environ.get("FACTORY_MODEL", "claude-sonnet-5")
 
+
+def claude_env():
+    """Environment for every headless `claude -p` call. The CLI's auto-memory
+    must be OFF: its directive is injected in ANY cwd, and on task-shaped
+    prompts the model's first move is to read MEMORY.md — with --tools= that
+    renders as a fake tool call and ends the turn before the answer, so the
+    caller parses no JSON (2026-08-03: three gen_spec attempts burned before
+    the pattern was caught). `--bare` is not an alternative: it also skips the
+    keychain read, which drops the subscription OAuth login."""
+    env = os.environ.copy()
+    env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"
+    return env
+
 # The JUDGE runs the subjective-dimension fan-out (personas x votes x candidates),
 # the term that explodes. It runs LOCALLY on LM Studio => zero API cost, so the loop
 # can judge every round for free. Deliberately a different family from the Qwen

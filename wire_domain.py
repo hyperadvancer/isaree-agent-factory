@@ -98,6 +98,26 @@ def main():
             print("  -", e, file=sys.stderr)
         return 1
 
+    # A generated format hint that never appears in the wired prompt is the
+    # menopause-1 failure class: check_format matches hints as case-insensitive
+    # substrings of the OUTPUT, and an agent that follows its prompt's literal
+    # OUTPUT FORMAT emits exactly the prompt's headings — so a hint absent from
+    # the prompt fails every compliant output (2026-08-03: 'mood recorded every
+    # day' vs the prompt's 'Mood recorded every logged day' invalidated run
+    # menopause-1's held-out). A warning rather than an error: a prompt need not
+    # dictate literal output text, but when it does, drift here is silent and
+    # fatal. cardiac-rehab and nutrition-logger both pass this check.
+    if assets.get("prompt") and domain.get("assets_root") == "repo":
+        prompt_path = REPO / assets["prompt"]
+        sections = (domain.get("format_spec") or {}).get("required_sections") or []
+        if prompt_path.is_file() and sections:
+            text = prompt_path.read_text().lower()
+            for s in sections:
+                if s["hint"] not in text:
+                    print(f"  WARNING: format hint '{s['hint']}' appears nowhere in the "
+                          "wired prompt — every output that follows the prompt's literal "
+                          "OUTPUT FORMAT will fail this required section.")
+
     for line in changed:
         print(" ", line)
     if args.dry_run:

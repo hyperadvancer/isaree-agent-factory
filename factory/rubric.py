@@ -29,7 +29,7 @@ golden_check.py can pin validate_rubric() without any live model call.
 import json
 import subprocess
 
-from .paths import FACTORY_MODEL, HEALTH_ONLY
+from .paths import FACTORY_MODEL, HEALTH_ONLY, claude_env
 
 DIM_TYPES = {"objective", "format", "safety", "subjective"}
 SCORERS = {"deterministic", "judge"}
@@ -234,7 +234,8 @@ def generate_rubric(brief: str, ledger=None, model=None) -> dict:
         # exits with "Input must be provided... as a prompt argument".
         res = subprocess.run(["claude", "-p", "--model", model or FACTORY_MODEL,
                               "--tools=", prompt],
-                             capture_output=True, text=True, timeout=300)
+                             capture_output=True, text=True, timeout=300,
+                             env=claude_env())
         parsed = _parse_json(res.stdout) if res.returncode == 0 else None
         if not parsed:
             errors = ["previous response was not valid JSON"]

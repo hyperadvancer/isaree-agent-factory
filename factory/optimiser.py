@@ -10,7 +10,7 @@ from collections import Counter, defaultdict
 
 from .evalkit import DIM_KEYS, DOMAIN, GROUND_TRUTH, QUANT_CONTAINER
 from .w26compat import parse_json
-from .paths import FACTORY_MODEL, PROMPT_CHAR_BUDGET
+from .paths import FACTORY_MODEL, PROMPT_CHAR_BUDGET, claude_env
 
 _OPT = DOMAIN.get("optimiser") or {}
 TAXONOMY = _OPT.get("taxonomy", "miscount | missed_pattern | invented_concern | "
@@ -251,7 +251,8 @@ def propose(prompt_text, tune_rows, tune_outputs, history=None, ledger=None, n_c
                    n_candidates=n_candidates)
     for attempt in (1, 2):
         res = subprocess.run(["claude", "-p", "--model", FACTORY_MODEL, prompt],
-                             capture_output=True, text=True, timeout=600)
+                             capture_output=True, text=True, timeout=600,
+                             env=claude_env())
         parsed = parse_json(res.stdout) if res.returncode == 0 else None
         if parsed and parsed.get("candidates"):
             if ledger:

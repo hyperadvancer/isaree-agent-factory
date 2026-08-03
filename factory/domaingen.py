@@ -25,7 +25,7 @@ import subprocess
 
 from .derive import CMPS, OPS
 from .domain import validate_domain
-from .paths import FACTORY_MODEL
+from .paths import FACTORY_MODEL, claude_env
 from .render import FORMATTERS
 from .stress import KNOWN as STRESS_PREDICATES
 from .w26compat import parse_json
@@ -158,7 +158,8 @@ def generate_domain(brief: str, rubric: dict, slug: str = None, ledger=None,
         # files). MUST be the single-token form -- see rubric.generate_rubric.
         res = subprocess.run(["claude", "-p", "--model", model or FACTORY_MODEL,
                               "--tools=", _prompt(brief, rubric, errors)],
-                             capture_output=True, text=True, timeout=600)
+                             capture_output=True, text=True, timeout=600,
+                             env=claude_env())
         parsed = parse_json(res.stdout) if res.returncode == 0 else None
         if not parsed:
             errors = ["previous response was not valid JSON"]

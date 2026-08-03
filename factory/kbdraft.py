@@ -41,7 +41,7 @@ import re
 import subprocess
 
 from . import kb
-from .paths import FACTORY_MODEL, REPO
+from .paths import FACTORY_MODEL, REPO, claude_env
 
 DRAFT_DIR = REPO / "kb_drafts"
 MAX_ATTEMPTS = 3
@@ -515,7 +515,8 @@ def _claude(prompt: str, model=None, timeout: int = None):
     return subprocess.run(["claude", "-p", "--model", model or FACTORY_MODEL,
                            "--tools=", prompt],
                           capture_output=True, text=True,
-                          timeout=timeout or _timeout_for(prompt))
+                          timeout=timeout or _timeout_for(prompt),
+                          env=claude_env())
 
 
 def _generate(build_prompt, validate, parse, ledger=None, model=None, event="kb_stage"):
