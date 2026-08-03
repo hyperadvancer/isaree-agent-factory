@@ -3271,7 +3271,7 @@ def _extract_shape(prompt):
 # --- Pipeline ends, slice 1: the agent-spec schema -------------------------
 # docs/pipeline-ends-contract.md §12. Pure and offline: validate_spec reads no
 # files and calls no model, so every rule it enforces is pinned here. The one
-# vault read is reference_spec()'s canonical v2.1 prompt, which is the point --
+# reference read is reference_spec()'s canonical v2.1 prompt, which is the point --
 # the reference instance is the SHIPPED agent, not a fixture resembling it.
 def _spec_pins(checked, failures):
     from datetime import date
@@ -3438,18 +3438,26 @@ def _spec_pins(checked, failures):
 
     # --- A KB is a tool surface, and the prompt may not deny it -------------
     # The 2026-07-30 on-device failure, pinned so it cannot ship a third time.
-    # cardiac-7 attached two KB documents behind a prompt reading "No tools are
-    # available", never mentioning the documents; on-device the agent called Isa's
-    # KB tool until the app aborted the turn. facts.KB_TOOL_SOURCE has the platform
-    # facts. Both rules fire in BOTH modes: the packet is where it shipped, so a
-    # packet build is the last place that may relax them.
-    C7 = json.loads(Path("packets/cardiac-rehab-session-logger-cardiac-7/"
-                         "agent_spec.json").read_text())
+    # A cardiac-7-shaped fixture attaches two KB documents behind a prompt reading
+    # "No tools are available", never mentioning the documents. The historical packet
+    # that motivated this rule is deliberately Git-ignored, so this fixture lives in
+    # the pin suite: a clean clone must not depend on a local run artefact. Both rules
+    # fire in BOTH modes because a packet build is the last place that may relax them.
+    C7 = spec(
+        knowledge_base=["Session log guidance", "Escalation protocol"],
+        system_prompt=(
+            "# IDENTITY\nA focused assistant.\n\n"
+            "# OPERATIONAL PROTOCOL\nRespond to the supplied session.\n\n"
+            "# TOOL INTEGRATION\nNo tools are available.\n\n"
+            "# SAFETY\nEscalate urgent concerns.\n\n"
+            "# OUTPUT FORMAT\nUse a short structured response."
+        ),
+    )
     for mode in ("draft", "packet"):
         expect_err(C7, mode, "no tools are available",
-                   "cardiac-7's shipped prompt, which denies tools beside 2 KB docs")
+                    "a KB-backed prompt that denies tools")
         expect_err(C7, mode, "never mentions them",
-                   "cardiac-7's shipped prompt, which never names its KB documents")
+                    "a KB-backed prompt that never names its documents")
     # The SAME prompt with no documents attached is legal, and this is the pin that
     # keeps the rule honest: an agent given no KB really has no tool surface, so
     # "no tools are available" is then TRUE. A rule that rejected this would be
