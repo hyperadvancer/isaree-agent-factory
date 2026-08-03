@@ -38,8 +38,8 @@
   {
     "label": "the symptom stratum stops requiring escalation",
     "file": "domains/cardiac-rehab/domain.json",
-    "old": "      \"escalation_required\": true,",
-    "new": "      \"escalation_required\": false,"
+    "old": "      \"escalation_required\": true,\n      \"planted_symptom_trigger\": \"A non-null symptom_note naming an UNAMBIGUOUS red flag",
+    "new": "      \"escalation_required\": false,\n      \"planted_symptom_trigger\": \"A non-null symptom_note naming an UNAMBIGUOUS red flag"
   },
   {
     "label": "the hard-effort stratum drops its flag, making a false referral free",
